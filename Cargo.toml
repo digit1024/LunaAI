@@ -106,7 +106,7 @@ regex = "1"
 agentic-loop = { path = "agentic-loop" }
 
 # MCP SDK (needed for type conversions)
-rust-mcp-sdk = { version = "0.9", default-features = false, features = ["client", "stdio"] }
+rust-mcp-sdk = { version = "2.0", default-features = false, features = ["client", "stdio"] }
 
 [dev-dependencies]
 tokio-test = "0.4"
