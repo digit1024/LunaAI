@@ -57,7 +57,7 @@ pin-project = "1.0"
 
 
 # File operations
-dirs = "6.0.0"
+dirs = "7.0.0"
 
 # Base64 encoding
 base64 = "0.22.1"
