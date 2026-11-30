@@ -88,7 +88,7 @@ sqlite-vec = "0.1.6"
 tokio-stream = "0.1"
 
 # Token counting
-tiktoken-rs = "0.9"
+tiktoken-rs = "0.12"
 
 # MIME type detection for file uploads
 mime_guess = "2.0"
