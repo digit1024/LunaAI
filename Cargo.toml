@@ -60,7 +60,7 @@ pin-project = "1.0"
 dirs = "6.0.0"
 
 # Base64 encoding
-base64 = "0.22.1"
+base64 = "0.23.1"
 
 # Document to markdown conversion
 markdownify = "0.3.7"
