@@ -1,7 +1,7 @@
 
 
 use crate::llm::{ToolCall, ToolDefinition, ToolResult};
-use rust_mcp_sdk::schema::{CallToolRequestParams, CallToolResult, Tool};
+use rust_mcp_sdk::schema::{CallToolRequestParams, CallToolResult, RequestMetaObject, Tool};
 
 
 impl From<&Tool> for ToolDefinition {
@@ -49,7 +49,6 @@ impl From<&ToolDefinition> for Tool {
             description: Some(def.description.clone()),
             input_schema,
             annotations: None,
-            execution: None,
             icons: Vec::new(),
             meta: None,
             output_schema: None,
@@ -122,8 +121,9 @@ pub fn tool_call_to_params(tool_call: &ToolCall) -> CallToolRequestParams {
     CallToolRequestParams {
         name: tool_call.name.clone(),
         arguments,
-        meta: None,
-        task: None,
+        meta: RequestMetaObject::default(),
+        input_responses: None,
+        request_state: None,
     }
 }
 
