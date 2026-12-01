@@ -25,7 +25,6 @@ impl TtsClient {
     /// Create a new TTS client and connect to the DBus service
     pub async fn new() -> Result<Self> {
         let connection = connection::Builder::session()
-            .context("Failed to create DBus session connection")?
             .build()
             .await
             .context("Failed to build DBus connection")?;
