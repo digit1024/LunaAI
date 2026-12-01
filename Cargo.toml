@@ -44,7 +44,6 @@ tracing-appender = "0.2"
 
 # WebSocket support for MCP
 tokio-tungstenite = "0.29"
-tungstenite = "0.29"
 
 # Socket utilities for TCP keepalive configuration
 socket2 = "0.6"
