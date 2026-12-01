@@ -2,27 +2,24 @@
 //!
 //! This module provides a connection manager for a single MCP server using stdio transport.
 pub mod model;
-mod no_stderr_transport;
 
 use std::sync::Arc;
 use std::time::Duration;
-use rust_mcp_sdk::schema::{CallToolRequestParams, CallToolResult};
+use rust_mcp_sdk::schema::{CallToolRequestParams, CallToolResult, RequestMetaObject};
 use tracing::{debug, info, warn};
 
 use crate::error::{AgenticLoopError, Result};
 use crate::mcp_config::model::MCPServerConfig;
 
-use no_stderr_transport::NoStderrTransport;
 use rust_mcp_sdk::{
     mcp_client::{client_runtime, ClientHandler, McpClientOptions},
-    schema::{ClientCapabilities, Implementation, InitializeRequestParams},
-    McpClient, ToMcpClientHandler, TransportOptions,
+    schema::{ClientCapabilities, Implementation, RpcError},
+    McpClient, StdioTransport, ToMcpClientHandler, TransportOptions,
 };
 
-fn default_client_details() -> InitializeRequestParams 
+fn default_client_details() -> rust_mcp_sdk::ClientDetails
 {
-    InitializeRequestParams {
-        capabilities: ClientCapabilities::default(),
+    rust_mcp_sdk::ClientDetails {
         client_info: Implementation {
             name: "agentic-loop".into(),
             version: "0.1.0".into(),
@@ -31,8 +28,7 @@ fn default_client_details() -> InitializeRequestParams
             icons: vec![],
             website_url: None,
         },
-        protocol_version: "2024-11-05".into(),
-        meta: None,
+        capabilities: ClientCapabilities::default(),
     }
 }
 
@@ -64,7 +60,7 @@ impl MCPConnection {
         );
 
         // Step 1: Define client details and capabilities
-        let client_details: InitializeRequestParams = default_client_details();
+        let client_details = default_client_details();
 
         // Step 2: Create transport with server launch
         // Use env HashMap directly (or None if empty)`
@@ -74,7 +70,7 @@ impl MCPConnection {
             Some(self.config.env.clone())
         };
 
-        let transport = NoStderrTransport::create_with_server_launch(
+        let transport = StdioTransport::create_with_server_launch(
             &self.config.command,
             self.config.args.clone(),
             env,
@@ -88,14 +84,11 @@ impl MCPConnection {
         let handler = SimpleClientHandler;
 
         // Step 4: Create MCP client
-        let client = client_runtime::create_client(McpClientOptions {
+        let client = client_runtime::create_client(McpClientOptions::new(
             client_details,
             transport,
-            handler: handler.to_mcp_client_handler(),
-            task_store: None,
-            server_task_store: None,
-            message_observer: None,
-        });
+            handler.to_mcp_client_handler(),
+        ));
 
         // Step 5: Start the MCP client
         client.clone().start().await
@@ -196,7 +189,13 @@ pub async fn call_tool(&self, name: String, arguments: serde_json::Map<String, s
             self.server_name
         ))
     })?;
-    let tool_call = CallToolRequestParams {name, arguments:Some(arguments), meta: None, task: None};
+    let tool_call = CallToolRequestParams {
+        name,
+        arguments: Some(arguments),
+        meta: RequestMetaObject::default(),
+        input_responses: None,
+        request_state: None,
+    };
     let tool_result = client.request_tool_call(tool_call).await.map_err(|e| AgenticLoopError::MCPConnectionError(
         format!("Failed to call tool: {}", e)
     ))?;
@@ -212,7 +211,17 @@ struct SimpleClientHandler;
 impl ClientHandler for SimpleClientHandler {
     // Use default implementations for all handler methods
     // Override specific methods as needed for custom behavior
-    // I don't need to override any methods for now 
+    /// Forward the MCP server's stderr lines to the `mcp_stderr` tracing target.
+    /// (The SDK's stderr reader is no longer busy-looping since v1.0, so the old
+    /// NoStderrTransport workaround is gone; this keeps the previous log routing.)
+    async fn handle_process_error(
+        &self,
+        error_message: String,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<(), RpcError> {
+        warn!(target: "mcp_stderr", "{}", error_message);
+        Ok(())
+    }
 }
 
 
@@ -222,50 +231,46 @@ mod tests {
 
     use super::*;
 
-    //WARNING: This test will run the command "uvx mcp-shell-server" - It will fail if uvx is not installed or not in the path!
+    //WARNING: This test will run "npx -y @modelcontextprotocol/server-everything@latest" -
+    //It will fail if npx is not installed or not in the path!
+    //NOTE: rust-mcp-sdk 2.x speaks the stateless MCP 2026-07-28 protocol (no initialize
+    //handshake). Legacy servers that require initialization first (e.g. mcp-shell-server)
+    //are NOT compatible and will answer tools/list with -32602.
     #[tokio::test]
-    #[ignore = "integration test: spawns a real `uvx mcp-shell-server` (requires uv/uvx on PATH + \
-                network to fetch the package). Run manually with `cargo test -p agentic-loop -- --ignored`."]
+    #[ignore = "integration test: spawns a real `npx @modelcontextprotocol/server-everything` \
+                (requires npx on PATH + network to fetch the package). \
+                Run manually with `cargo test -p agentic-loop -- --ignored`."]
     async fn test_mcp_tool_flow() {
         //Step 1: Connect to the MCP server
         let mut mcp_connection = MCPConnection::new("test_mcp_server".into(), MCPServerConfig {
-            command: "uvx".into(),
-            args: vec!["mcp-shell-server".into()],
-            env: HashMap::from([("ALLOW_COMMANDS".into(), "pwd".into())]),
+            command: "npx".into(),
+            args: vec!["-y".into(), "@modelcontextprotocol/server-everything@latest".into()],
+            env: HashMap::new(),
         });
         mcp_connection.connect().await.unwrap();
 
-    //Step 2: Get the tools list
-     mcp_connection.update_tools().await.unwrap();
-     let tools = mcp_connection.tools();
-    assert!(!tools.is_empty(), "Tools list should not be empty for shell server");
-    assert!(tools.iter().any(|tool| tool.name == "shell_execute"), "shell_execute tool should be available");
-    
-    //Step 3: Call the tools
-    
-    
-    let tool_result = mcp_connection.call_tool(
-        "shell_execute".into(),
-        serde_json::json!({"directory":"/" , "command": ["pwd"]} ).as_object().unwrap().clone()).await.unwrap();
-    assert_eq!(tool_result.is_error, Some(false),"Tool call should not return an error");
+        //Step 2: Get the tools list
+        mcp_connection.update_tools().await.unwrap();
+        let tools = mcp_connection.tools();
+        assert!(!tools.is_empty(), "Tools list should not be empty for server-everything");
+        assert!(tools.iter().any(|tool| tool.name == "get-sum"), "get-sum tool should be available");
 
-    //Step 4 pwd in / should return the current directory which is /
-    //print the tool result ( you have to iterate over structured_content and print the text)
-    // tool_result.content.iter().for_each(|c| {
-    //     println!("Content: {:?}", c.as_text_content().unwrap().text);
-    // });
+        //Step 3: Call the tool — 100 + 28 = 128
+        let tool_result = mcp_connection.call_tool(
+            "get-sum".into(),
+            serde_json::json!({"a": 100, "b": 28}).as_object().unwrap().clone()).await.unwrap();
+        assert_ne!(tool_result.is_error, Some(true), "Tool call should not return an error");
+        let text = tool_result.content.first().unwrap().as_text_content().unwrap().text.clone();
+        assert!(text.contains("128"), "get-sum(100, 28) should return 128, got: {text}");
 
-    // Alternatevely  if we pass wrong params it shoudl fail
-
-    
-    
-    let tool_result = mcp_connection.call_tool("shell_execute".into(),
-        serde_json::json!({"directory":"/" , "command": ["ls"]} ).as_object().unwrap().clone()).await.unwrap();
-    assert_eq!(tool_result.is_error, Some(true),"Tool call should return an error");
-    
-    // tool_result.content.iter().for_each(|c| {
-    //     println!("Content: {:?}", c.as_text_content().unwrap().text);
-    // });
-
+        //Step 4: Invalid arguments (missing "b") should surface as an error —
+        //either a JSON-RPC error or a tool result flagged with is_error.
+        let bad_result = mcp_connection.call_tool(
+            "get-sum".into(),
+            serde_json::json!({"a": 100}).as_object().unwrap().clone()).await;
+        // A JSON-RPC error response (Err) is equally acceptable here.
+        if let Ok(r) = bad_result {
+            assert_eq!(r.is_error, Some(true), "Tool call with missing args should return an error");
+        }
     }
 }
