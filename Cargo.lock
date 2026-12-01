@@ -4180,7 +4180,7 @@ dependencies = [
  "url",
  "uuid",
  "webbrowser",
- "zbus 5.19.0",
+ "zbus 6.5.0",
 ]
 
 [[package]]
