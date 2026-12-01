@@ -75,7 +75,7 @@ rand = "0.10"
 # HTTP server for file attachments (async)
 axum = { version = "0.8", features = ["ws"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["cors", "fs", "timeout", "limit"] }
+tower-http = { version = "0.7", features = ["cors", "fs", "timeout", "limit"] }
 multer = "3.0"
 
 # URL handling
