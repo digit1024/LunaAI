@@ -52,7 +52,7 @@ futures = "0.3"
 async-stream = "0.3"
 
 # File operations
-dirs = "6.0.0"
+dirs = "7.0.0"
 
 # Web browser
 webbrowser = "1.2.4"
@@ -70,7 +70,7 @@ url = "2.5.4"
 zbus = "5.12.0"
 
 # Audio support
-rodio = "0.22"
+rodio = "0.23"
 rust-embed = "8.1"
 
 # Clipboard support
@@ -80,7 +80,7 @@ arboard = "3.2"
 pulldown-cmark = "0.13"
 
 # Base64 decoding for data: URI images
-base64 = "0.22"
+base64 = "0.23"
 
 # Selectable text in message bubbles (vendored; patched for libcosmic iced ellipsize)
 iced_selection = { path = "vendor/iced_selection", features = ["markdown", "cosmic"] }

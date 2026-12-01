@@ -26,7 +26,7 @@ clap = { version = "4.0", features = ["derive"] }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 iana-time-zone = "0.1"
-cron = "0.16"
+cron = "0.17"
 
 # UUIDs
 uuid = { version = "1.0", features = ["v4", "serde"] }
@@ -57,10 +57,10 @@ pin-project = "1.0"
 
 
 # File operations
-dirs = "6.0.0"
+dirs = "7.0.0"
 
 # Base64 encoding
-base64 = "0.22.1"
+base64 = "0.23.1"
 
 # Document to markdown conversion
 markdownify = "0.3.7"
@@ -75,20 +75,20 @@ rand = "0.10"
 # HTTP server for file attachments (async)
 axum = { version = "0.8", features = ["ws"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["cors", "fs", "timeout", "limit"] }
+tower-http = { version = "0.7", features = ["cors", "fs", "timeout", "limit"] }
 multer = "3.0"
 
 # URL handling
 url = "2.5.4"
 
 # SQLite for storage
-rusqlite = { version = "0.42", features = ["bundled", "chrono", "uuid", "load_extension"] }
+rusqlite = { version = "0.43", features = ["bundled", "chrono", "uuid", "load_extension"] }
 # Vector search for long-term memory (sqlite-vec extension)
 sqlite-vec = "0.1.6"
 tokio-stream = "0.1"
 
 # Token counting
-tiktoken-rs = "0.9"
+tiktoken-rs = "0.12"
 
 # MIME type detection for file uploads
 mime_guess = "2.0"
