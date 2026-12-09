@@ -6,31 +6,29 @@
 
 [advisories]
 ignore = [
-    # ── zip 8.6.0 — revisit by 2027-02-13 ────────────────────────────────
-    # Pulled in transitively by `markdownify` (document->markdown conversion
-    # for uploaded attachments). markdownify 0.3.9 (latest at time of writing)
-    # still pins `zip = "^8.6.0"`, so no compatible update can clear these.
-    # markdownify's conversion path reads archive entries in memory
-    # (docx/xlsx XML parsing) and never calls the vulnerable
-    # `ZipArchive::extract()` / `ZipStreamReader::extract()` filesystem APIs
-    # these advisories describe, so the symlink/permissions/process-abort
-    # vectors are not reachable from this codebase.
-    # Upstream: zip 8->9 already merged on `main` (Skardyy/mcat#112) but not
-    # yet in a published markdownify release; 0.3.9 still pins zip ^8.6.0.
-    # These clear once a new markdownify version ships.
-    "RUSTSEC-2026-0367",
-    "RUSTSEC-2026-0368",
-    "RUSTSEC-2026-0369",
-    "RUSTSEC-2026-0429",
-
-    # ── calamine 0.36.1 — revisit by 2027-02-13 ──────────────────────────
-    # XLS/XLSX parser, also pinned by markdownify (^0.36.1).
-    # RUSTSEC-2026-0436: panic / unbounded allocation on malformed CFB/OLE2
-    # input. Reachable in principle via crafted `.xls` uploads, but uploads
-    # are API-key authenticated and content-classified before conversion, and
-    # conversion runs inside a spawned tokio task — a panic aborts only that
-    # task, not the server. Accepted risk until markdownify bumps calamine.
-    # Upstream: PR opened — Skardyy/mcat#115 (bump calamine 0.36.1 -> 0.38).
-    # Fallback if upstream stalls: vendor a patched markdownify fork.
-    "RUSTSEC-2026-0436",
+    # ── calamine 0.38.0 — revisit by 2027-03-09 ──────────────────────────
+    # XLS/XLSB/ODS parser, pulled in transitively by `markdownify` (document ->
+    # markdown conversion for uploaded attachments). markdownify 0.3.10 (latest
+    # published) pins `calamine ^0.38`, so `cargo update` cannot reach the
+    # patched 0.39.0 and no compatible upgrade clears this today.
+    #
+    # RUSTSEC-2026-0628: crafted .xls/.xlsb/.ods files cause panics / unbounded
+    # allocations in calamine's legacy binary readers (DoS; patched >= 0.39.0).
+    # markdownify reaches those readers via open_workbook_auto_from_rs on
+    # uploaded spreadsheets, but uploads are API-key authenticated and content-
+    # classified before conversion, and conversion runs inside a spawned tokio
+    # task — a panic aborts only that task, not the server. Accepted risk until
+    # a markdownify release ships calamine >= 0.39.
+    #
+    # Upstream: PR opened — Skardyy/mcat#128 (bump calamine 0.38 -> 0.39). Once
+    # it is merged AND published to crates.io, run `cargo update -p markdownify`
+    # and drop this entry. Fallback if upstream stalls: vendor a patched fork.
+    #
+    # Removed stale ignores (no longer applicable to the current lock):
+    #   RUSTSEC-2026-0436  calamine CFB/OLE2 reader — patched >= 0.38.0 (lock
+    #                      is on 0.38.0).
+    #   RUSTSEC-2026-0367 / -0368 / -0369 / -0429  zip 8.6.0 — markdownify
+    #                      0.3.10 moved to zip ^9.0.5 and the lock is on zip
+    #                      9.8.2, which is >= 9.0.0 (patched for all four).
+    "RUSTSEC-2026-0628",
 ]
