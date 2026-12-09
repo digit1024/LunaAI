@@ -43,7 +43,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tracing-appender = "0.2"
 
 # WebSocket support for MCP
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 
 # Socket utilities for TCP keepalive configuration
 socket2 = "0.6"
