@@ -193,6 +193,79 @@ impl SseBodyCapture {
     }
 }
 
+/// Reassembles complete SSE events from arbitrarily-split network chunks.
+/// TCP chunk boundaries do not line up with SSE event boundaries, so we must
+/// buffer raw bytes until we see a blank-line terminator (`\n\n` or
+/// `\r\n\r\n`) before converting to UTF-8. The trailing separator is not
+/// part of the returned event.
+struct SseEventBuffer {
+    buf: Vec<u8>,
+}
+
+enum SseEventOutcome {
+    Continue,
+    ConsumerClosed,
+    InvalidUtf8(String),
+}
+
+impl SseEventBuffer {
+    fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    /// Append raw network bytes and return every complete event now available,
+    /// oldest first. Never converts an incomplete tail.
+    fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
+        self.buf.extend_from_slice(bytes);
+        let mut events = Vec::new();
+        while let Some((end, sep_len)) = Self::find_event_boundary(&self.buf) {
+            let mut event: Vec<u8> = self.buf[..end].to_vec();
+            // A `\r` can be left behind when the event ended with `\r\n\r\n`
+            // and we scanned for the shorter `\n\n` separator.
+            if event.last() == Some(&b'\r') {
+                event.pop();
+            }
+            self.buf.drain(..end + sep_len);
+            events.push(event);
+        }
+        events
+    }
+
+    /// Flush bytes left when the provider closed without a trailing blank
+    /// line. Returns `None` if the buffer is empty.
+    fn finish(&mut self) -> Option<Vec<u8>> {
+        if self.buf.is_empty() {
+            return None;
+        }
+        let mut event = std::mem::take(&mut self.buf);
+        if event.last() == Some(&b'\r') {
+            event.pop();
+        }
+        if event.is_empty() {
+            None
+        } else {
+            Some(event)
+        }
+    }
+
+    fn find_event_boundary(buf: &[u8]) -> Option<(usize, usize)> {
+        let lf = buf
+            .windows(2)
+            .position(|w| w == b"\n\n".as_slice())
+            .map(|i| (i, 2));
+        let crlf = buf
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n".as_slice())
+            .map(|i| (i, 4));
+        match (lf, crlf) {
+            (Some(lf), Some(crlf)) => Some(if lf.0 <= crlf.0 { lf } else { crlf }),
+            (Some(lf), None) => Some(lf),
+            (None, Some(crlf)) => Some(crlf),
+            (None, None) => None,
+        }
+    }
+}
+
 /// Trim a long body snapshot to `head` + `tail` chars with an elision
 /// marker in the middle, so degraded-outcome logs don't flood when the
 /// captured tail is 32 KB. Keep `head` and `tail` smallish (≤4 KB total
@@ -393,7 +466,7 @@ impl OpenAIClient {
             .collect()
     }
 
-    /// Parse one HTTP chunk worth of SSE bytes. Pulls deltas, tool calls,
+    /// Parse one complete SSE event. Pulls deltas, tool calls,
     /// `finish_reason`, terminal usage, and tracks whether `[DONE]` was
     /// seen so the caller can detect mid-stream provider drops.
     fn parse_stream_chunk(
@@ -436,6 +509,72 @@ impl OpenAIClient {
         events
     }
 
+    /// Process one complete SSE event (already reassembled across network
+    /// chunks). The caller stops the stream task on any non-`Continue`
+    /// outcome; invalid UTF-8 also needs the span finished by the caller.
+    #[allow(clippy::too_many_arguments)]
+    fn process_sse_event(
+        event_bytes: Vec<u8>,
+        tool_states: &mut HashMap<usize, StreamedToolCallState>,
+        finish_reason: &mut Option<String>,
+        usage: &mut Option<OpenAIUsage>,
+        saw_done: &mut bool,
+        span: &mut LlmCallSpan,
+        content_chars: &mut usize,
+        completed_tool_calls: &mut usize,
+        last_event: &mut Instant,
+        body_capture: &SseBodyCapture,
+        call_id: uuid::Uuid,
+        model_for_log: &str,
+        tx: &mpsc::UnboundedSender<Result<ChatStreamEvent, LlmError>>,
+    ) -> SseEventOutcome {
+        let event_str = match String::from_utf8(event_bytes) {
+            Ok(s) => s,
+            Err(err) => {
+                let msg = format!("Invalid UTF-8 in stream: {}", err);
+                log_response_body_on_failure(
+                    body_capture,
+                    call_id,
+                    "openai",
+                    model_for_log,
+                    "utf8",
+                );
+                let _ = tx.send(Err(LlmError::Api(msg.clone())));
+                return SseEventOutcome::InvalidUtf8(msg);
+            }
+        };
+
+        // P2: SSE comment lines (DeepSeek emits `: keep-alive` while a
+        // request is queued) are evidence of provider liveness too.
+        if Self::chunk_has_liveness_signal(&event_str) {
+            *last_event = Instant::now();
+        }
+
+        let events = Self::parse_stream_chunk(
+            &event_str,
+            tool_states,
+            finish_reason,
+            usage,
+            saw_done,
+        );
+        for event in events {
+            match &event {
+                ChatStreamEvent::ToolCall(_) => {
+                    span.observe_tool_call();
+                    *completed_tool_calls += 1;
+                }
+                ChatStreamEvent::Content(c) => {
+                    *content_chars += c.chars().count();
+                }
+                ChatStreamEvent::Reasoning(_) => {}
+            }
+            if tx.send(Ok(event)).is_err() {
+                return SseEventOutcome::ConsumerClosed;
+            }
+        }
+        SseEventOutcome::Continue
+    }
+
     fn extract_choice_events(
         choice: OpenAIStreamChoice,
         tool_states: &mut HashMap<usize, StreamedToolCallState>,
@@ -469,10 +608,31 @@ impl OpenAIClient {
                         state.arguments.push_str(&arguments);
                     }
                 }
-                if let Some(tool_call) = state.try_into_tool_call() {
-                    events.push(ChatStreamEvent::ToolCall(tool_call));
-                    tool_states.remove(&idx);
-                }
+                // Finalization happens once the stream ends (or the provider
+                // signals `finish_reason=tool_calls`). Emitting here on every
+                // delta can dispatch a call before all argument deltas land.
+            }
+        }
+        events
+    }
+
+    /// Convert every accumulated tool-call state whose arguments form valid
+    /// JSON into a `ChatStreamEvent::ToolCall`, preserving index order for
+    /// parallel calls. Incomplete states stay in the map for the caller's
+    /// existing partial-tool-call reporting.
+    fn drain_completed_tool_calls(
+        tool_states: &mut HashMap<usize, StreamedToolCallState>,
+    ) -> Vec<ChatStreamEvent> {
+        let mut indices: Vec<usize> = tool_states.keys().copied().collect();
+        indices.sort_unstable();
+        let mut events = Vec::new();
+        for idx in indices {
+            let Some(state) = tool_states.get(&idx) else {
+                continue;
+            };
+            if let Some(tool_call) = state.try_into_tool_call() {
+                events.push(ChatStreamEvent::ToolCall(tool_call));
+                tool_states.remove(&idx);
             }
         }
         events
@@ -929,56 +1089,35 @@ impl LlmClient for OpenAIClient {
             let mut completed_tool_calls: usize = 0;
             let mut body_capture = SseBodyCapture::new(SSE_BODY_CAPTURE_CAP);
 
+            let mut event_buffer = SseEventBuffer::new();
             while let Some(chunk_result) = bytes_stream.next().await {
                 match chunk_result {
                     Ok(chunk) => {
                         bytes_in += chunk.len();
                         span.observe_bytes(chunk.len());
                         body_capture.append(&chunk);
-                        match String::from_utf8(chunk.to_vec()) {
-                            Ok(chunk_str) => {
-                                // P2: SSE comment lines (DeepSeek emits
-                                // `: keep-alive` while a request is queued)
-                                // are evidence of provider liveness too.
-                                if Self::chunk_has_liveness_signal(&chunk_str) {
-                                    last_event = Instant::now();
+                        for event_bytes in event_buffer.push(&chunk) {
+                            match OpenAIClient::process_sse_event(
+                                event_bytes,
+                                &mut tool_states,
+                                &mut finish_reason,
+                                &mut usage,
+                                &mut saw_done,
+                                &mut span,
+                                &mut content_chars,
+                                &mut completed_tool_calls,
+                                &mut last_event,
+                                &body_capture,
+                                call_id,
+                                &model_for_log,
+                                &tx,
+                            ) {
+                                SseEventOutcome::Continue => {}
+                                SseEventOutcome::ConsumerClosed => return,
+                                SseEventOutcome::InvalidUtf8(msg) => {
+                                    span.finish_error(CallOutcome::Parse, "utf8", msg);
+                                    return;
                                 }
-
-                                let events = OpenAIClient::parse_stream_chunk(
-                                    &chunk_str,
-                                    &mut tool_states,
-                                    &mut finish_reason,
-                                    &mut usage,
-                                    &mut saw_done,
-                                );
-                                for event in events {
-                                    match &event {
-                                        ChatStreamEvent::ToolCall(_) => {
-                                            span.observe_tool_call();
-                                            completed_tool_calls += 1;
-                                        }
-                                        ChatStreamEvent::Content(c) => {
-                                            content_chars += c.chars().count();
-                                        }
-                                        ChatStreamEvent::Reasoning(_) => {}
-                                    }
-                                    if tx.send(Ok(event)).is_err() {
-                                        return;
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                let msg = format!("Invalid UTF-8 in stream: {}", err);
-                                log_response_body_on_failure(
-                                    &body_capture,
-                                    call_id,
-                                    "openai",
-                                    &model_for_log,
-                                    "utf8",
-                                );
-                                span.finish_error(CallOutcome::Parse, "utf8", msg.clone());
-                                let _ = tx.send(Err(LlmError::Api(msg)));
-                                return;
                             }
                         }
                     }
@@ -995,6 +1134,44 @@ impl LlmClient for OpenAIClient {
                         let _ = tx.send(Err(LlmError::Http(e)));
                         return;
                     }
+                }
+            }
+
+            // Providers may close without a trailing blank line; flush the tail
+            // as one final event so its deltas are not silently dropped.
+            if let Some(event_bytes) = event_buffer.finish() {
+                match OpenAIClient::process_sse_event(
+                    event_bytes,
+                    &mut tool_states,
+                    &mut finish_reason,
+                    &mut usage,
+                    &mut saw_done,
+                    &mut span,
+                    &mut content_chars,
+                    &mut completed_tool_calls,
+                    &mut last_event,
+                    &body_capture,
+                    call_id,
+                    &model_for_log,
+                    &tx,
+                ) {
+                    SseEventOutcome::Continue => {}
+                    SseEventOutcome::ConsumerClosed => return,
+                    SseEventOutcome::InvalidUtf8(msg) => {
+                        span.finish_error(CallOutcome::Parse, "utf8", msg);
+                        return;
+                    }
+                }
+            }
+
+            // Finalize tool calls only after the stream has ended: emitting
+            // inside the per-delta loop could dispatch a call before all of
+            // its argument deltas arrived.
+            for event in Self::drain_completed_tool_calls(&mut tool_states) {
+                span.observe_tool_call();
+                completed_tool_calls += 1;
+                if tx.send(Ok(event)).is_err() {
+                    return;
                 }
             }
 
@@ -1118,5 +1295,161 @@ impl LlmClient for OpenAIClient {
         });
 
         Ok(Box::pin(UnboundedReceiverStream::new(rx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool_delta_event(
+        id: Option<&str>,
+        name: Option<&str>,
+        arguments: Option<&str>,
+        finish_reason: Option<&str>,
+    ) -> String {
+        let mut function = serde_json::Map::new();
+        if let Some(name) = name {
+            function.insert("name".to_string(), serde_json::json!(name));
+        }
+        if let Some(arguments) = arguments {
+            function.insert("arguments".to_string(), serde_json::json!(arguments));
+        }
+        let mut delta = serde_json::Map::new();
+        delta.insert("index".to_string(), serde_json::json!(0));
+        if let Some(id) = id {
+            delta.insert("id".to_string(), serde_json::json!(id));
+        }
+        if !function.is_empty() {
+            delta.insert("function".to_string(), serde_json::Value::Object(function));
+        }
+        let payload = serde_json::json!({
+            "choices": [{
+                "delta": { "tool_calls": [serde_json::Value::Object(delta)] },
+                "finish_reason": finish_reason,
+            }]
+        });
+        format!("data: {payload}\n\n")
+    }
+
+    #[test]
+    fn sse_event_split_at_every_byte_offset_is_reassembled() {
+        let raw = b"data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
+        let expected = raw[..raw.len() - 2].to_vec();
+        for split in 0..=raw.len() {
+            let mut buffer = SseEventBuffer::new();
+            let mut events = buffer.push(&raw[..split]);
+            events.extend(buffer.push(&raw[split..]));
+            assert_eq!(events.len(), 1, "split at byte {split}");
+            assert_eq!(events[0], expected, "split at byte {split}");
+            assert!(buffer.finish().is_none(), "split at byte {split}");
+        }
+    }
+
+    #[test]
+    fn sse_event_buffer_supports_crlf_separators() {
+        let mut buffer = SseEventBuffer::new();
+        let events = buffer.push(b"data: one\r\n\r\n: keep-alive\r\n\r\ndata: two\r\n\r\n");
+        assert_eq!(
+            events,
+            vec![
+                b"data: one".to_vec(),
+                b": keep-alive".to_vec(),
+                b"data: two".to_vec(),
+            ]
+        );
+        assert!(buffer.finish().is_none());
+    }
+
+    #[test]
+    fn sse_event_split_inside_multibyte_utf8_is_reassembled() {
+        let raw = "data: {\"text\":\"héllo—世界\"}\n\n".as_bytes();
+        let expected = raw[..raw.len() - 2].to_vec();
+        for split in 0..=raw.len() {
+            let mut buffer = SseEventBuffer::new();
+            let mut events = buffer.push(&raw[..split]);
+            events.extend(buffer.push(&raw[split..]));
+            assert_eq!(events.len(), 1, "split at byte {split}");
+            assert_eq!(events[0], expected, "split at byte {split}");
+            assert!(
+                std::str::from_utf8(&events[0]).is_ok(),
+                "split at byte {split}"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_call_arguments_reassemble_across_deltas_and_chunk_splits() {
+        let arguments = r#"{"path":"/home/user/config.toml.backup.20261211_summaryprompt","script":"f.read()"}"#;
+        let argument_split = arguments.find("summaryprompt").unwrap() + 3;
+        let first = tool_delta_event(
+            Some("call_1"),
+            Some("_execute"),
+            Some(&arguments[..argument_split]),
+            None,
+        );
+        let second = tool_delta_event(
+            None,
+            None,
+            Some(&arguments[argument_split..]),
+            Some("tool_calls"),
+        );
+        let stream = format!("{first}{second}");
+        let bytes = stream.as_bytes();
+        let expected_args: serde_json::Value = serde_json::from_str(arguments).unwrap();
+
+        for split in 0..=bytes.len() {
+            let mut buffer = SseEventBuffer::new();
+            let mut tool_states = HashMap::new();
+            let mut finish_reason = None;
+            let mut usage = None;
+            let mut saw_done = false;
+            let mut events = Vec::new();
+
+            for piece in [&bytes[..split], &bytes[split..]] {
+                for event_bytes in buffer.push(piece) {
+                    let event_str = String::from_utf8(event_bytes).unwrap();
+                    events.extend(OpenAIClient::parse_stream_chunk(
+                        &event_str,
+                        &mut tool_states,
+                        &mut finish_reason,
+                        &mut usage,
+                        &mut saw_done,
+                    ));
+                }
+            }
+
+            assert!(buffer.finish().is_none(), "split at byte {split}");
+            assert!(
+                events.is_empty(),
+                "tool calls must not be emitted before finalization at split {split}"
+            );
+            assert_eq!(finish_reason.as_deref(), Some("tool_calls"));
+
+            let state = tool_states.get(&0).expect("tool state");
+            assert_eq!(state.arguments, arguments, "split at byte {split}");
+            assert_eq!(state.name.as_deref(), Some("_execute"));
+
+            let finalized = OpenAIClient::drain_completed_tool_calls(&mut tool_states);
+            assert_eq!(finalized.len(), 1, "split at byte {split}");
+            match &finalized[0] {
+                ChatStreamEvent::ToolCall(tool_call) => {
+                    assert_eq!(tool_call.id, "call_1");
+                    assert_eq!(tool_call.name, "_execute");
+                    assert_eq!(tool_call.parameters, expected_args);
+                }
+                other => panic!("unexpected event at split {split}: {other:?}"),
+            }
+            assert!(tool_states.is_empty());
+        }
+    }
+
+    #[test]
+    fn sse_event_buffer_flushes_trailing_event_without_blank_line() {
+        let mut buffer = SseEventBuffer::new();
+        assert!(buffer.push(b"data: {\"a\":1}").is_empty());
+        let tail = buffer.finish().expect("trailing event must be flushed");
+        assert_eq!(tail, b"data: {\"a\":1}");
+        assert!(buffer.finish().is_none());
     }
 }
