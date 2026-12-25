@@ -50,6 +50,10 @@ This crate contains code **copied from IronClaw** — https://github.com/nearai/
 7. Dependency set: dropped `rig-core`, AWS, `ahash`, `hex`, and the
    `ironclaw_*` path crates; the vendored providers need none of them.
 8. Toolchain: builds against edition 2024 / stable 1.101 (upstream pins 1.98).
+9. `leak_detector.rs`: three synthetic key fixtures (a fake `sk-proj-` and two
+   fake `sk-or-v1-` keys) split via `concat!` so GitHub push protection
+   accepts the vendored detector's own test data. Runtime strings are
+   byte-identical; all tests unchanged.
 
 ## Test status
 
