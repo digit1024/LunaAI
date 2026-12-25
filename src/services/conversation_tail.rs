@@ -32,12 +32,11 @@ pub fn ids_to_repair_incomplete_tool_tail(db_messages: &[StorageMessage]) -> Vec
 
     let mut fulfilled = HashSet::new();
     for msg in db_messages.iter().skip(last_assistant_idx + 1) {
-        if msg.role == "tool" {
-            if let Some(ref tid) = msg.tool_call_id {
-                if required_ids.contains(tid.as_str()) {
-                    fulfilled.insert(tid.as_str());
-                }
-            }
+        if msg.role == "tool"
+            && let Some(ref tid) = msg.tool_call_id
+            && required_ids.contains(tid.as_str())
+        {
+            fulfilled.insert(tid.as_str());
         }
     }
 
@@ -47,12 +46,11 @@ pub fn ids_to_repair_incomplete_tool_tail(db_messages: &[StorageMessage]) -> Vec
 
     let mut ids = vec![assistant.id];
     for msg in db_messages.iter().skip(last_assistant_idx + 1) {
-        if msg.role == "tool" {
-            if let Some(ref tid) = msg.tool_call_id {
-                if required_ids.contains(tid.as_str()) {
-                    ids.push(msg.id);
-                }
-            }
+        if msg.role == "tool"
+            && let Some(ref tid) = msg.tool_call_id
+            && required_ids.contains(tid.as_str())
+        {
+            ids.push(msg.id);
         }
     }
     ids

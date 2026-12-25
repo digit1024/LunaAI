@@ -52,12 +52,12 @@ impl ConversationSubscriptions {
         let mut subscribers = self.subscribers.write().await;
 
         // Remove from previous conversation's subscribers
-        if let Some(old_conv) = viewing.remove(&connection_id) {
-            if let Some(list) = subscribers.get_mut(&old_conv) {
-                list.retain(|(c, _)| *c != connection_id);
-                if list.is_empty() {
-                    subscribers.remove(&old_conv);
-                }
+        if let Some(old_conv) = viewing.remove(&connection_id)
+            && let Some(list) = subscribers.get_mut(&old_conv)
+        {
+            list.retain(|(c, _)| *c != connection_id);
+            if list.is_empty() {
+                subscribers.remove(&old_conv);
             }
         }
 
@@ -140,12 +140,12 @@ impl ConversationSubscriptions {
         let mut viewing = self.viewing.write().await;
         let mut subscribers = self.subscribers.write().await;
 
-        if let Some(conv_id) = viewing.remove(&connection_id) {
-            if let Some(list) = subscribers.get_mut(&conv_id) {
-                list.retain(|(c, _)| *c != connection_id);
-                if list.is_empty() {
-                    subscribers.remove(&conv_id);
-                }
+        if let Some(conv_id) = viewing.remove(&connection_id)
+            && let Some(list) = subscribers.get_mut(&conv_id)
+        {
+            list.retain(|(c, _)| *c != connection_id);
+            if list.is_empty() {
+                subscribers.remove(&conv_id);
             }
         }
     }

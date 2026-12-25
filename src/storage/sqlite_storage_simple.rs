@@ -523,19 +523,20 @@ impl SqliteStorage {
             .execute("INSERT INTO memory_fts(memory_fts) VALUES('rebuild')", [])?;
 
         // Create memory_vec virtual table for vector search when embedding is enabled
-        if let Some(dim) = embedding_dimension {
-            if dim > 0 {
-                let sql = format!(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(embedding float[{}])",
-                    dim
-                );
-                if let Err(e) = conn.execute(&sql, []) {
-                    tracing::warn!(error = %e, dim, "Failed to create memory_vec table");
-                }
+        if let Some(dim) = embedding_dimension
+            && dim > 0
+        {
+            let sql = format!(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(embedding float[{}])",
+                dim
+            );
+            if let Err(e) = conn.execute(&sql, []) {
+                tracing::warn!(error = %e, dim, "Failed to create memory_vec table");
+            }
 
-                // Chunked attachment text for semantic search (same embedding dimension as memory)
-                conn.execute(
-                    "CREATE TABLE IF NOT EXISTS attachment_doc_chunk (
+            // Chunked attachment text for semantic search (same embedding dimension as memory)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS attachment_doc_chunk (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         conversation_id TEXT NOT NULL,
                         attachment_uid TEXT NOT NULL,
@@ -544,24 +545,23 @@ impl SqliteStorage {
                         text TEXT NOT NULL,
                         content_hash TEXT NOT NULL
                     )",
-                    [],
-                )?;
-                conn.execute(
+                [],
+            )?;
+            conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_attachment_chunk_conv ON attachment_doc_chunk(conversation_id)",
                     [],
                 )?;
-                conn.execute(
+            conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_attachment_chunk_uid ON attachment_doc_chunk(conversation_id, attachment_uid)",
                     [],
                 )?;
 
-                let sql_doc = format!(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS attachment_doc_vec USING vec0(embedding float[{}])",
-                    dim
-                );
-                if let Err(e) = conn.execute(&sql_doc, []) {
-                    tracing::warn!(error = %e, dim, "Failed to create attachment_doc_vec table");
-                }
+            let sql_doc = format!(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS attachment_doc_vec USING vec0(embedding float[{}])",
+                dim
+            );
+            if let Err(e) = conn.execute(&sql_doc, []) {
+                tracing::warn!(error = %e, dim, "Failed to create attachment_doc_vec table");
             }
         }
 

@@ -66,10 +66,10 @@ pub fn parse_run_at(s: &str) -> Result<i64> {
     }
 
     // Absolute: ISO 8601 or Unix timestamp
-    if let Ok(ts) = s.parse::<i64>() {
-        if ts > 0 {
-            return Ok(ts);
-        }
+    if let Ok(ts) = s.parse::<i64>()
+        && ts > 0
+    {
+        return Ok(ts);
     }
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
         return Ok(dt.with_timezone(&Utc).timestamp());

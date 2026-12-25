@@ -80,10 +80,10 @@ impl FileClient {
                 .mime_str(&mime_type)?;
 
             let mut form = multipart::Form::new().part("file", file_part);
-            if let Some(cid) = conversation_id {
-                if !cid.is_empty() {
-                    form = form.text("conversation_id", cid.to_string());
-                }
+            if let Some(cid) = conversation_id
+                && !cid.is_empty()
+            {
+                form = form.text("conversation_id", cid.to_string());
             }
 
             let url = format!("{}/api/attach-file", base.trim_end_matches('/'));

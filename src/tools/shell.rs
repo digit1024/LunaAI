@@ -207,13 +207,13 @@ impl ShellTool {
             .spawn()
             .map_err(|e| format!("Failed to execute '{}': {}", argv[0], e))?;
 
-        if let Some(input) = stdin {
-            if let Some(mut si) = child.stdin.take() {
-                let bytes = input.as_bytes().to_vec();
-                tokio::spawn(async move {
-                    let _ = si.write_all(&bytes).await;
-                });
-            }
+        if let Some(input) = stdin
+            && let Some(mut si) = child.stdin.take()
+        {
+            let bytes = input.as_bytes().to_vec();
+            tokio::spawn(async move {
+                let _ = si.write_all(&bytes).await;
+            });
         }
 
         let cap = self.config.output_limit_bytes;
@@ -267,13 +267,13 @@ impl ShellTool {
             children.push(child);
         }
 
-        if let Some(input) = stdin {
-            if let Some(mut si) = children[0].stdin.take() {
-                let bytes = input.as_bytes().to_vec();
-                tokio::spawn(async move {
-                    let _ = si.write_all(&bytes).await;
-                });
-            }
+        if let Some(input) = stdin
+            && let Some(mut si) = children[0].stdin.take()
+        {
+            let bytes = input.as_bytes().to_vec();
+            tokio::spawn(async move {
+                let _ = si.write_all(&bytes).await;
+            });
         }
 
         let last = children.len() - 1;

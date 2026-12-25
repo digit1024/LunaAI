@@ -72,18 +72,17 @@ pub fn create_attachment(file_path: &str) -> Result<Attachment> {
     let mut mime_type = get_mime_type_from_extension(&extension);
     let mut file_type = FileType::from_extension(&extension);
 
-    if extension.is_empty() || !mime::is_known_ext(&extension) {
-        if let Ok(head) = read_head(path, 8192) {
-            if let Some(sniffed) = mime::sniff(&head) {
-                if sniffed.mime.starts_with("image/") || sniffed.ext == "pdf" {
-                    extension = sniffed.ext.to_string();
-                    mime_type = sniffed.mime.to_string();
-                    file_type = FileType::from_extension(&extension);
-                } else if extension.is_empty() && sniffed.ext == "txt" {
-                    mime_type = "text/plain".to_string();
-                    file_type = FileType::Text;
-                }
-            }
+    if (extension.is_empty() || !mime::is_known_ext(&extension))
+        && let Ok(head) = read_head(path, 8192)
+        && let Some(sniffed) = mime::sniff(&head)
+    {
+        if sniffed.mime.starts_with("image/") || sniffed.ext == "pdf" {
+            extension = sniffed.ext.to_string();
+            mime_type = sniffed.mime.to_string();
+            file_type = FileType::from_extension(&extension);
+        } else if extension.is_empty() && sniffed.ext == "txt" {
+            mime_type = "text/plain".to_string();
+            file_type = FileType::Text;
         }
     }
 

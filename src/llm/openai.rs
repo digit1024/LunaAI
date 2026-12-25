@@ -581,16 +581,16 @@ impl OpenAIClient {
     ) -> Vec<ChatStreamEvent> {
         let mut events = Vec::new();
 
-        if let Some(content_delta) = choice.delta.content {
-            if !content_delta.is_empty() {
-                events.push(ChatStreamEvent::Content(content_delta));
-            }
+        if let Some(content_delta) = choice.delta.content
+            && !content_delta.is_empty()
+        {
+            events.push(ChatStreamEvent::Content(content_delta));
         }
 
-        if let Some(reasoning_delta) = choice.delta.reasoning_content {
-            if !reasoning_delta.is_empty() {
-                events.push(ChatStreamEvent::Reasoning(reasoning_delta));
-            }
+        if let Some(reasoning_delta) = choice.delta.reasoning_content
+            && !reasoning_delta.is_empty()
+        {
+            events.push(ChatStreamEvent::Reasoning(reasoning_delta));
         }
 
         if let Some(tool_deltas) = choice.delta.tool_calls {
@@ -656,10 +656,11 @@ impl OpenAIClient {
         if let Ok(seconds) = trimmed.parse::<u64>() {
             return Some(Duration::from_secs(seconds));
         }
-        if let Ok(seconds_f) = trimmed.parse::<f64>() {
-            if seconds_f.is_finite() && seconds_f >= 0.0 {
-                return Some(Duration::from_millis((seconds_f * 1000.0) as u64));
-            }
+        if let Ok(seconds_f) = trimmed.parse::<f64>()
+            && seconds_f.is_finite()
+            && seconds_f >= 0.0
+        {
+            return Some(Duration::from_millis((seconds_f * 1000.0) as u64));
         }
         None
     }
@@ -902,10 +903,10 @@ impl LlmClient for OpenAIClient {
             Some(serde_json::Value::Array(parts)) => {
                 let mut text_parts = Vec::new();
                 for part in parts {
-                    if let serde_json::Value::Object(obj) = part {
-                        if let Some(serde_json::Value::String(text)) = obj.get("text") {
-                            text_parts.push(text.clone());
-                        }
+                    if let serde_json::Value::Object(obj) = part
+                        && let Some(serde_json::Value::String(text)) = obj.get("text")
+                    {
+                        text_parts.push(text.clone());
                     }
                 }
                 text_parts.join(" ")

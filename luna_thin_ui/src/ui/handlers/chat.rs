@@ -24,12 +24,12 @@ pub fn handle_chat_messages(
         }
         Message::SendMessage => handle_send_message(app),
         Message::StopMessage => {
-            if app.is_current_streaming() {
-                if let Some(cid) = app.current_conversation_id.clone() {
-                    app.send_command(crate::server::dto::ClientCommand::StopStreaming {
-                        conversation_id: Some(cid),
-                    });
-                }
+            if app.is_current_streaming()
+                && let Some(cid) = app.current_conversation_id.clone()
+            {
+                app.send_command(crate::server::dto::ClientCommand::StopStreaming {
+                    conversation_id: Some(cid),
+                });
             }
             None
         }
@@ -398,14 +398,12 @@ fn suggest_image_save_name(url: &str, title: &str, bytes: &[u8], is_svg: bool) -
         return sanitize_filename(name);
     }
 
-    if let Ok(parsed) = url::Url::parse(url) {
-        if let Some(mut segments) = parsed.path_segments() {
-            if let Some(name) = segments.rfind(|s| !s.is_empty()) {
-                if name.contains('.') {
-                    return sanitize_filename(name);
-                }
-            }
-        }
+    if let Ok(parsed) = url::Url::parse(url)
+        && let Some(mut segments) = parsed.path_segments()
+        && let Some(name) = segments.rfind(|s| !s.is_empty())
+        && name.contains('.')
+    {
+        return sanitize_filename(name);
     }
 
     let ext = guess_image_extension(bytes, is_svg);

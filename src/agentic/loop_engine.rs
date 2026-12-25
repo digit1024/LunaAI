@@ -916,14 +916,12 @@ impl AgenticLoop {
                 match guard.store_memory(&content, category, importance) {
                     Ok(entry) => {
                         // Insert into memory_vec when embedding provider is configured
-                        if let Some(ctx) = run_context {
-                            if let Some(provider) = &ctx.embedding_provider {
-                                if let Ok(embedding) = provider.embed(&content).await {
-                                    if let Err(e) = guard.insert_memory_vec_row(entry.id, &embedding) {
-                                        tracing::warn!(error = %e, "Failed to insert memory vector");
-                                    }
-                                }
-                            }
+                        if let Some(ctx) = run_context
+                            && let Some(provider) = &ctx.embedding_provider
+                            && let Ok(embedding) = provider.embed(&content).await
+                            && let Err(e) = guard.insert_memory_vec_row(entry.id, &embedding)
+                        {
+                            tracing::warn!(error = %e, "Failed to insert memory vector");
                         }
                         ToolResult {
                             content: serde_json::to_string(&entry).unwrap_or_else(|_| format!("Stored memory (id: {})", entry.id)),

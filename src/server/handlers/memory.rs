@@ -72,18 +72,16 @@ impl ServerHandler {
                 return Err(anyhow!("Memory not found"));
             }
         }
-        if content_changed {
-            if let Some(provider) = &self.ctx.embedding_provider {
-                match provider.embed(&final_content).await {
-                    Ok(embedding) => {
-                        let storage = self.ctx.storage.clone();
-                        if let Err(e) = storage.update_memory_vec_row(id, &embedding) {
-                            tracing::warn!(error = %e, memory_id = id, "Failed to update memory vector");
-                        }
+        if content_changed && let Some(provider) = &self.ctx.embedding_provider {
+            match provider.embed(&final_content).await {
+                Ok(embedding) => {
+                    let storage = self.ctx.storage.clone();
+                    if let Err(e) = storage.update_memory_vec_row(id, &embedding) {
+                        tracing::warn!(error = %e, memory_id = id, "Failed to update memory vector");
                     }
-                    Err(e) => {
-                        tracing::warn!(error = %e, memory_id = id, "Memory re-embedding failed");
-                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, memory_id = id, "Memory re-embedding failed");
                 }
             }
         }

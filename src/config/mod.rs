@@ -1107,10 +1107,10 @@ impl AppConfig {
             .map(|p| p.as_ref().to_path_buf())
             .unwrap_or_else(Self::config_file_path);
 
-        if path.is_none() {
-            if let Some(parent) = config_path.parent() {
-                std::fs::create_dir_all(parent).ok();
-            }
+        if path.is_none()
+            && let Some(parent) = config_path.parent()
+        {
+            std::fs::create_dir_all(parent).ok();
         }
 
         let config = Config::builder()

@@ -69,12 +69,11 @@ fn extract_api_key(headers: &HeaderMap) -> Option<String> {
     if let Some(value) = headers.get("x-api-key") {
         return value.to_str().ok().map(|s| s.to_string());
     }
-    if let Some(value) = headers.get("authorization") {
-        if let Ok(header) = value.to_str() {
-            if let Some(token) = header.strip_prefix("Bearer ") {
-                return Some(token.trim().to_string());
-            }
-        }
+    if let Some(value) = headers.get("authorization")
+        && let Ok(header) = value.to_str()
+        && let Some(token) = header.strip_prefix("Bearer ")
+    {
+        return Some(token.trim().to_string());
     }
     None
 }
@@ -158,20 +157,20 @@ async fn require_api_key(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(addr)| addr.ip());
 
-    if let Some(ip) = ip {
-        if ctx.auth_throttle.is_throttled(ip) {
-            return Err(StatusCode::TOO_MANY_REQUESTS);
-        }
+    if let Some(ip) = ip
+        && ctx.auth_throttle.is_throttled(ip)
+    {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
     }
 
     if !authorize(request.headers(), &ctx.server_cfg.api_key) {
-        if let Some(ip) = ip {
-            if ctx.auth_throttle.record_failure(ip) {
-                tracing::warn!(
-                    %ip,
-                    "Too many failed auth attempts from this IP; rejecting with 429 until the window resets"
-                );
-            }
+        if let Some(ip) = ip
+            && ctx.auth_throttle.record_failure(ip)
+        {
+            tracing::warn!(
+                %ip,
+                "Too many failed auth attempts from this IP; rejecting with 429 until the window resets"
+            );
         }
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -448,11 +447,11 @@ pub async fn remove_file_handler(
 
     let uploads_base = ctx.config.uploads_dir();
     let mut removed = false;
-    if let Some(path) = crate::uploads::find_any(&uploads_base, &uid).await {
-        if tokio::fs::remove_file(&path).await.is_ok() {
-            removed = true;
-            tracing::info!("Removed upload {}", uid);
-        }
+    if let Some(path) = crate::uploads::find_any(&uploads_base, &uid).await
+        && tokio::fs::remove_file(&path).await.is_ok()
+    {
+        removed = true;
+        tracing::info!("Removed upload {}", uid);
     }
     // Drop the dedupe-index row regardless (it may point at a missing file).
     let storage = ctx.storage.clone();

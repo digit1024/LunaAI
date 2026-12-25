@@ -247,14 +247,14 @@ impl ServerHandler {
             self.ctx.config.uploads_dir().join(uuid.to_string()),
             self.ctx.config.static_dir().join(uuid.to_string()),
         ] {
-            if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!(
-                        dir = %dir.display(),
-                        error = %e,
-                        "Failed to remove conversation files after delete"
-                    );
-                }
+            if let Err(e) = tokio::fs::remove_dir_all(&dir).await
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    dir = %dir.display(),
+                    error = %e,
+                    "Failed to remove conversation files after delete"
+                );
             }
         }
         Ok(())

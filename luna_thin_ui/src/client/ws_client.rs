@@ -289,14 +289,15 @@ impl LunaWsClient {
                             );
                             break;
                         }
-                        if !streaming {
-                            if let Ok(json) = serde_json::to_string(&ClientCommand::HealthCheck) {
-                                if let Err(e) = write.send(WsMessage::Text(json.into())).await {
-                                    tracing::error!("Failed to send health check: {}", e);
-                                    break;
-                                }
-                                tracing::debug!("Health check sent (keepalive)");
+                        if !streaming
+                            && let Ok(json) =
+                                serde_json::to_string(&ClientCommand::HealthCheck)
+                        {
+                            if let Err(e) = write.send(WsMessage::Text(json.into())).await {
+                                tracing::error!("Failed to send health check: {}", e);
+                                break;
                             }
+                            tracing::debug!("Health check sent (keepalive)");
                         }
                     }
                     else => break,

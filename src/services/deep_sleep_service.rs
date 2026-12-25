@@ -263,10 +263,10 @@ async fn step1_summarize_conversations(
         }
 
         // Track max message ID
-        if let Some(last) = messages.last() {
-            if last.id > max_msg_id {
-                max_msg_id = last.id;
-            }
+        if let Some(last) = messages.last()
+            && last.id > max_msg_id
+        {
+            max_msg_id = last.id;
         }
 
         // Build conversation text: use summary + post-summary messages, user/assistant only
@@ -459,14 +459,12 @@ async fn step2_evaluate_memories(
                                     guard.update_memory(eval.id, new_content, category, importance)
                                 {
                                     updated += 1;
-                                    if let Some(provider) = embedding_provider {
-                                        if let Ok(embedding) = provider.embed(new_content).await {
-                                            if let Err(e) =
-                                                guard.update_memory_vec_row(eval.id, &embedding)
-                                            {
-                                                tracing::warn!(error = %e, "Deep Sleep: failed to update memory vector");
-                                            }
-                                        }
+                                    if let Some(provider) = embedding_provider
+                                        && let Ok(embedding) = provider.embed(new_content).await
+                                        && let Err(e) =
+                                            guard.update_memory_vec_row(eval.id, &embedding)
+                                    {
+                                        tracing::warn!(error = %e, "Deep Sleep: failed to update memory vector");
                                     }
                                     tracing::info!(
                                         id = eval.id,
@@ -601,40 +599,40 @@ async fn step3_extract_new_memories(
                     .map(|s| s.to_lowercase())
                     .collect();
 
-                if !keywords.is_empty() {
-                    if let Ok(existing) = guard.search_memory(&keywords, 3) {
-                        let dominated = existing.iter().any(|e| {
-                            // Simple similarity: if any existing memory contains most of the
-                            // proposed content words, consider it a duplicate
-                            let proposed_words: std::collections::HashSet<_> = proposal
-                                .content
-                                .to_lowercase()
-                                .split_whitespace()
-                                .filter(|w| w.len() >= 3)
-                                .map(|s| s.to_string())
-                                .collect();
-                            let existing_words: std::collections::HashSet<_> = e
-                                .content
-                                .to_lowercase()
-                                .split_whitespace()
-                                .filter(|w| w.len() >= 3)
-                                .map(|s| s.to_string())
-                                .collect();
-                            if proposed_words.is_empty() {
-                                return false;
-                            }
-                            let overlap = proposed_words.intersection(&existing_words).count();
-                            (overlap as f32 / proposed_words.len() as f32) > 0.85
-                        });
-
-                        if dominated {
-                            skipped += 1;
-                            tracing::debug!(
-                                content = proposal.content.as_str(),
-                                "Deep Sleep: skipping as near-duplicate"
-                            );
-                            continue;
+                if !keywords.is_empty()
+                    && let Ok(existing) = guard.search_memory(&keywords, 3)
+                {
+                    let dominated = existing.iter().any(|e| {
+                        // Simple similarity: if any existing memory contains most of the
+                        // proposed content words, consider it a duplicate
+                        let proposed_words: std::collections::HashSet<_> = proposal
+                            .content
+                            .to_lowercase()
+                            .split_whitespace()
+                            .filter(|w| w.len() >= 3)
+                            .map(|s| s.to_string())
+                            .collect();
+                        let existing_words: std::collections::HashSet<_> = e
+                            .content
+                            .to_lowercase()
+                            .split_whitespace()
+                            .filter(|w| w.len() >= 3)
+                            .map(|s| s.to_string())
+                            .collect();
+                        if proposed_words.is_empty() {
+                            return false;
                         }
+                        let overlap = proposed_words.intersection(&existing_words).count();
+                        (overlap as f32 / proposed_words.len() as f32) > 0.85
+                    });
+
+                    if dominated {
+                        skipped += 1;
+                        tracing::debug!(
+                            content = proposal.content.as_str(),
+                            "Deep Sleep: skipping as near-duplicate"
+                        );
+                        continue;
                     }
                 }
 
@@ -644,12 +642,11 @@ async fn step3_extract_new_memories(
                     proposal.importance,
                 ) {
                     Ok(entry) => {
-                        if let Some(provider) = embedding_provider {
-                            if let Ok(embedding) = provider.embed(&proposal.content).await {
-                                if let Err(e) = guard.insert_memory_vec_row(entry.id, &embedding) {
-                                    tracing::warn!(error = %e, "Deep Sleep: failed to insert memory vector");
-                                }
-                            }
+                        if let Some(provider) = embedding_provider
+                            && let Ok(embedding) = provider.embed(&proposal.content).await
+                            && let Err(e) = guard.insert_memory_vec_row(entry.id, &embedding)
+                        {
+                            tracing::warn!(error = %e, "Deep Sleep: failed to insert memory vector");
                         }
                         stored += 1;
                         tracing::info!(
@@ -725,16 +722,16 @@ async fn call_llm_extract(
         .context("Deep Sleep Step 3: LLM extract call failed")?;
 
     let parsed = parse_json_array::<NewMemory>(&response.content);
-    if let Ok(ref arr) = parsed {
-        if arr.is_empty() {
-            let preview = response.content.trim();
-            let preview_len = preview.len().min(300);
-            tracing::debug!(
-                response_len = response.content.len(),
-                response_preview = %preview.chars().take(preview_len).collect::<String>(),
-                "Deep Sleep Step 3: LLM returned empty or no parseable array"
-            );
-        }
+    if let Ok(ref arr) = parsed
+        && arr.is_empty()
+    {
+        let preview = response.content.trim();
+        let preview_len = preview.len().min(300);
+        tracing::debug!(
+            response_len = response.content.len(),
+            response_preview = %preview.chars().take(preview_len).collect::<String>(),
+            "Deep Sleep Step 3: LLM returned empty or no parseable array"
+        );
     }
     parsed
 }
@@ -748,12 +745,11 @@ fn parse_json_array<T: serde::de::DeserializeOwned>(text: &str) -> Result<Vec<T>
 
     // Strip markdown code fences if present
     let json_str = if trimmed.starts_with("```") {
-        let inner = trimmed
+        trimmed
             .trim_start_matches("```json")
             .trim_start_matches("```")
             .trim_end_matches("```")
-            .trim();
-        inner
+            .trim()
     } else {
         trimmed
     };

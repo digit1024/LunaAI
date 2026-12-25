@@ -42,10 +42,12 @@ struct Cli {
 /// Log file directory: `$XDG_STATE_HOME/luna/logs`, falling back to
 /// `~/.local/state/luna/logs` per XDG basedir spec.
 fn log_dir() -> std::path::PathBuf {
-    if let Ok(state_home) = std::env::var("XDG_STATE_HOME") {
-        if !state_home.is_empty() {
-            return std::path::PathBuf::from(state_home).join("luna").join("logs");
-        }
+    if let Ok(state_home) = std::env::var("XDG_STATE_HOME")
+        && !state_home.is_empty()
+    {
+        return std::path::PathBuf::from(state_home)
+            .join("luna")
+            .join("logs");
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     std::path::PathBuf::from(home)
