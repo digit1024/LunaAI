@@ -51,8 +51,10 @@ pub struct SubscriptionClient {
     kind: SubscriptionBackend,
     preset: ModelPreset,
     /// Built on first use: OAuth sign-in (browser flow) must not happen in
-    /// `build_llm_client`. `None` means not attempted yet.
-    provider: tokio::sync::Mutex<Option<Arc<dyn sub::provider::LlmProvider>>>,
+    /// `build_llm_client`. `None` means not attempted yet — also how we drop a
+    /// provider whose credential went stale, so the next call re-reads the
+    /// vendor store (no restart needed after `claude login`).
+    provider: Arc<tokio::sync::Mutex<Option<Arc<dyn sub::provider::LlmProvider>>>>,
 }
 
 impl SubscriptionClient {
@@ -60,7 +62,7 @@ impl SubscriptionClient {
         Self {
             kind,
             preset,
-            provider: tokio::sync::Mutex::new(None),
+            provider: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 
@@ -79,13 +81,26 @@ impl SubscriptionClient {
         Ok(provider)
     }
 
+    /// Forget the cached provider so the next call resolves credentials again.
+    async fn invalidate_provider(&self) {
+        let mut guard = self.provider.lock().await;
+        if guard.take().is_some() {
+            tracing::info!(
+                backend = self.kind.as_str(),
+                "Dropped cached subscription provider after a credential error; the next call re-reads the vendor login"
+            );
+        }
+    }
+
     async fn construct(&self) -> Result<Arc<dyn sub::provider::LlmProvider>, LlmError> {
         let timeout_secs = 120u64;
         match self.kind {
             SubscriptionBackend::ClaudePro => {
-                // Preset api_key holds a `claude setup-token` value when the
-                // wizard/user supplied one; otherwise the env var / Claude
-                // Code credential store are consulted.
+                // Credential precedence lives in the vendored factory: preset
+                // `api_key` (Anthropic API key *or* `claude setup-token`
+                // output) → `ANTHROPIC_OAUTH_TOKEN` → the Claude Code login on
+                // this host (auto-renewing) → `ANTHROPIC_API_KEY` → the key in
+                // Claude Code's `settings.json`.
                 let override_token =
                     (!self.preset.api_key.is_empty()).then_some(self.preset.api_key.as_str());
                 sub::factory::create_claude_oauth_provider(
@@ -218,10 +233,15 @@ impl LlmClient for SubscriptionClient {
         request.temperature = temperature.or(self.preset.temperature);
         request.max_tokens = max_tokens.or(self.preset.max_tokens);
 
-        let response = provider
-            .complete_with_tools(request)
-            .await
-            .map_err(|e| map_provider_error(self.kind, e))?;
+        let response = match provider.complete_with_tools(request).await {
+            Ok(response) => response,
+            Err(error) => {
+                if needs_credential_rebuild(&error) {
+                    self.invalidate_provider().await;
+                }
+                return Err(map_provider_error(self.kind, error));
+            }
+        };
 
         Ok(ChatResponse {
             content: response.content.unwrap_or_default(),
@@ -257,6 +277,7 @@ impl LlmClient for SubscriptionClient {
         let (tx, rx) = mpsc::unbounded_channel();
         let sink = Arc::new(SinkBridge { tx: tx.clone() });
         let kind = self.kind;
+        let provider_slot = Arc::clone(&self.provider);
         // Real token streaming: deltas flow through `SinkBridge` while the
         // provider call is in flight; tool calls / reasoning arrive once the
         // final response lands. The task owns the last `tx` clone, so ending
@@ -266,6 +287,17 @@ impl LlmClient for SubscriptionClient {
             let response = match outcome {
                 Ok(r) => r,
                 Err(e) => {
+                    // Drop the cached provider on a credential error so the
+                    // next turn re-reads the vendor login (see `invalidate_provider`).
+                    if needs_credential_rebuild(&e) {
+                        let mut guard = provider_slot.lock().await;
+                        if guard.take().is_some() {
+                            tracing::info!(
+                                backend = kind.as_str(),
+                                "Dropped cached subscription provider after a credential error; the next call re-reads the vendor login"
+                            );
+                        }
+                    }
                     let _ = tx.send(Err(map_provider_error(kind, e)));
                     return;
                 }
@@ -284,6 +316,18 @@ impl LlmClient for SubscriptionClient {
 
         Ok(Box::pin(UnboundedReceiverStream::new(rx)))
     }
+}
+
+/// Errors that mean "the credential we cached is no longer the one the vendor
+/// store has", i.e. worth resolving the provider from scratch on the next call.
+/// A missing login (`AuthFailed`) is excluded: rebuilding would fail the same
+/// way, so that one stays a plain configuration error.
+fn needs_credential_rebuild(error: &sub::error::LlmError) -> bool {
+    matches!(
+        error,
+        sub::error::LlmError::SessionExpired { .. }
+            | sub::error::LlmError::SessionRenewalFailed { .. }
+    )
 }
 
 /// Map the vendored error taxonomy onto LunaAI's transient/terminal split so
@@ -318,13 +362,20 @@ fn map_provider_error(kind: SubscriptionBackend, error: sub::error::LlmError) ->
             "context length exceeded: {used} tokens used, limit {limit}"
         )),
         E::AuthFailed { provider } => LlmError::Config(format!(
-            "{backend} ({provider}): no subscription login found — sign in with the vendor CLI (claude / codex / gemini) or restart to trigger OAuth"
+            "{backend} ({provider}): no usable credential found — sign in with the vendor CLI (claude / codex / gemini), or set the preset api_key to an Anthropic API key or a `claude setup-token` value"
         )),
-        E::SessionExpired { provider } | E::SessionRenewalFailed { provider, .. } => {
-            LlmError::Config(format!(
-                "{backend} ({provider}): sign-in expired, please re-authenticate"
-            ))
-        }
+        // The credential was there and went stale; the provider is rebuilt and
+        // the turn retried, and a re-login on the host heals it in place.
+        E::SessionExpired { provider } => LlmError::CredentialRenewal {
+            retry_after: Some(Duration::from_secs(2)),
+            message: format!(
+                "{backend} ({provider}): sign-in expired and could not be renewed — run `claude login` (or the vendor CLI) on this host"
+            ),
+        },
+        E::SessionRenewalFailed { provider, reason } => LlmError::CredentialRenewal {
+            retry_after: Some(Duration::from_secs(2)),
+            message: format!("{backend} ({provider}): token renewal failed — {reason}"),
+        },
         other => LlmError::Api(format!("{backend}: {other}")),
     }
 }
@@ -332,6 +383,7 @@ fn map_provider_error(kind: SubscriptionBackend, error: sub::error::LlmError) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llm::{build_llm_client, Attachment, Role};
     use subscription_llm::provider::Role as ProviderRole;
 
     fn preset(model: &str) -> ModelPreset {
@@ -439,13 +491,55 @@ mod tests {
         );
         assert!(
             matches!(auth, LlmError::Config(_)),
-            "auth failure must be terminal Config error"
+            "a missing login must stay a terminal Config error"
         );
         assert!(auth.transient_retry_after().is_none());
         assert!(
             auth.to_string().contains("claude_pro"),
             "backend should appear in the message: {auth}"
         );
+        assert!(
+            auth.to_string().contains("setup-token"),
+            "the message must name a way out: {auth}"
+        );
+    }
+
+    /// A stale token is recoverable: it retries, and the cached provider is
+    /// dropped so the next call re-reads the vendor login (no restart).
+    #[test]
+    fn expired_and_renewal_failures_are_transient_and_rebuild_the_provider() {
+        for error in [
+            sub::error::LlmError::SessionExpired {
+                provider: "anthropic_oauth".into(),
+            },
+            sub::error::LlmError::SessionRenewalFailed {
+                provider: "anthropic_oauth".into(),
+                reason: "the API still answered 401 after the token was renewed".into(),
+            },
+        ] {
+            assert!(needs_credential_rebuild(&error), "provider must be rebuilt");
+            let mapped = map_provider_error(SubscriptionBackend::ClaudePro, error);
+            assert!(
+                matches!(mapped, LlmError::CredentialRenewal { .. }),
+                "expected a renewal-class error, got {mapped:?}"
+            );
+            assert_eq!(
+                mapped.transient_retry_after(),
+                Some(Some(Duration::from_secs(2))),
+                "must be retried by the agentic loop: {mapped}"
+            );
+            assert!(mapped.to_string().contains("claude_pro"), "{mapped}");
+        }
+    }
+
+    #[test]
+    fn a_missing_login_does_not_rebuild_the_provider() {
+        // Rebuilding would read the same empty store; keep it a config error.
+        assert!(!needs_credential_rebuild(
+            &sub::error::LlmError::AuthFailed {
+                provider: "anthropic_oauth".into(),
+            }
+        ));
     }
 
     #[test]

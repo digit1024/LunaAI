@@ -28,6 +28,8 @@ This crate contains code **copied from IronClaw** — https://github.com/nearai/
 
 | File | Purpose |
 |---|---|
+| `anthropic_oauth/credentials.rs` | Claude Code credential store: read (file / keychain / `CLAUDE_CONFIG_DIR`), expiry check, `grant_type=refresh_token` renewal against `platform.claude.com/v1/oauth/token`, atomic write-back |
+| `anthropic_oauth/renewal_tests.rs` | loopback tests for renewal, write-back, and API-key vs OAuth auth modes |
 | `factory.rs` | public construction surface replacing upstream's private dispatch in `ironclaw_llm/src/lib.rs` (which needs the full `LlmConfig`) |
 | `rig_adapter.rs` | shim: only `effective_cache_retention` copied; upstream 5.6k-line rig adapter not vendored |
 | `secrets_stub.rs` | stub of the `ironclaw_secrets::placeholder` items `leak_detector` tests need |
@@ -58,14 +60,33 @@ This crate contains code **copied from IronClaw** — https://github.com/nearai/
     gate support (Dec 2026).** Anthropic now rejects subscription OAuth
     requests whose first system block isn't the Agent SDK marker with an
     opaque `429 rate_limit_error`. Live capture + replay probes established
-    the marker block alone is the sole required delta; `agent_sdk_system()`
-    now prepends it on every request (caller prompt second, cache breakpoint
-    moved to last system block). Upstream does not have this fix.
+    the marker block alone is the sole required delta; the system prompt is
+    wrapped in the marker block (caller prompt second, cache breakpoint moved
+    to the last system block). Upstream does not have this fix.
+11. `anthropic_oauth.rs` + `anthropic_oauth/credentials.rs` + `factory.rs` +
+    `config.rs`: **self-renewing Claude credentials + API-key auth.** Upstream
+    re-read the credential store on a 401 and gave up when the file still held
+    the same expired token, which dead-ends any host where Claude Code is not
+    running. Now: the store is parsed into a `ClaudeCredential` (access token,
+    refresh token, `expiresAt`, store path); an at-or-near-expiry token is
+    renewed *before* the request and once on a 401 via the real
+    `grant_type=refresh_token` call; the rotated pair is written back to the
+    store (skipped when another process already rotated it), so Claude Code and
+    Luna share one login. `RegistryProviderConfig` gained
+    `token_expires_at_ms` (and reuses `refresh_token` / `auth_path`).
+    `agent_sdk_system()` became `AnthropicOAuthProvider::system_blocks()`: the
+    marker (and the `oauth-2025-04-20` beta flag) applies only to OAuth, because
+    an `sk-ant-api…` key must not claim to be an Anthropic agent client — API
+    keys now travel in `x-api-key` with the legacy string `system` shape.
+    `refresh_claude_oauth_token()` is replaced by
+    `credentials::{load, usable_access_token}`, and `factory.rs` resolves the
+    credential (preset key → `ANTHROPIC_OAUTH_TOKEN` → login store → API key
+    env/settings) instead of only looking for an OAuth token.
 
 ## Test status
 
-Upstream unit tests vendored along with the code: **490 passing, 0 failing**
-(`cargo test -p subscription_llm`), 2026-12-25.
+Upstream unit tests vendored along with the code, plus the local suites above:
+**514 passing, 0 failing** (`cargo test -p subscription_llm`), 2026-12-26.
 
 ## Caveats (unchanged from upstream)
 

@@ -119,15 +119,19 @@ def _subscription_signin(provider_id: str) -> str:
         creds = home / ".claude" / ".credentials.json"
         if creds.exists() or sys.platform == "darwin":
             where = str(creds) if creds.exists() else "macOS Keychain"
-            print(f"  ✓ Found Claude Code login ({where}).")
-            print("    Heads-up: that token only stays fresh while the claude CLI runs")
-            print("    on this machine. For headless hosts (Pi/server) prefer a")
-            print("    long-lived token from `claude setup-token` — paste it next.")
+            print(f"  ✓ Found Claude Code login ({where}) — nothing to paste.")
+            print("    Luna renews that token itself and writes the rotated pair back,")
+            print("    so it keeps working on a headless host.")
         else:
-            print("  No Claude Code credentials found here — get a long-lived token:")
-            print("    1. on any machine with a browser: npm i -g @anthropic-ai/claude-code")
-            print("    2. run `claude setup-token` and approve in the browser")
-        raw = getpass.getpass("  Paste setup-token (sk-ant-oat…, blank to skip): ").strip()
+            print("  No Claude Code credentials found here. Any of these works:")
+            print("    - sign in with `claude login` on this host (or copy its")
+            print("      ~/.claude/.credentials.json here) — Luna renews it for you;")
+            print("    - `claude setup-token` on a machine with a browser (~1 year),")
+            print("      pasted below;")
+            print("    - a regular Anthropic API key (sk-ant-api03…, per-token billing).")
+        raw = getpass.getpass(
+            "  Paste a setup-token / API key (blank to use the Claude Code login): "
+        ).strip()
         if raw:
             print("  ✓ Stored in this profile's preset (api_key field).")
         return raw

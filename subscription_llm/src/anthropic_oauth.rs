@@ -28,49 +28,27 @@ use crate::provider::{
     ToolDefinition, strip_unsupported_completion_params, strip_unsupported_tool_params,
 };
 
-/// Read a fresh `claude login` OAuth token from the OS credential store.
-///
-/// Mirrors `ironclaw::config::ClaudeCodeConfig::extract_oauth_token` but is
-/// inlined here so this crate doesn't depend on the main binary. Used to
-/// retry once after a 401 if the user's OAuth token has been rotated by
-/// Claude Code's background refresh.
-pub(crate) fn refresh_claude_oauth_token() -> Option<String> {
-    if cfg!(target_os = "macos") {
-        match std::process::Command::new("security")
-            .args([
-                "find-generic-password",
-                "-s",
-                "Claude Code-credentials",
-                "-w",
-            ])
-            .output()
-        {
-            Ok(output) if output.status.success() => {
-                if let Ok(json) = String::from_utf8(output.stdout) {
-                    return parse_oauth_access_token(json.trim());
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(home) = dirs::home_dir() {
-        let creds_path = home.join(".claude").join(".credentials.json");
-        if let Ok(json) = std::fs::read_to_string(&creds_path) {
-            return parse_oauth_access_token(&json);
-        }
-    }
-    None
+pub(crate) mod credentials;
+
+use credentials::ClaudeCredential;
+
+/// Credential transport for the Messages API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClaudeAuth {
+    /// `sk-ant-oat…` subscription token: `Authorization: Bearer` plus the
+    /// `oauth-2025-04-20` beta flag, and the Agent SDK system marker that
+    /// Anthropic's client gate expects (see [`AGENT_SDK_MARKER`]).
+    OAuth,
+    /// `sk-ant-api…` API key: `x-api-key`, billed per token, no gate.
+    ApiKey,
 }
 
-fn parse_oauth_access_token(json: &str) -> Option<String> {
-    let creds: serde_json::Value = serde_json::from_str(json).ok()?;
-    let token = creds["claudeAiOauth"]["accessToken"].as_str()?;
-    if !token.starts_with("sk-ant-oat") {
-        tracing::debug!("Ignoring credential store token with unexpected prefix");
-        return None;
-    }
-    Some(token.to_string())
+/// True for Anthropic console API keys (`sk-ant-api…`), which must go in
+/// `x-api-key` rather than the OAuth `Authorization: Bearer` slot.
+pub(crate) fn is_anthropic_api_key(value: &str) -> bool {
+    value.trim_start().starts_with("sk-ant-api")
 }
+
 /// Map an HTTP error status + response body to a context-length error when it
 /// indicates the prompt exceeded the model's context window.
 ///
@@ -113,9 +91,20 @@ pub(crate) struct AnthropicOAuthProvider {
     client: Client,
     streaming_client: Client,
     stream_idle_timeout: Duration,
-    /// OAuth token, wrapped in RwLock so it can be updated after a successful
-    /// Keychain refresh (fixes #1136: stale token reuse after expiry).
+    /// Access token (OAuth) or API key, wrapped in RwLock so it can be updated
+    /// after a successful renewal (fixes #1136: stale token reuse after expiry).
     token: std::sync::RwLock<SecretString>,
+    /// Which header carries [`Self::token`], plus everything needed to renew it.
+    auth: ClaudeAuth,
+    refresh_token: std::sync::RwLock<Option<SecretString>>,
+    expires_at_ms: std::sync::RwLock<Option<u64>>,
+    persist_path: Option<std::path::PathBuf>,
+    /// `POST` target for `grant_type=refresh_token`. The production value is
+    /// Claude Code's own endpoint; tests point it at a loopback server.
+    token_url: String,
+    /// Refresh tokens rotate on use, so renewals must be serialised: two
+    /// concurrent 401s spending the same token would burn the second one.
+    renew_lock: tokio::sync::Mutex<()>,
     model: String,
     base_url: Option<String>,
     active_model: std::sync::RwLock<String>,
@@ -128,12 +117,7 @@ pub(crate) struct AnthropicOAuthProvider {
 
 impl AnthropicOAuthProvider {
     pub(crate) fn new(config: &RegistryProviderConfig) -> Result<Self, LlmError> {
-        let token = config
-            .oauth_token
-            .clone()
-            .ok_or_else(|| LlmError::AuthFailed {
-                provider: "anthropic_oauth".to_string(),
-            })?;
+        let (auth, token) = Self::resolve_credential(config)?;
 
         let client =
             crate::config::hardened_client_builder(crate::config::DEFAULT_REQUEST_TIMEOUT_SECS)
@@ -167,12 +151,57 @@ impl AnthropicOAuthProvider {
             streaming_client,
             stream_idle_timeout: Duration::from_secs(crate::config::DEFAULT_REQUEST_TIMEOUT_SECS),
             token: std::sync::RwLock::new(token),
+            auth,
+            refresh_token: std::sync::RwLock::new(
+                (auth == ClaudeAuth::OAuth)
+                    .then(|| config.refresh_token.clone())
+                    .flatten(),
+            ),
+            expires_at_ms: std::sync::RwLock::new(
+                (auth == ClaudeAuth::OAuth)
+                    .then_some(config.token_expires_at_ms)
+                    .flatten(),
+            ),
+            persist_path: (auth == ClaudeAuth::OAuth)
+                .then(|| config.auth_path.clone())
+                .flatten(),
+            token_url: credentials::OAUTH_TOKEN_URL.to_string(),
+            renew_lock: tokio::sync::Mutex::new(()),
             model: config.model.clone(),
             base_url,
             active_model,
             unsupported_params,
             cache_retention,
         })
+    }
+
+    /// Pick the auth mode and the secret that carries it: an OAuth token wins,
+    /// otherwise a real API key in `api_key` (the `OAUTH_PLACEHOLDER` sentinel
+    /// is not a key).
+    fn resolve_credential(
+        config: &RegistryProviderConfig,
+    ) -> Result<(ClaudeAuth, SecretString), LlmError> {
+        if let Some(token) = config.oauth_token.clone() {
+            return Ok((ClaudeAuth::OAuth, token));
+        }
+        let api_key = config
+            .api_key
+            .as_ref()
+            .map(SecretString::expose_secret)
+            .map(str::trim)
+            .filter(|key| !key.is_empty() && *key != crate::config::OAUTH_PLACEHOLDER)
+            .map(SecretString::from);
+        match api_key {
+            Some(key) => Ok((ClaudeAuth::ApiKey, key)),
+            None => Err(LlmError::AuthFailed {
+                provider: "anthropic_oauth".to_string(),
+            }),
+        }
+    }
+
+    /// True when the Agent SDK system marker must be sent with requests.
+    fn wraps_system_in_agent_sdk_marker(&self) -> bool {
+        self.auth == ClaudeAuth::OAuth
     }
 
     /// Strip unsupported fields from a `CompletionRequest` in place.
@@ -194,7 +223,7 @@ impl AnthropicOAuthProvider {
         }
     }
 
-    /// Read the current token from the RwLock.
+    /// Read the current secret (OAuth token or API key) from the RwLock.
     fn current_token(&self) -> String {
         match self.token.read() {
             Ok(guard) => guard.expose_secret().to_string(),
@@ -202,12 +231,131 @@ impl AnthropicOAuthProvider {
         }
     }
 
-    /// Update the stored token after a successful Keychain refresh.
-    fn update_token(&self, new_token: SecretString) {
-        match self.token.write() {
-            Ok(mut guard) => *guard = new_token,
-            Err(poisoned) => *poisoned.into_inner() = new_token,
+    /// Put the credential on a request builder: `Authorization: Bearer` plus
+    /// the OAuth beta flag for subscription tokens, `x-api-key` for keys.
+    fn apply_auth(
+        &self,
+        request: reqwest::RequestBuilder,
+        secret: &str,
+    ) -> reqwest::RequestBuilder {
+        let request = request.header("anthropic-version", ANTHROPIC_API_VERSION);
+        match self.auth {
+            ClaudeAuth::OAuth => request
+                .bearer_auth(secret)
+                .header("anthropic-beta", ANTHROPIC_OAUTH_BETA),
+            ClaudeAuth::ApiKey => request.header("x-api-key", secret),
         }
+    }
+
+    /// Replace the live credential after a successful renewal so later requests
+    /// don't hit 401 again (fixes #1136).
+    fn adopt_credential(&self, credential: ClaudeCredential) {
+        match self.token.write() {
+            Ok(mut guard) => *guard = credential.access_token,
+            Err(poisoned) => *poisoned.into_inner() = credential.access_token,
+        }
+        match self.refresh_token.write() {
+            Ok(mut guard) => *guard = credential.refresh_token,
+            Err(poisoned) => *poisoned.into_inner() = credential.refresh_token,
+        }
+        match self.expires_at_ms.write() {
+            Ok(mut guard) => *guard = credential.expires_at_ms,
+            Err(poisoned) => *poisoned.into_inner() = credential.expires_at_ms,
+        }
+    }
+
+    fn known_expiry(&self) -> Option<u64> {
+        match self.expires_at_ms.read() {
+            Ok(guard) => *guard,
+            Err(poisoned) => *poisoned.into_inner(),
+        }
+    }
+
+    /// Test hook: redirect the refresh grant to a loopback server.
+    #[cfg(test)]
+    pub(crate) fn with_token_url(mut self, url: &str) -> Self {
+        self.token_url = url.to_string();
+        self
+    }
+
+    /// Credential for the next request. OAuth tokens live ~8 h, so a token
+    /// known to be (or about to be) expired is renewed *before* sending: a
+    /// request that we already know will 401 shouldn't burn the turn.
+    async fn current_access_secret(&self) -> Result<String, LlmError> {
+        if self.auth == ClaudeAuth::OAuth
+            && self
+                .known_expiry()
+                .is_some_and(|expiry| credentials::is_expired_at(expiry, credentials::now_ms()))
+        {
+            tracing::info!("Anthropic OAuth token expired; renewing before the request");
+            return self.renew_oauth_token().await;
+        }
+        Ok(self.current_token())
+    }
+
+    /// Renew the OAuth credential after a 401 and hand back the token to retry
+    /// with. Serialised: refresh tokens rotate when spent, so two concurrent
+    /// renewals must not both use the same one.
+    async fn renew_oauth_token(&self) -> Result<String, LlmError> {
+        // Captured before the lock: what tells us a concurrent caller already
+        // renewed is that the live credential changed while we waited.
+        let stale_token = self.current_token();
+        let _guard = self.renew_lock.lock().await;
+
+        if self.current_token() != stale_token {
+            return Ok(self.current_token());
+        }
+
+        let stale = ClaudeCredential {
+            access_token: SecretString::from(stale_token),
+            refresh_token: match self.refresh_token.read() {
+                Ok(guard) => guard.clone(),
+                Err(poisoned) => poisoned.into_inner().clone(),
+            },
+            expires_at_ms: self.known_expiry(),
+            persist_path: self.persist_path.clone(),
+        };
+
+        let renewed = stale.renew_at(&self.client, &self.token_url).await?;
+        let token = renewed.access_token.expose_secret().to_string();
+        self.adopt_credential(renewed);
+        Ok(token)
+    }
+
+    /// A token to retry a 401 with: the renewed one, or one the Claude Code
+    /// store picked up in the meantime. `None` when neither path had anything
+    /// new, in which case `reason` says why.
+    async fn recover_from_401(&self) -> Result<Option<String>, LlmError> {
+        if self.auth != ClaudeAuth::OAuth {
+            tracing::error!(
+                "Anthropic rejected the configured API key (401); no renewal is possible"
+            );
+            return Ok(None);
+        }
+        match self.renew_oauth_token().await {
+            Ok(token) => Ok(Some(token)),
+            Err(error) => match self.adopt_store_token() {
+                Some(token) => {
+                    tracing::info!(
+                        "Anthropic OAuth token replaced from the Claude Code store after a failed renewal"
+                    );
+                    Ok(Some(token))
+                }
+                None => Err(error),
+            },
+        }
+    }
+
+    /// Swap in a token read from the Claude Code store: covers `claude login`
+    /// in another terminal, and the pre-refresh-token store layout.
+    fn adopt_store_token(&self) -> Option<String> {
+        let store = credentials::load()?;
+        if store.access_token.expose_secret() == self.current_token() {
+            return None;
+        }
+        let token = store.access_token.expose_secret().to_string();
+        self.adopt_credential(store);
+        Some(token)
     }
 
     async fn send_request<R: for<'de> Deserialize<'de>>(
@@ -218,12 +366,9 @@ impl AnthropicOAuthProvider {
 
         tracing::debug!("Sending request to Anthropic OAuth: {}", url);
 
+        let secret = self.current_access_secret().await?;
         let response = self
-            .client
-            .post(&url)
-            .bearer_auth(self.current_token())
-            .header("anthropic-version", ANTHROPIC_API_VERSION)
-            .header("anthropic-beta", ANTHROPIC_OAUTH_BETA)
+            .apply_auth(self.client.post(&url), &secret)
             .header("Content-Type", "application/json")
             .json(body)
             .send()
@@ -248,74 +393,13 @@ impl AnthropicOAuthProvider {
                 .unwrap_or_else(|e| format!("(failed to read error body: {e})"));
 
             if status.as_u16() == 401 {
-                // OAuth tokens from `claude login` expire in ~8-12h. Attempt
-                // to re-extract a fresh token from the OS credential store
-                // (macOS Keychain / Linux credentials file) before giving up.
-                //
-                // Brief delay to give Claude Code time to complete its async
-                // Keychain refresh write (fixes race in #1136).
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-
-                if let Some(fresh) = refresh_claude_oauth_token() {
-                    let fresh_token = SecretString::from(fresh);
-                    // Retry once with the refreshed token
-                    let retry = self
-                        .client
-                        .post(&url)
-                        .bearer_auth(fresh_token.expose_secret())
-                        .header("anthropic-version", ANTHROPIC_API_VERSION)
-                        .header("anthropic-beta", ANTHROPIC_OAUTH_BETA)
-                        .header("Content-Type", "application/json")
-                        .json(body)
-                        .send()
-                        .await
-                        .map_err(|e| LlmError::RequestFailed {
-                            provider: "anthropic_oauth".to_string(),
-                            reason: e.to_string(),
-                        })?;
-                    let retry_status = retry.status();
-                    if retry_status.is_success() {
-                        // Persist the refreshed token so subsequent requests
-                        // don't hit 401 again (fixes #1136).
-                        self.update_token(fresh_token);
-                        tracing::info!("Anthropic OAuth token refreshed from credential store");
-
-                        let text = retry.text().await.map_err(|e| LlmError::RequestFailed {
-                            provider: "anthropic_oauth".to_string(),
-                            reason: format!("Failed to read response body: {}", e),
-                        })?;
-                        return serde_json::from_str(&text).map_err(|e| {
-                            let truncated = crate::truncate_for_preview(&text, 512);
-                            LlmError::InvalidResponse {
-                                provider: "anthropic_oauth".to_string(),
-                                reason: format!("JSON parse error: {}. Raw: {}", e, truncated),
-                            }
-                        });
+                let retry = self.handle_401(body, &url, &response_text).await?;
+                return serde_json::from_str(&retry).map_err(|e| {
+                    let truncated = crate::truncate_for_preview(&retry, 512);
+                    LlmError::InvalidResponse {
+                        provider: "anthropic_oauth".to_string(),
+                        reason: format!("JSON parse error: {}. Raw: {}", e, truncated),
                     }
-                    let retry_after = crate::retry::retry_after_for_status(
-                        retry_status.as_u16(),
-                        retry.headers().get("retry-after"),
-                    );
-                    let retry_text = retry
-                        .text()
-                        .await
-                        .unwrap_or_else(|e| format!("(failed to read error body: {e})"));
-                    tracing::warn!(
-                        "Anthropic OAuth 401 retry with refreshed token also failed ({})",
-                        retry_status
-                    );
-                    return Err(crate::error::map_provider_http_error(
-                        crate::error::ProviderHttpError {
-                            adapter: crate::error::ProductionModelAdapter::AnthropicOauth,
-                            model: &self.active_model_name(),
-                            status: retry_status.as_u16(),
-                            body: &retry_text,
-                            retry_after,
-                        },
-                    ));
-                }
-                return Err(LlmError::AuthFailed {
-                    provider: "anthropic_oauth".to_string(),
                 });
             }
             return Err(crate::error::map_provider_http_error(
@@ -349,35 +433,138 @@ impl AnthropicOAuthProvider {
         })
     }
 
+    /// Recover from a 401 on a buffered request: renew (or re-read the store),
+    /// retry once, and return the successful body. Any unrecoverable case comes
+    /// back as an `LlmError`.
+    async fn handle_401(
+        &self,
+        body: &AnthropicRequest,
+        url: &str,
+        first_body: &str,
+    ) -> Result<String, LlmError> {
+        // `None` only happens for API-key auth: nothing to renew, the key itself
+        // was rejected.
+        let Some(fresh_token) = self.recover_from_401().await? else {
+            return Err(LlmError::AuthFailed {
+                provider: "anthropic_oauth".to_string(),
+            });
+        };
+
+        let retry = self
+            .apply_auth(self.client.post(url), &fresh_token)
+            .header("Content-Type", "application/json")
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| LlmError::RequestFailed {
+                provider: "anthropic_oauth".to_string(),
+                reason: e.to_string(),
+            })?;
+
+        let retry_status = retry.status();
+        if retry_status.is_success() {
+            tracing::info!("Anthropic OAuth request succeeded after a token renewal");
+            return retry.text().await.map_err(|e| LlmError::RequestFailed {
+                provider: "anthropic_oauth".to_string(),
+                reason: format!("Failed to read response body: {}", e),
+            });
+        }
+
+        let retry_after = crate::retry::retry_after_for_status(
+            retry_status.as_u16(),
+            retry.headers().get("retry-after"),
+        );
+        let retry_text = retry
+            .text()
+            .await
+            .unwrap_or_else(|e| format!("(failed to read error body: {e})"));
+        tracing::warn!(
+            status = retry_status.as_u16(),
+            body = %crate::truncate_for_preview(&retry_text, 200),
+            first_401_body = %crate::truncate_for_preview(first_body, 200),
+            "Anthropic request still rejected after a token renewal"
+        );
+        if retry_status.as_u16() == 401 {
+            // Renewal was tried and failed: this needs a sign-in, not a
+            // transport retry, but it *may* heal on the next turn once Claude
+            // Code re-authenticates — hence `SessionRenewalFailed`.
+            return Err(LlmError::SessionRenewalFailed {
+                provider: "anthropic_oauth".to_string(),
+                reason: "the API still answered 401 after the token was renewed".to_string(),
+            });
+        }
+        Err(crate::error::map_provider_http_error(
+            crate::error::ProviderHttpError {
+                adapter: crate::error::ProductionModelAdapter::AnthropicOauth,
+                model: &self.active_model_name(),
+                status: retry_status.as_u16(),
+                body: &retry_text,
+                retry_after,
+            },
+        ))
+    }
+
+    /// Wrap the caller's system prompt for this request.
+    ///
+    /// OAuth (subscription) traffic needs the Agent SDK marker as the FIRST
+    /// system block (see [`AGENT_SDK_MARKER`]). API-key traffic is billed per
+    /// token and must not claim to be an Anthropic agent client, so the prompt
+    /// keeps the plain string shape.
+    fn system_blocks(&self, system: Option<String>) -> Option<AnthropicSystem> {
+        if !self.wraps_system_in_agent_sdk_marker() {
+            // API-key traffic keeps the legacy string shape (what
+            // `src/llm/anthropic.rs` sends); `apply_cache_breakpoints` promotes
+            // it to blocks when caching is on.
+            return system
+                .filter(|t| !t.trim().is_empty())
+                .map(AnthropicSystem::Text);
+        }
+        let mut blocks = vec![AnthropicSystemBlock {
+            block_type: "text",
+            text: AGENT_SDK_MARKER.to_string(),
+            cache_control: None,
+        }];
+        if let Some(text) = system.filter(|t| !t.trim().is_empty()) {
+            blocks.push(AnthropicSystemBlock {
+                block_type: "text",
+                text,
+                cache_control: None,
+            });
+        }
+        Some(AnthropicSystem::Blocks(blocks))
+    }
+
     async fn send_streaming_request(
         &self,
         body: &AnthropicRequest,
         sink: Arc<dyn CompletionStreamSink>,
     ) -> Result<AnthropicStreamingResponse, LlmError> {
         let url = self.api_url();
-        let current_token = self.current_token();
+        let secret = self.current_access_secret().await?;
         let mut response = self
-            .send_streaming_http_request(&url, body, &current_token)
+            .send_streaming_http_request(&url, body, &secret)
             .await?;
 
         if response.status().as_u16() == 401 {
             drop(response);
-            // OAuth tokens from `claude login` expire in ~8-12h. Match the
-            // buffered request path by allowing Claude Code's asynchronous
-            // credential-store refresh to settle, then retry exactly once.
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            let Some(fresh) = refresh_claude_oauth_token() else {
+            // OAuth tokens from `claude login` expire in ~8-12h; renew, then
+            // retry the stream exactly once, like the buffered path does.
+            let Some(fresh) = self.recover_from_401().await? else {
                 return Err(LlmError::AuthFailed {
                     provider: "anthropic_oauth".to_string(),
                 });
             };
-            let fresh_token = SecretString::from(fresh);
-            response = self
-                .send_streaming_http_request(&url, body, fresh_token.expose_secret())
-                .await?;
+            response = self.send_streaming_http_request(&url, body, &fresh).await?;
+            if response.status().as_u16() == 401 {
+                // Renewal happened and the API still refuses us: needs a
+                // sign-in, may heal on a later turn.
+                return Err(LlmError::SessionRenewalFailed {
+                    provider: "anthropic_oauth".to_string(),
+                    reason: "the API still answered 401 after the token was renewed".to_string(),
+                });
+            }
             if response.status().is_success() {
-                self.update_token(fresh_token);
-                tracing::info!("Anthropic OAuth token refreshed from credential store");
+                tracing::info!("Anthropic OAuth stream succeeded after a token renewal");
             }
         }
 
@@ -387,11 +574,6 @@ impl AnthropicOAuthProvider {
                 status.as_u16(),
                 response.headers().get("retry-after"),
             );
-            if status.as_u16() == 401 {
-                return Err(LlmError::AuthFailed {
-                    provider: "anthropic_oauth".to_string(),
-                });
-            }
             // silent-ok: the bounded provider error body is diagnostic only;
             // status-based classification remains authoritative if reading it fails.
             let response_body = tokio::time::timeout(
@@ -454,15 +636,11 @@ impl AnthropicOAuthProvider {
         &self,
         url: &str,
         body: &AnthropicRequest,
-        token: &str,
+        secret: &str,
     ) -> Result<reqwest::Response, LlmError> {
         tokio::time::timeout(
             self.stream_idle_timeout,
-            self.streaming_client
-                .post(url)
-                .bearer_auth(token)
-                .header("anthropic-version", ANTHROPIC_API_VERSION)
-                .header("anthropic-beta", ANTHROPIC_OAUTH_BETA)
+            self.apply_auth(self.streaming_client.post(url), secret)
                 .header("Content-Type", "application/json")
                 .json(body)
                 .send(),
@@ -502,7 +680,7 @@ impl LlmProvider for AnthropicOAuthProvider {
             thinking: thinking_for_request(&model, max_tokens, req.temperature, false),
             model,
             messages,
-            system: agent_sdk_system(system),
+            system: self.system_blocks(system),
             max_tokens,
             temperature: req.temperature,
             tools: None,
@@ -550,7 +728,7 @@ impl LlmProvider for AnthropicOAuthProvider {
             thinking: thinking_for_request(&model, max_tokens, req.temperature, false),
             model,
             messages,
-            system: agent_sdk_system(system),
+            system: self.system_blocks(system),
             max_tokens,
             temperature: req.temperature,
             tools: None,
@@ -600,7 +778,7 @@ impl LlmProvider for AnthropicOAuthProvider {
             },
             model,
             messages,
-            system: agent_sdk_system(system),
+            system: self.system_blocks(system),
             max_tokens,
             temperature: req.temperature,
             tools: opt_tools,
@@ -663,7 +841,7 @@ impl LlmProvider for AnthropicOAuthProvider {
             },
             model,
             messages,
-            system: agent_sdk_system(system),
+            system: self.system_blocks(system),
             max_tokens,
             temperature: req.temperature,
             tools: has_tools.then_some(tools),
@@ -788,26 +966,6 @@ struct AnthropicMessage {
 enum AnthropicSystem {
     Text(String),
     Blocks(Vec<AnthropicSystemBlock>),
-}
-
-/// Wrap the caller's system prompt in the Agent SDK marker block required by
-/// Anthropic's subscription-OAuth client gate (see `AGENT_SDK_MARKER`): the
-/// marker must be the FIRST system block; the caller's own system text
-/// follows untouched. Mirrors what `claude -p` / the Agent SDK send.
-fn agent_sdk_system(system: Option<String>) -> Option<AnthropicSystem> {
-    let mut blocks = vec![AnthropicSystemBlock {
-        block_type: "text",
-        text: AGENT_SDK_MARKER.to_string(),
-        cache_control: None,
-    }];
-    if let Some(text) = system.filter(|t| !t.trim().is_empty()) {
-        blocks.push(AnthropicSystemBlock {
-            block_type: "text",
-            text,
-            cache_control: None,
-        });
-    }
-    Some(AnthropicSystem::Blocks(blocks))
 }
 
 #[derive(Debug, Serialize)]
@@ -1207,7 +1365,7 @@ fn apply_cache_breakpoints(
                 cache_control: Some(marker.clone()),
             },
         ])),
-        // Blocks form (agent_sdk_system): put the breakpoint on the last
+        // Blocks form (`system_blocks`): put the breakpoint on the last
         // block so the cached prefix covers the marker + caller prompt.
         Some(AnthropicSystem::Blocks(mut blocks)) => {
             if let Some(last) = blocks.last_mut() {
@@ -1490,3 +1648,7 @@ fn extract_response_content(response: &AnthropicResponse) -> ExtractedAnthropicR
 // one stays inside the file-size budget: `src/anthropic_oauth/tests.rs`.
 #[cfg(test)]
 mod tests;
+
+/// Credential-renewal and auth-mode tests (loopback scripted server).
+#[cfg(test)]
+mod renewal_tests;

@@ -107,6 +107,10 @@ pub struct RegistryProviderConfig {
     pub is_codex_chatgpt: bool,
     /// OAuth refresh token for Codex ChatGPT token refresh.
     pub refresh_token: Option<SecretString>,
+    /// Unix milliseconds at which `oauth_token` stops being valid, when known
+    /// (Anthropic: the Claude Code store's `expiresAt`). `None` = unknown, and
+    /// the token is used until the API rejects it.
+    pub token_expires_at_ms: Option<u64>,
     /// Path to Codex auth.json for persisting refreshed tokens.
     pub auth_path: Option<PathBuf>,
     /// Prompt cache retention (Anthropic-specific).
@@ -137,6 +141,7 @@ impl RegistryProviderConfig {
             oauth_token: None,
             is_codex_chatgpt: false,
             refresh_token: None,
+            token_expires_at_ms: None,
             auth_path: None,
             cache_retention: CacheRetention::None,
             unsupported_params: Vec::new(),

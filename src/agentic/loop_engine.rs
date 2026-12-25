@@ -478,6 +478,28 @@ impl AgenticLoop {
                         "model output truncated by length limit before any usable output"
                     ));
                 }
+                Err(LlmError::CredentialRenewal { retry_after, message }) => {
+                    // The subscription token expired and renewing it (or
+                    // re-reading the vendor login) didn't help within the retry
+                    // budget. Tell the user which command fixes it.
+                    tracing::error!(
+                        retry_after_ms = retry_after.map(|d| d.as_millis() as u64).unwrap_or(0),
+                        "LLM call exhausted retries on a credential that needs renewing: {}",
+                        message
+                    );
+                    if let Some(tx) = agent_tx.as_ref() {
+                        let _ = tx.send(AgentUpdate::ModelError {
+                            error: format!(
+                                "Subscription login needs refreshing (retried {} times): {}. Re-run the vendor sign-in on the server (`claude login`, `codex login`, `gemini`) — no restart needed.",
+                                LLM_RETRY_MAX_ATTEMPTS, message
+                            ),
+                        }).await;
+                    }
+                    return Err(anyhow::anyhow!(
+                        "LLM call exhausted retries on credential renewal: {}",
+                        message
+                    ));
+                }
                 Err(LlmError::RateLimited { retry_after, message })
                 | Err(LlmError::ServerBusy { retry_after, message, .. }) => {
                     // We're here because retries were exhausted; surface
@@ -1756,6 +1778,25 @@ impl AgenticLoop {
                     }
                     return Err(anyhow::anyhow!(
                         "model output truncated by length limit before any usable output"
+                    ));
+                }
+                Err(LlmError::CredentialRenewal { retry_after, message }) => {
+                    tracing::error!(
+                        retry_after_ms = retry_after.map(|d| d.as_millis() as u64).unwrap_or(0),
+                        "Non-streaming LLM call exhausted retries on a credential that needs renewing: {}",
+                        message
+                    );
+                    if let Some(tx) = agent_tx.as_ref() {
+                        let _ = tx.send(AgentUpdate::ModelError {
+                            error: format!(
+                                "Subscription login needs refreshing (retried {} times): {}. Re-run the vendor sign-in on the server (`claude login`, `codex login`, `gemini`) — no restart needed.",
+                                LLM_RETRY_MAX_ATTEMPTS, message
+                            ),
+                        }).await;
+                    }
+                    return Err(anyhow::anyhow!(
+                        "LLM call exhausted retries on credential renewal: {}",
+                        message
                     ));
                 }
                 Err(LlmError::RateLimited { retry_after, message })

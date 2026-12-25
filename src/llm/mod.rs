@@ -181,6 +181,16 @@ pub enum LlmError {
         retry_after: Option<std::time::Duration>,
         message: String,
     },
+    /// The subscription credential expired or was rejected, and renewing it
+    /// did not immediately help (Claude Pro/Max, ChatGPT Plus, Google AI Pro).
+    /// Transient on purpose: the next attempt re-reads the vendor credential
+    /// store, so signing in with `claude` / `codex` / `gemini` heals a live
+    /// session instead of needing a server restart.
+    #[error("Credential needs renewal (retry_after={retry_after:?}): {message}")]
+    CredentialRenewal {
+        retry_after: Option<std::time::Duration>,
+        message: String,
+    },
     /// Model hit `finish_reason: "length"` (max_tokens exhausted) *and* did
     /// not emit any usable content or completed tool call. Distinct from a
     /// successful-but-truncated response so the UI can show a precise
@@ -218,15 +228,18 @@ pub enum LlmError {
 }
 
 impl LlmError {
-    /// `Some(retry_after)` if the error is a transient 429/5xx the agentic
-    /// loop should back off and retry. `None` if the error is terminal
-    /// (auth, malformed request, parse failure, truncation mid-stream, ...).
+    /// `Some(retry_after)` if the error is a transient 429/5xx (or a stale
+    /// subscription credential that a re-read of the vendor store may fix) and
+    /// the agentic loop should back off and retry. `None` if the error is
+    /// terminal (no credential at all, malformed request, parse failure,
+    /// truncation mid-stream, ...).
     /// The inner `Option<Duration>` is the provider's `Retry-After` hint
     /// when it sent one; otherwise the caller picks its own backoff.
     pub fn transient_retry_after(&self) -> Option<Option<std::time::Duration>> {
         match self {
             LlmError::RateLimited { retry_after, .. } => Some(*retry_after),
             LlmError::ServerBusy { retry_after, .. } => Some(*retry_after),
+            LlmError::CredentialRenewal { retry_after, .. } => Some(*retry_after),
             // No `Retry-After` hint applies here — this fires only after the
             // stream has been consumed, so the provider didn't include one.
             LlmError::EmptyToolCallsCompletion { .. } => Some(None),

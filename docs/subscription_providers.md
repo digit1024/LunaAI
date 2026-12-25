@@ -7,17 +7,42 @@ see `subscription_llm/VENDORED.md`):
 
 | Backend name       | Needs                                    | Sign-in on first use            | Token lifetime on this host |
 |--------------------|------------------------------------------|---------------------------------|------------------------------|
-| `claude_pro`       | Claude Pro/Max + `claude setup-token`¹   | none (paste token once)         | ~1 year, then re-run setup-token |
+| `claude_pro`       | Claude Pro/Max login **or** an API key   | none                            | auto-refreshing, indefinite  |
 | `chatgpt_plus`     | ChatGPT Plus/Pro                         | device code (phone browser OK)  | auto-refreshing, indefinite  |
 | `google_ai_pro`    | Google AI Pro/Ultra                      | URL + paste redirect            | auto-refreshing, indefinite  |
 
-¹ also works by having the `claude` CLI logged in on the same machine, but
-its short-lived token only stays fresh while Claude Code actually runs there —
-`setup-token` is the right choice for servers.
+Claude's short-lived login token is renewed by Luna itself (see
+"Renewing a Claude login" below), so a server no longer needs Claude Code to be
+run there. `claude setup-token` (≈1 year) and a plain Anthropic API key
+(`sk-ant-api…`) work too.
 
-No `endpoint` is used by these backends (vendor URLs are built in), and
-`api_key` is only meaningful for `claude_pro`. Embeddings/memory RAG still
+No `endpoint` is used by these backends (vendor URLs are built in). Embeddings/memory RAG still
 need a regular OpenAI-compatible API key — subscription tokens are chat-only.
+
+## Renewing a Claude login (what `claude_pro` reads)
+
+`claude_pro` resolves a credential in this order and logs which one it used
+(`credential_source=…`):
+
+1. **preset `api_key`** — either an Anthropic API key (`sk-ant-api…`, sent as
+   `x-api-key`, billed per token) or a subscription token (`sk-ant-oat…`, e.g.
+   from `claude setup-token`). A pasted subscription token keeps the login
+   store's refresh token, so even a stale paste renews itself.
+2. **`ANTHROPIC_OAUTH_TOKEN`** environment variable.
+3. **The Claude Code login on this host** — `~/.claude/.credentials.json`
+   (or `$CLAUDE_CONFIG_DIR`, or the macOS keychain item). Luna reads the
+   `refreshToken` there and runs the same grant Claude Code does
+   (`POST https://platform.claude.com/v1/oauth/token`), then writes the rotated
+   pair back to that file so Claude Code keeps working. Refresh tokens rotate on
+   every use, so this write-back is what makes sharing a login safe.
+4. **`ANTHROPIC_API_KEY`**, then `env.ANTHROPIC_API_KEY` from
+   `~/.claude/settings.json` (the `apiKeyHelper` command is never executed).
+
+Renewal happens *before* a request when the store says the token is expired, and
+once mid-flight on a 401. If renewal still fails the turn retries with a
+"Subscription login needs refreshing" error — run `claude login` on the host and
+the next message picks it up, **no server restart needed** (Luna drops the
+cached provider and re-reads the store).
 
 ## Setup via quick_setup (recommended)
 
@@ -41,12 +66,13 @@ max_tokens = 4000
 ## Manual config
 
 ```toml
-# Claude — token from `claude setup-token` (or leave api_key="" and rely on
-# the ANTHROPIC_OAUTH_TOKEN env var / a local Claude Code login)
+# Claude — no api_key needed if Claude Code is logged in on this host (Luna
+# renews that login itself). Alternatives: a `claude setup-token` value, or a
+# regular Anthropic API key (billed per token).
 [model_presets.luna_claude]
 backend = "claude_pro"
 model = "claude-sonnet-5-6"
-api_key = "sk-ant-oat01-..."
+api_key = ""                 # or "sk-ant-oat01-…" / "sk-ant-api03-…"
 
 # ChatGPT — pick "default" to auto-detect, or pin e.g. "gpt-5.5"
 [model_presets.luna_chatgpt]
@@ -84,21 +110,29 @@ None of the flows require a browser **on the host**:
   Alternative: copy an existing `~/.gemini/oauth_creds.json` from a machine
   where you signed into the Gemini CLI.
 
-- **Claude** — no interactive flow. Run `claude setup-token` once on any
-  machine with a browser (≈1-year token), then give it to the Pi via the
-  preset `api_key` (above) or environment:
+- **Claude** — Luna renews the login store by itself, so either of these works:
+  - `claude login` on the Pi (run it once from an SSH session with a browser
+    hand-off, or `scp ~/.claude/.credentials.json pi:.claude/.credentials.json`
+    from a machine where you are signed in). Luna refreshes the pair and writes
+    it back.
+  - Or run `claude setup-token` once on any machine with a browser (≈1-year
+    token) and paste it into the preset `api_key` (above):
   ```ini
-  # ~/.config/systemd/user/luna-server.service.d/claude.conf
+  # ~/.config/systemd/user/luna.service.d/claude.conf
   [Service]
   Environment=ANTHROPIC_OAUTH_TOKEN=sk-ant-oat01-...
   ```
+  Or point a profile at a normal API key instead (`sk-ant-api03-…` in
+  `api_key`, `ANTHROPIC_API_KEY`, or Claude Code's `settings.json`).
 
 ## Long-running service notes
 
 - The server does **not** prompt for sign-in at boot; the flow triggers on
   the first chat message of a profile that uses a subscription backend.
   Until you complete it, requests fail with a `Config` error that says what
-  to do.
+  to do. A credential that goes stale **later** is different: Luna renews it,
+  drops the cached provider, and retries — the next message picks up a
+  `claude login` / `codex login` you ran in the meantime.
 - 429 / quota windows from the vendors map onto Luna's transient errors, so
   the agentic loop's backoff-and-retry handles them. A hard "quota
   exhausted" surfaces as a rate-limit with a 30 s hint.
@@ -122,7 +156,8 @@ localhost relay (kept at `tools/cc_capture_proxy.py`) and replay-probing
 which fields are load-bearing — the marker alone is the only required
 delta; the caller's real system prompt can follow it as block #2. Luna's
 vendored copy prepends that marker automatically
-(`subscription_llm::anthropic_oauth::agent_sdk_system`); upstream IronClaw
+(`subscription_llm::anthropic_oauth::AnthropicOAuthProvider::system_blocks`);
+upstream IronClaw
 predates the gate and fails with a fake-looking 429. Expect maintenance if
 Anthropic tightens the gate — the durable fallback is a `claude_cli`
 bridge (spawn the real CLI, like OpenClaw) or a plain API-key profile.
@@ -131,4 +166,5 @@ bridge (spawn the real CLI, like OpenClaw) or a plain API-key profile.
 
 `subscription_llm/VENDORED.md` records the pinned upstream commit and every
 local modification; re-diff against `nearai/ironclaw` when refreshing.
-`cargo test -p subscription_llm` runs the 490 vendored upstream tests.
+`cargo test -p subscription_llm` runs the vendored upstream tests plus the
+local renewal / auth-mode suites.
