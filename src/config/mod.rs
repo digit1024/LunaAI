@@ -252,12 +252,97 @@ impl ResolvedProfile {
 }
 
 // New Claude Desktop-style configuration
-#[derive(Debug, Deserialize, Clone, Serialize)]
+//
+// NOTE: must stay field-for-field identical (names and serde attributes) with
+// `agentic_loop::mcp_config::model::MCPServerConfig`; `convert_mcp_config`
+// (src/server/mod.rs) converts between the two via a JSON round-trip.
+#[derive(Deserialize, Clone, Serialize, PartialEq, Default)]
 pub struct MCPServerConfig {
-    pub command: String,
+    /// Local stdio server executable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
     pub env: HashMap<String, String>, // Per-server environment variables
+    /// Remote MCP endpoint (Streamable HTTP). Wins over `command` when both are set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Optional explicit transport hint (`"stdio"` / `"http"`).
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
+    /// Static HTTP headers for remote servers (values support `${env:VAR}`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub headers: HashMap<String, String>,
+    /// OAuth settings for remote servers (not supported yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<McpAuthSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
+}
+
+/// OAuth client settings for a remote MCP server.
+#[derive(Deserialize, Clone, Serialize, PartialEq, Default)]
+pub struct McpAuthSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// Should come from `${env:VAR}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_metadata_url: Option<String>,
+}
+
+/// Sorted keys of a map; used by the redacting `Debug` impls so values
+/// (headers, env) never reach logs.
+fn mcp_sorted_keys(map: &HashMap<String, String>) -> Vec<&str> {
+    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys
+}
+
+// Manual Debug: header and env values print as names only, the URL is
+// redacted. Keep identical with `agentic_loop::mcp_config::model::MCPServerConfig`.
+impl std::fmt::Debug for MCPServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MCPServerConfig")
+            .field("command", &self.command)
+            .field(
+                "args",
+                &agentic_loop::mcp_config::redact::mask_secret_args(&self.args),
+            )
+            .field("env", &mcp_sorted_keys(&self.env))
+            .field(
+                "url",
+                &self
+                    .url
+                    .as_deref()
+                    .map(agentic_loop::mcp_config::redact::redact_url),
+            )
+            .field("transport", &self.transport)
+            .field("headers", &mcp_sorted_keys(&self.headers))
+            .field("auth", &self.auth)
+            .field("display_name", &self.display_name)
+            .field("disabled", &self.disabled)
+            .finish()
+    }
+}
+
+// Manual Debug: the client secret is never printed. Keep identical with
+// `agentic_loop::mcp_config::model::McpAuthSettings`.
+impl std::fmt::Debug for McpAuthSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpAuthSettings")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "***"))
+            .field("scope", &self.scope)
+            .field("client_metadata_url", &self.client_metadata_url)
+            .finish()
+    }
 }
 
 #[derive(Debug, Deserialize, Clone, Serialize)]
@@ -1177,41 +1262,72 @@ impl MCPConfig {
 
     /// Expand environment variables in format ${env:VAR_NAME}
     fn expand_env_vars(&mut self) {
+        self.expand_env_vars_with(&|name| std::env::var(name).ok());
+    }
+
+    /// Expand `${env:VAR}` in all expandable fields using `lookup` to resolve
+    /// variables (injectable so tests never mutate the process environment).
+    fn expand_env_vars_with(&mut self, lookup: &dyn Fn(&str) -> Option<String>) {
+        let expand = |v: &str| Self::expand_env_var_string_with(v, lookup);
         for server_config in self.servers.values_mut() {
             // Expand command
-            server_config.command = Self::expand_env_var_string(&server_config.command);
+            if let Some(command) = server_config.command.as_mut() {
+                *command = expand(command);
+            }
+
+            // Expand remote URL
+            if let Some(url) = server_config.url.as_mut() {
+                *url = expand(url);
+            }
+
+            // Expand header values (names are literal)
+            for value in server_config.headers.values_mut() {
+                *value = expand(value);
+            }
+
+            // Expand OAuth client secret
+            if let Some(secret) = server_config
+                .auth
+                .as_mut()
+                .and_then(|a| a.client_secret.as_mut())
+            {
+                *secret = expand(secret);
+            }
 
             // Expand args
-            server_config.args = server_config
-                .args
-                .iter()
-                .map(|arg| Self::expand_env_var_string(arg))
-                .collect();
+            server_config.args = server_config.args.iter().map(|arg| expand(arg)).collect();
 
             // Expand env values
             server_config.env = server_config
                 .env
                 .iter()
-                .map(|(k, v)| (k.clone(), Self::expand_env_var_string(v)))
+                .map(|(k, v)| (k.clone(), expand(v)))
                 .collect();
         }
     }
 
-    /// Expand environment variables in a single string
-    fn expand_env_var_string(value: &str) -> String {
+    /// Expand `${env:VAR}` occurrences in a single string. Unset variables
+    /// expand to "" and log a warning with the variable *name* only.
+    /// Substituted values are not re-scanned.
+    fn expand_env_var_string_with(value: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
         // Simple regex-free implementation
-        let mut result = value.to_string();
-
-        while let Some(start) = result.find("${env:") {
-            if let Some(end) = result[start..].find('}') {
-                let var_name = &result[start + 6..start + end];
-                let env_value = std::env::var(var_name).unwrap_or_default();
-                result.replace_range(start..start + end + 1, &env_value);
-            } else {
+        let mut result = String::with_capacity(value.len());
+        let mut rest = value;
+        while let Some(start) = rest.find("${env:") {
+            let Some(end) = rest[start..].find('}') else {
                 break;
+            };
+            result.push_str(&rest[..start]);
+            let var_name = &rest[start + 6..start + end];
+            match lookup(var_name) {
+                Some(v) => result.push_str(&v),
+                None => {
+                    tracing::warn!(var = %var_name, "MCP config references unset environment variable; expanding to empty");
+                }
             }
+            rest = &rest[start + end + 1..];
         }
-
+        result.push_str(rest);
         result
     }
 }
@@ -1308,5 +1424,286 @@ prompts = []
             .resolve_profile("luna_codex")
             .expect("profile resolves to its preset");
         assert_eq!(resolved.preset.backend, "chatgpt_plus");
+    }
+
+    const MIXED_MCP_JSON: &str = r#"{
+        "mcpServers": {
+            "fs": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem"]},
+            "deepwiki": {"type": "http", "url": "https://mcp.deepwiki.com/mcp", "display_name": "DeepWiki"},
+            "keyed": {
+                "url": "https://${env:LUNA_MCP_CFG_TEST_HOST}/mcp",
+                "headers": {"Authorization": "Bearer ${env:LUNA_MCP_CFG_TEST_TOKEN}", "X-Plain": "v"},
+                "auth": {"client_id": "cid", "client_secret": "${env:LUNA_MCP_CFG_TEST_TOKEN}", "scope": "read"},
+                "disabled": true
+            }
+        }
+    }"#;
+
+    #[test]
+    fn mcp_stdio_only_config_parses_unchanged() {
+        let cfg: MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{"fs":{"command":"npx","args":["a"],"env":{"K":"v"}}}}"#,
+        )
+        .unwrap();
+        let fs = &cfg.servers["fs"];
+        assert_eq!(fs.command.as_deref(), Some("npx"));
+        assert_eq!(fs.args, vec!["a"]);
+        assert_eq!(fs.env["K"], "v");
+        assert!(fs.url.is_none() && fs.headers.is_empty() && fs.auth.is_none() && !fs.disabled);
+    }
+
+    /// Fake environment for expansion tests (no process-env mutation).
+    fn fake_env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        move |name| map.get(name).cloned()
+    }
+
+    #[test]
+    fn mcp_env_expansion_covers_url_headers_and_secret() {
+        let env = fake_env(&[
+            ("LUNA_MCP_CFG_TEST_HOST", "mcp.example.com"),
+            ("LUNA_MCP_CFG_TEST_TOKEN", "s3cr3t"),
+        ]);
+        let mut cfg: MCPConfig = serde_json::from_str(MIXED_MCP_JSON).unwrap();
+        cfg.expand_env_vars_with(&env);
+        let keyed = &cfg.servers["keyed"];
+        assert_eq!(keyed.url.as_deref(), Some("https://mcp.example.com/mcp"));
+        assert_eq!(keyed.headers["Authorization"], "Bearer s3cr3t");
+        assert_eq!(keyed.headers["X-Plain"], "v");
+        let auth = keyed.auth.as_ref().unwrap();
+        assert_eq!(auth.client_secret.as_deref(), Some("s3cr3t"));
+        assert_eq!(auth.client_id.as_deref(), Some("cid"));
+    }
+
+    /// Guards `convert_mcp_config` (src/server/mod.rs), which converts the
+    /// user-facing struct into the engine struct through JSON and silently
+    /// falls back to an empty config on mismatch.
+    #[test]
+    fn mcp_config_json_round_trip_matches_engine_struct() {
+        let user: MCPConfig = serde_json::from_str(MIXED_MCP_JSON).unwrap();
+        let user_json = serde_json::to_value(&user).unwrap();
+        let engine: agentic_loop::mcp_config::MCPConfig =
+            serde_json::from_value(user_json.clone()).expect("engine struct must accept user JSON");
+        let engine_json = serde_json::to_value(&engine).unwrap();
+        assert_eq!(user_json, engine_json);
+        assert_eq!(engine.servers.len(), 3);
+        let dw = &engine.servers["deepwiki"];
+        assert_eq!(
+            dw.transport().unwrap(),
+            agentic_loop::mcp_config::model::McpTransport::StreamableHttp
+        );
+        assert!(engine.servers["keyed"].disabled);
+        assert_eq!(
+            engine.servers["fs"].transport().unwrap(),
+            agentic_loop::mcp_config::model::McpTransport::Stdio
+        );
+    }
+
+    // ---- Tester-added (PR1 verification) ----
+
+    #[test]
+    fn mcp_stdio_config_serializes_back_to_only_command_args_env() {
+        let raw = r#"{"mcpServers":{
+            "fs":{"command":"npx","args":["a"],"env":{"K":"v"}},
+            "noargs":{"command":"uvx"}
+        }}"#;
+        let cfg: MCPConfig = serde_json::from_str(raw).unwrap();
+        assert!(cfg.servers["noargs"].args.is_empty());
+        let v = serde_json::to_value(&cfg).unwrap();
+        for name in ["fs", "noargs"] {
+            let mut keys: Vec<_> = v["mcpServers"][name]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort();
+            assert_eq!(keys, vec!["args", "command", "env"], "{name}");
+        }
+        assert_eq!(v["mcpServers"]["fs"]["command"], "npx");
+    }
+
+    #[test]
+    fn mcp_unset_env_var_expands_to_empty_like_existing_fields() {
+        let env = fake_env(&[]);
+        let mut cfg: MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{"r":{
+                "url":"https://h/${env:LUNA_MCP_CFG_TEST_UNSET_9f3}mcp",
+                "headers":{"Authorization":"Bearer ${env:LUNA_MCP_CFG_TEST_UNSET_9f3}"},
+                "auth":{"client_secret":"${env:LUNA_MCP_CFG_TEST_UNSET_9f3}"},
+                "env":{"E":"${env:LUNA_MCP_CFG_TEST_UNSET_9f3}"}
+            }}}"#,
+        )
+        .unwrap();
+        cfg.expand_env_vars_with(&env);
+        let r = &cfg.servers["r"];
+        // Same semantics as pre-existing env/args expansion: unset -> "".
+        assert_eq!(r.env["E"], "");
+        assert_eq!(r.url.as_deref(), Some("https://h/mcp"));
+        assert_eq!(r.headers["Authorization"], "Bearer ");
+        assert_eq!(r.auth.as_ref().unwrap().client_secret.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn mcp_header_names_are_not_expanded() {
+        let env = fake_env(&[("LUNA_MCP_CFG_TEST_NAME_7a1", "zzz")]);
+        let mut cfg: MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{"r":{"url":"https://h/mcp",
+                "headers":{"X-${env:LUNA_MCP_CFG_TEST_NAME_7a1}":"v"}}}}"#,
+        )
+        .unwrap();
+        cfg.expand_env_vars_with(&env);
+        assert!(cfg.servers["r"].headers.contains_key("X-${env:LUNA_MCP_CFG_TEST_NAME_7a1}"));
+    }
+
+    #[test]
+    fn mcp_round_trip_preserves_every_new_field() {
+        let raw = r#"{"mcpServers":{"full":{
+            "command":"ignored-when-url","args":["x"],"env":{"A":"1"},
+            "type":"streamable_http","url":"https://mcp.context7.com/mcp",
+            "headers":{"CONTEXT7_API_KEY":"k","X-Two":"2"},
+            "auth":{"client_id":"cid","client_secret":"sec","scope":"a b",
+                    "client_metadata_url":"https://luna.example/client.json"},
+            "display_name":"Context7","disabled":true
+        }}}"#;
+        let user: MCPConfig = serde_json::from_str(raw).unwrap();
+        let engine: agentic_loop::mcp_config::MCPConfig =
+            serde_json::from_value(serde_json::to_value(&user).unwrap()).unwrap();
+        let e = &engine.servers["full"];
+        assert_eq!(e.command.as_deref(), Some("ignored-when-url"));
+        assert_eq!(e.args, vec!["x"]);
+        assert_eq!(e.env["A"], "1");
+        assert_eq!(e.transport.as_deref(), Some("streamable_http"));
+        assert_eq!(e.url.as_deref(), Some("https://mcp.context7.com/mcp"));
+        assert_eq!(e.headers.len(), 2);
+        assert_eq!(e.headers["CONTEXT7_API_KEY"], "k");
+        let a = e.auth.as_ref().unwrap();
+        assert_eq!(a.client_id.as_deref(), Some("cid"));
+        assert_eq!(a.client_secret.as_deref(), Some("sec"));
+        assert_eq!(a.scope.as_deref(), Some("a b"));
+        assert_eq!(a.client_metadata_url.as_deref(), Some("https://luna.example/client.json"));
+        assert_eq!(e.display_name.as_deref(), Some("Context7"));
+        assert!(e.disabled);
+        // And back: engine JSON == user JSON (no field silently dropped either way).
+        assert_eq!(
+            serde_json::to_value(&engine).unwrap(),
+            serde_json::to_value(&user).unwrap()
+        );
+    }
+
+    #[test]
+    fn mcp_sample_config_in_docs_parses() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/sample_mcp_config.json");
+        let raw = std::fs::read_to_string(path).unwrap();
+        let user: MCPConfig = serde_json::from_str(&raw).expect("docs sample parses");
+        let engine: agentic_loop::mcp_config::MCPConfig =
+            serde_json::from_value(serde_json::to_value(&user).unwrap()).unwrap();
+        assert_eq!(engine.servers.len(), user.servers.len());
+        for (name, s) in &engine.servers {
+            assert!(s.transport().is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn mcp_expanded_value_is_not_rescanned() {
+        let env = fake_env(&[("A", "${env:A}")]);
+        assert_eq!(
+            MCPConfig::expand_env_var_string_with("x${env:A}y${env:B}z", &env),
+            "x${env:A}yz"
+        );
+        assert_eq!(MCPConfig::expand_env_var_string_with("${env:unterminated", &env), "${env:unterminated");
+    }
+
+    #[test]
+    fn mcp_debug_never_prints_secret_values_and_matches_engine() {
+        let raw = r#"{"url":"https://h.example/s/AbCdEfGh1234567890XyZw/mcp?api_key=URLSECRET",
+            "env":{"API_KEY":"ENVSECRET"},
+            "headers":{"Authorization":"Bearer HDRSECRET"},
+            "auth":{"client_id":"cid","client_secret":"CLIENTSECRET"}}"#;
+        let user: MCPServerConfig = serde_json::from_str(raw).unwrap();
+        let engine: agentic_loop::mcp_config::model::MCPServerConfig =
+            serde_json::from_str(raw).unwrap();
+        let d = format!("{user:?}");
+        for s in ["URLSECRET", "ENVSECRET", "HDRSECRET", "CLIENTSECRET", "AbCdEfGh1234567890XyZw"] {
+            assert!(!d.contains(s), "leaked {s}: {d}");
+        }
+        assert!(d.contains(r#"client_secret: Some("***")"#), "{d}");
+        // Both crates print the same redacted shape.
+        assert_eq!(d, format!("{engine:?}"));
+    }
+
+    // ---- Tester-added (PR1 re-verification) ----
+
+    #[test]
+    fn mcp_self_and_mutually_referencing_env_values_terminate() {
+        let env = fake_env(&[
+            ("SELF", "${env:SELF}"),
+            ("A", "${env:B}"),
+            ("B", "${env:A}"),
+            ("NESTED", "${env:${env:SELF}}"),
+        ]);
+        let mut cfg: MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{"r":{"url":"https://h/${env:SELF}",
+                "headers":{"X":"${env:A}|${env:B}","Y":"${env:SELF}${env:SELF}"},
+                "auth":{"client_secret":"${env:NESTED}"},
+                "env":{"E":"${env:A}"},"args":["${env:B}"]}}}"#,
+        )
+        .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            cfg.expand_env_vars_with(&env);
+            let _ = tx.send(cfg);
+        });
+        let cfg = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("env expansion must terminate on self/mutual references");
+        let r = &cfg.servers["r"];
+        // Single pass: substituted values are inserted literally.
+        assert_eq!(r.url.as_deref(), Some("https://h/${env:SELF}"));
+        assert_eq!(r.headers["X"], "${env:B}|${env:A}");
+        assert_eq!(r.headers["Y"], "${env:SELF}${env:SELF}");
+        assert_eq!(r.env["E"], "${env:B}");
+        assert_eq!(r.args, vec!["${env:A}"]);
+        assert_eq!(r.auth.as_ref().unwrap().client_secret.as_deref(), Some("${env:${env:SELF}}"));
+    }
+
+    #[test]
+    fn mcp_root_debug_hides_stdio_env_values() {
+        let cfg: MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{"s":{"command":"npx","env":{"TOKEN":"ROOTENVSECRET"},
+                "headers":{"H":"ROOTHDRSECRET"}}}}"#,
+        )
+        .unwrap();
+        let d = format!("{cfg:#?}");
+        assert!(!d.contains("ROOTENVSECRET") && !d.contains("ROOTHDRSECRET"), "{d}");
+        assert!(d.contains("TOKEN") && d.contains("\"H\""), "{d}");
+    }
+
+    /// B1 guard: the remote MCP transport's default per-request timeout also
+    /// applies to tool calls, so it must not undercut the loop's own
+    /// `tool_call_timeout_secs` default.
+    #[test]
+    fn mcp_http_transport_timeout_covers_default_tool_call_timeout() {
+        assert!(
+            agentic_loop::mcp_connection::HTTP_REQUEST_TIMEOUT.as_secs()
+                >= default_tool_call_timeout_secs(),
+            "HTTP_REQUEST_TIMEOUT must be >= default tool_call_timeout_secs"
+        );
+        assert_eq!(ServerConfig::default().tool_call_timeout_secs, default_tool_call_timeout_secs());
+    }
+
+    #[test]
+    fn mcp_debug_masks_secret_args_identically_in_both_crates() {
+        let raw = r#"{"command":"npx","args":["-y","pkg","--api-key=ARGSECRET1","--token","ARGSECRET2","--verbose"]}"#;
+        let user: MCPServerConfig = serde_json::from_str(raw).unwrap();
+        let engine: agentic_loop::mcp_config::model::MCPServerConfig =
+            serde_json::from_str(raw).unwrap();
+        let d = format!("{user:?}");
+        assert!(!d.contains("ARGSECRET1") && !d.contains("ARGSECRET2"), "{d}");
+        assert!(d.contains("--api-key=***") && d.contains("--verbose") && d.contains("pkg"), "{d}");
+        assert_eq!(d, format!("{engine:?}"));
     }
 }

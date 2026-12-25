@@ -529,7 +529,7 @@ impl ServerHandler {
                 atts.retain(|a| {
                     let uid = std::path::Path::new(&a.file_path)
                         .file_stem()
-                        .and_then(|s| s.to_str())
+                        .and_then(std::ffi::OsStr::to_str)
                         .unwrap_or("");
                     !inlined.iter().any(|inlined_uid| inlined_uid == uid)
                 });

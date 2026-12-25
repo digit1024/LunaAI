@@ -193,7 +193,7 @@ impl FaultInjector {
             } => {
                 // Simple xorshift64 PRNG for reproducible randomness.
                 let random_val = {
-                    let mut state = self.rng_state.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut state = self.rng_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     *state ^= *state << 13;
                     *state ^= *state >> 7;
                     *state ^= *state << 17;
@@ -221,7 +221,7 @@ impl FaultInjector {
     pub fn reset(&self) {
         self.call_index.store(0, Ordering::Relaxed);
         if let FaultMode::Random { seed, .. } = &self.mode {
-            let mut state = self.rng_state.lock().unwrap_or_else(|p| p.into_inner());
+            let mut state = self.rng_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             *state = *seed;
         }
     }

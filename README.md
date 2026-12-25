@@ -40,6 +40,9 @@ Luna ships a curated set of no-setup MCP servers out of the box:
 - **MarkItDown** – Convert PDFs, Word docs, and URLs to markdown
 - **Luna Memory** – Persistent conversation history + semantic recall
 - **Custom Tools**: Extend Luna's capabilities with your own MCP servers
+- **Remote MCP servers** (Streamable HTTP): add `"url"` (and optional `"headers"`, values support `${env:VAR}`) to an entry in `mcp_config.json` — see [docs/sample_mcp_config.json](docs/sample_mcp_config.json). Notes:
+  - TLS for remote servers uses the bundled webpki root certificates; corporate / self-signed CAs are not supported yet.
+  - Update the desktop and mobile clients together with the server so new server statuses display correctly.
 
 ### 💡 Examples of What You Can Do
 

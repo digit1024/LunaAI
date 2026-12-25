@@ -244,7 +244,7 @@ pub fn assistant_bubble<'a>(
     ctx: BubbleContext,
     actions: AssistantBubbleActions,
 ) -> Element<'a, Message> {
-    let reasoning_owned = reasoning.map(|s| s.to_string());
+    let reasoning_owned = reasoning.map(std::string::ToString::to_string);
 
     let top_radius = if ctx.is_prev_assistant { 0.0 } else { 20.0 };
     let bottom_left_radius = 0.0;

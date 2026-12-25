@@ -54,7 +54,7 @@ pub fn create_attachment(file_path: &str) -> Result<Attachment> {
 
     let file_name = path
         .file_name()
-        .and_then(|name| name.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .ok_or_else(|| anyhow::anyhow!("Failed to extract file name from path: invalid file name"))
         .with_context(|| format!("Invalid file name for path: {}", file_path))?
         .to_string();
@@ -66,7 +66,7 @@ pub fn create_attachment(file_path: &str) -> Result<Attachment> {
     // for extension-less / unknown files so `.bin` uploads still classify.
     let mut extension = path
         .extension()
-        .and_then(|ext| ext.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("")
         .to_string();
     let mut mime_type = get_mime_type_from_extension(&extension);
@@ -106,7 +106,7 @@ pub fn create_attachment(file_path: &str) -> Result<Attachment> {
                     // Update file name to indicate it's now markdown
                     let markdown_file_name = if let Some(base_name) = path
                         .file_stem()
-                        .and_then(|n| n.to_str())
+                        .and_then(std::ffi::OsStr::to_str)
                     {
                         format!("{}.md", base_name)
                     } else {
@@ -230,7 +230,7 @@ pub fn validate_file_for_llm(attachment: &Attachment) -> Result<()> {
     let file_type = FileType::from_extension(
         std::path::Path::new(&attachment.file_path)
             .extension()
-            .and_then(|ext| ext.to_str())
+            .and_then(std::ffi::OsStr::to_str)
             .unwrap_or(""),
     );
 

@@ -1,5 +1,13 @@
 use super::protocol::{AgentUpdate, PlannedTool, RunContext};
-use super::tool_definitions::*;
+use super::tool_definitions::{
+    upsert_tool_definition, schedule_task_tool_definition, cancel_scheduled_task_tool_definition,
+    list_scheduled_tasks_tool_definition, publish_image_tool_definition,
+    store_memory_tool_definition, search_memory_tool_definition,
+    search_memory_by_category_tool_definition, delete_memory_tool_definition,
+    search_attachment_chunks_tool_definition, vision_analyze_tool_definition,
+    search_history_tool_definition, list_conversations_tool_definition,
+    get_conversation_messages_tool_definition, spawn_worker_tool_definition,
+};
 use crate::llm::{ChatStreamEvent, LlmClient, LlmError, Message, Role, ToolCall, ToolResult};
 use crate::mcp::conversions::{tool_call_to_params, tools_to_definitions};
 use crate::services::{ScheduleService, ScheduleTaskRequest};
@@ -934,7 +942,7 @@ impl AgenticLoop {
                     return ToolResult { content: "store_memory requires non-empty 'content'".to_string(), is_error: true };
                 }
                 let category = params.get("category").and_then(|v| v.as_str());
-                let importance = params.get("importance").and_then(|v| v.as_i64()).map(|v| v as i32);
+                let importance = params.get("importance").and_then(serde_json::Value::as_i64).map(|v| v as i32);
                 match guard.store_memory(&content, category, importance) {
                     Ok(entry) => {
                         // Insert into memory_vec when embedding provider is configured
@@ -983,7 +991,7 @@ impl AgenticLoop {
                 }
             }
             "delete_memory" => {
-                let memory_id = params.get("memory_id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let memory_id = params.get("memory_id").and_then(serde_json::Value::as_i64).unwrap_or(0);
                 if memory_id == 0 {
                     return ToolResult { content: "delete_memory requires non-zero 'memory_id'".to_string(), is_error: true };
                 }
@@ -1023,7 +1031,7 @@ impl AgenticLoop {
         }
         let limit = params
             .get("limit")
-            .and_then(|v| v.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .map(|n| (n as usize).min(100))
             .unwrap_or(20);
 
@@ -1070,7 +1078,7 @@ impl AgenticLoop {
         let status_filter: Option<&str> = if status_input == "all" { None } else { Some(status_input) };
         let limit = params
             .get("limit")
-            .and_then(|v| v.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .map(|n| (n as usize).min(100))
             .unwrap_or(20);
 
@@ -1130,7 +1138,7 @@ impl AgenticLoop {
         let params = &tool_call.parameters;
         let limit = params
             .get("limit")
-            .and_then(|v| v.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .map(|n| (n as usize).min(100))
             .unwrap_or(20);
 
@@ -1219,7 +1227,7 @@ impl AgenticLoop {
         };
         let limit = params
             .get("limit")
-            .and_then(|v| v.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .map(|n| (n as usize).min(200))
             .unwrap_or(50);
 
@@ -1396,7 +1404,7 @@ impl AgenticLoop {
                 is_error: true,
             };
         }
-        let static_base_canon = match std::fs::canonicalize(&static_base) {
+        let static_base_canon = match tokio::fs::canonicalize(&static_base).await {
             Ok(p) => p,
             Err(e) => {
                 return ToolResult {
@@ -1413,7 +1421,7 @@ impl AgenticLoop {
                 is_error: true,
             };
         }
-        let conv_dir_canon = match std::fs::canonicalize(&conv_dir) {
+        let conv_dir_canon = match tokio::fs::canonicalize(&conv_dir).await {
             Ok(p) => p,
             Err(e) => {
                 return ToolResult {
@@ -1438,7 +1446,7 @@ impl AgenticLoop {
             };
         }
 
-        let dest_canon = match std::fs::canonicalize(&dest) {
+        let dest_canon = match tokio::fs::canonicalize(&dest).await {
             Ok(p) => p,
             Err(e) => {
                 let _ = tokio::fs::remove_file(&dest).await;
@@ -1494,7 +1502,7 @@ impl AgenticLoop {
         let run_at = params.get("run_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let message = params.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let schedule = params.get("schedule").and_then(|v| v.as_str()).map(String::from);
-        let new_conversation = params.get("new_conversation").and_then(|v| v.as_bool()).unwrap_or(false);
+        let new_conversation = params.get("new_conversation").and_then(serde_json::Value::as_bool).unwrap_or(false);
         let title = params.get("title").and_then(|v| v.as_str()).map(String::from);
 
         if message.is_empty() {
@@ -1885,7 +1893,7 @@ impl AgenticLoop {
                         reasoning_chars = response
                             .reasoning_content
                             .as_ref()
-                            .map(|s| s.len())
+                            .map(std::string::String::len)
                             .unwrap_or(0),
                         "Model produced empty completion (non-streaming): {}",
                         reason

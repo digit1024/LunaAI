@@ -207,7 +207,7 @@ where
         if index > 0 {
             data_row = data_row.push(accent_v_rule());
         }
-        let cells = row.cells.get(index).map(|c| c.as_slice()).unwrap_or(&[]);
+        let cells = row.cells.get(index).map(std::vec::Vec::as_slice).unwrap_or(&[]);
         data_row = data_row.push(
             container(markdown::items(viewer, settings, cells))
                 .width(Length::Fill)

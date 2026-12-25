@@ -225,12 +225,12 @@ fn is_denied(path: &Path) -> bool {
             return true;
         }
     }
-    if let Some(name) = path.file_name().and_then(|n| n.to_str())
+    if let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str)
         && DENY_NAMES.contains(&name)
     {
         return true;
     }
-    if let Some(ext) = path.extension().and_then(|e| e.to_str())
+    if let Some(ext) = path.extension().and_then(std::ffi::OsStr::to_str)
         && DENY_EXTS.contains(&ext.to_ascii_lowercase().as_str())
     {
         return true;
@@ -254,7 +254,7 @@ fn expand_file(
         return None;
     }
 
-    let display = canon.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let display = canon.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or("file");
     let file_len = meta.len();
 
     // Bounded read: never load an arbitrarily large file into memory. Without a
@@ -378,7 +378,7 @@ fn cap_bytes(text: String, budget: &mut usize) -> (String, bool) {
 }
 
 fn language_for(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()) {
+    match path.extension().and_then(std::ffi::OsStr::to_str) {
         Some("rs") => "rust",
         Some("py") => "python",
         Some("js") => "javascript",

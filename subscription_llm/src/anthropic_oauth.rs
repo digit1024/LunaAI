@@ -1185,7 +1185,7 @@ async fn ingest_anthropic_event(
         "content_block_start" => {
             let index = body
                 .get("index")
-                .and_then(|value| value.as_u64())
+                .and_then(serde_json::Value::as_u64)
                 .unwrap_or(0);
             let block = body
                 .get("content_block")
@@ -1223,7 +1223,7 @@ async fn ingest_anthropic_event(
         "content_block_delta" => {
             let index = body
                 .get("index")
-                .and_then(|value| value.as_u64())
+                .and_then(serde_json::Value::as_u64)
                 .unwrap_or(0);
             let delta = body.get("delta").unwrap_or(&serde_json::Value::Null);
             match delta.get("type").and_then(|value| value.as_str()) {
@@ -1286,21 +1286,21 @@ async fn ingest_anthropic_event(
 }
 
 fn update_anthropic_usage(usage: &mut AnthropicUsage, value: &serde_json::Value) {
-    if let Some(tokens) = value.get("input_tokens").and_then(|value| value.as_u64()) {
+    if let Some(tokens) = value.get("input_tokens").and_then(serde_json::Value::as_u64) {
         usage.input_tokens = tokens.min(u32::MAX as u64) as u32;
     }
-    if let Some(tokens) = value.get("output_tokens").and_then(|value| value.as_u64()) {
+    if let Some(tokens) = value.get("output_tokens").and_then(serde_json::Value::as_u64) {
         usage.output_tokens = tokens.min(u32::MAX as u64) as u32;
     }
     if let Some(tokens) = value
         .get("cache_creation_input_tokens")
-        .and_then(|value| value.as_u64())
+        .and_then(serde_json::Value::as_u64)
     {
         usage.cache_creation_input_tokens = tokens.min(u32::MAX as u64) as u32;
     }
     if let Some(tokens) = value
         .get("cache_read_input_tokens")
-        .and_then(|value| value.as_u64())
+        .and_then(serde_json::Value::as_u64)
     {
         usage.cache_read_input_tokens = tokens.min(u32::MAX as u64) as u32;
     }

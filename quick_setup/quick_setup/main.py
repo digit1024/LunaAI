@@ -34,6 +34,8 @@ from .luna_features import (
     chat_backend_needs_embedding_key_prompt,
 )
 
+_INVALID_CHOICE = "  Invalid choice."
+
 
 def _project_root() -> Path:
     return Path(__file__).resolve().parents[1]
@@ -72,10 +74,10 @@ def _ask_provider(catalog: dict[str, Any]) -> tuple[str, dict[str, Any]]:
                 return choices[idx - 1], providers[choices[idx - 1]]
         except ValueError:
             pass
-        print("  Invalid choice.")
+        print(_INVALID_CHOICE)
 
 
-def _ask_model(provider_id: str, provider: dict[str, Any]) -> tuple[str, int | None]:
+def _ask_model(provider: dict[str, Any]) -> tuple[str, int | None]:
     models = provider.get("models", [])
     default_id = provider.get("default_model_id", models[0]["id"] if models else "")
     print("\n  Model (suggested default: fast & cheap, not slowest):")
@@ -93,7 +95,7 @@ def _ask_model(provider_id: str, provider: dict[str, Any]) -> tuple[str, int | N
                 return m["id"], m.get("context_window")
         except (ValueError, KeyError):
             pass
-        print("  Invalid choice.")
+        print(_INVALID_CHOICE)
 
 
 def _ask_api_key(provider_label: str) -> str:
@@ -187,7 +189,7 @@ def _ask_personality() -> str:
                 return ids[idx - 1]
         except ValueError:
             pass
-        print("  Invalid choice.")
+        print(_INVALID_CHOICE)
 
 
 def _ask_temperature() -> float:
@@ -210,9 +212,8 @@ def _ask_max_tokens() -> int:
 
 
 def _suggest_profile_name(persona_id: str, model_id: str) -> str:
-    p = persona_id if persona_id in get_personas() else persona_id
     m = model_id.replace("/", "_").split("-")[0][:12]
-    return f"{p}_{m}"
+    return f"{persona_id}_{m}"
 
 
 def _ask_profile_name(suggested: str) -> str:
@@ -409,7 +410,7 @@ def run() -> None:
 
     # 1) Provider & model & API key (subscription providers: OAuth sign-in check)
     provider_id, provider = _ask_provider(catalog)
-    model_id, context_window = _ask_model(provider_id, provider)
+    model_id, context_window = _ask_model(provider)
     is_subscription = provider.get("auth") == "subscription"
     if is_subscription:
         api_key = _subscription_signin(provider_id)
@@ -439,7 +440,6 @@ def run() -> None:
     # 3) Create model preset + profile (config refinement shape)
     preset_name = profile_name
     preset = build_model_preset(
-        preset_name=preset_name,
         backend=backend,
         model=model_id,
         endpoint=endpoint.strip() or "https://api.openai.com/v1/chat/completions",

@@ -103,7 +103,7 @@ impl ShellTool {
             .get("directory")
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        let timeout = params.get("timeout").and_then(|v| v.as_u64());
+        let timeout = params.get("timeout").and_then(serde_json::Value::as_u64);
 
         Ok((argv, stdin, directory, timeout))
     }

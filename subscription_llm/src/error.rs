@@ -527,7 +527,7 @@ fn number_immediately_before(segment: &str) -> Option<usize> {
             }
             !ch.is_ascii_digit()
         })
-        .take_while(|ch| ch.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
         .collect::<Vec<_>>();
 
     if skipped_alphabetic || digits.is_empty() {

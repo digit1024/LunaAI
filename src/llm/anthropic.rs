@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    async_trait, Message, Attachment, Role, LlmClient, ToolDefinition, Result, ChatResponse,
+    LlmError, ToolCall, ChatStreamEvent,
+};
 use crate::config::ModelPreset;
 use crate::llm::observability::{classify_reqwest_error, CallOutcome, LlmCallSpan};
 use crate::llm::tokenizer::TokenCounter;
@@ -165,7 +168,7 @@ impl AnthropicClient {
             .get("x-request-id")
             .or_else(|| resp.headers().get("request-id"))
             .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
     }
 
     fn push_user_attachments(blocks: &mut Vec<AnthropicContentBlock>, attachments: Vec<Attachment>) {
@@ -279,7 +282,7 @@ impl LlmClient for AnthropicClient {
                     tracing::debug!(
                         role = ?m.role,
                         content_length = m.content.len(),
-                        attachment_count = m.attachments.as_ref().map(|a| a.len()).unwrap_or(0),
+                        attachment_count = m.attachments.as_ref().map(std::vec::Vec::len).unwrap_or(0),
                         "Converting message to Anthropic format (tools)"
                     );
 

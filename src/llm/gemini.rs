@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    async_trait, Message, Role, LlmClient, ToolDefinition, Result, ChatResponse, LlmError, ToolCall,
+    Stream, ChatStreamEvent,
+};
 use crate::config::ModelPreset;
 use crate::llm::observability::{classify_reqwest_error, CallOutcome, LlmCallSpan};
 use crate::llm::tokenizer::TokenCounter;
@@ -136,7 +139,7 @@ impl GeminiClient {
             .get("x-request-id")
             .or_else(|| resp.headers().get("x-goog-request-id"))
             .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
     }
 
     /// Build the Gemini API endpoint URL for a given method
@@ -209,7 +212,7 @@ impl GeminiClient {
             tracing::debug!(
                 role = ?msg.role,
                 content_length = msg.content.len(),
-                attachment_count = msg.attachments.as_ref().map(|a| a.len()).unwrap_or(0),
+                attachment_count = msg.attachments.as_ref().map(std::vec::Vec::len).unwrap_or(0),
                 "Converting message to Gemini format"
             );
 
@@ -359,7 +362,7 @@ impl LlmClient for GeminiClient {
 
         tracing::debug!(
             "📤 Sending Gemini request with {} tools",
-            request.tools.as_ref().map(|t| t.len()).unwrap_or(0)
+            request.tools.as_ref().map(std::vec::Vec::len).unwrap_or(0)
         );
 
         // Build endpoint with model

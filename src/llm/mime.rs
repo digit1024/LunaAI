@@ -96,8 +96,8 @@ pub fn sniff(bytes: &[u8]) -> Option<Sniffed> {
 pub fn extension_of(name: &str) -> String {
     std::path::Path::new(name)
         .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase)
         .unwrap_or_default()
 }
 

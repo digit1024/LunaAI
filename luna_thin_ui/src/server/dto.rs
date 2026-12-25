@@ -300,22 +300,47 @@ pub struct AttachmentView {
 }
 
 /// MCP Server status
+///
+/// `Unknown` absorbs statuses added by newer servers (e.g. `needs_auth`) so a
+/// single unrecognised entry doesn't fail the whole list.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "status", rename_all = "lowercase")]
+#[serde(tag = "status", rename_all = "snake_case")]
 pub enum MCPServerStatus {
     Connected,
     Failed { error: String },
+    Disabled,
+    #[serde(other)]
+    Unknown,
 }
 
 /// MCP Server information
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MCPServerInfo {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// `"stdio"` | `"http"` (absent on older servers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
+    /// `"none"` | `"headers"` | `"oauth"` (absent on older servers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<String>,
+    /// Remote endpoint (http transport only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default)]
     pub tool_count: u32,
     #[serde(default)]
     pub tools: Vec<String>,
     #[serde(flatten)]
     pub status: MCPServerStatus,
+}
+
+impl MCPServerInfo {
+    /// Name to show in the UI (display name, falling back to the config key).
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// MCP Servers list response
@@ -324,3 +349,61 @@ pub struct MCPServersResponse {
     pub servers: Vec<MCPServerInfo>,
 }
 
+
+#[cfg(test)]
+mod mcp_dto_tests {
+    use super::*;
+
+    #[test]
+    fn mcp_list_tolerates_unknown_status_and_new_fields() {
+        let json = r#"{"servers":[
+            {"name":"fs","tool_count":2,"tools":["a","b"],"status":"connected"},
+            {"name":"old","tool_count":0,"status":"failed","error":"boom"},
+            {"name":"dw","display_name":"DeepWiki","transport":"http","auth":"none",
+             "url":"https://mcp.deepwiki.com/mcp","tool_count":3,"tools":[],"status":"connected"},
+            {"name":"off","transport":"stdio","auth":"none","tool_count":0,"tools":[],"status":"disabled"},
+            {"name":"notion","transport":"http","auth":"oauth","tool_count":0,"tools":[],
+             "status":"needs_auth","account_label":"x@y","scopes":["r"]}
+        ]}"#;
+        let resp: MCPServersResponse = serde_json::from_str(json).expect("list must parse");
+        assert_eq!(resp.servers.len(), 5);
+        assert!(matches!(resp.servers[0].status, MCPServerStatus::Connected));
+        assert!(resp.servers[0].transport.is_none());
+        match &resp.servers[1].status {
+            MCPServerStatus::Failed { error } => assert_eq!(error, "boom"),
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert_eq!(resp.servers[2].label(), "DeepWiki");
+        assert_eq!(resp.servers[2].url.as_deref(), Some("https://mcp.deepwiki.com/mcp"));
+        assert!(matches!(resp.servers[3].status, MCPServerStatus::Disabled));
+        assert!(matches!(resp.servers[4].status, MCPServerStatus::Unknown));
+        assert_eq!(resp.servers[4].label(), "notion");
+    }
+
+    // ---- Tester-added (PR1 verification) ----
+
+    #[test]
+    fn mcp_list_arbitrary_unknown_status_and_old_server_payload() {
+        // Old server: only name/tool_count/tools/status, lowercase statuses.
+        let old = r#"{"servers":[
+            {"name":"a","tool_count":1,"tools":["t"],"status":"connected"},
+            {"name":"b","tool_count":0,"tools":[],"status":"failed","error":"e"}
+        ]}"#;
+        let r: MCPServersResponse = serde_json::from_str(old).unwrap();
+        assert!(r.servers.iter().all(|s| s.display_name.is_none()
+            && s.transport.is_none() && s.auth.is_none() && s.url.is_none()));
+        assert_eq!(r.servers[0].label(), "a");
+
+        // Unknown statuses of various shapes, plus extra unknown fields.
+        let newer = r#"{"servers":[
+            {"name":"x","status":"foo"},
+            {"name":"y","status":"auth_expired","error":"expired","tool_count":4},
+            {"name":"z","status":"connecting","tools":["q"],"extra":{"nested":true}}
+        ]}"#;
+        let r: MCPServersResponse = serde_json::from_str(newer).expect("must tolerate");
+        assert_eq!(r.servers.len(), 3);
+        assert!(r.servers.iter().all(|s| matches!(s.status, MCPServerStatus::Unknown)));
+        assert_eq!(r.servers[0].tool_count, 0);
+        assert_eq!(r.servers[1].tool_count, 4);
+    }
+}

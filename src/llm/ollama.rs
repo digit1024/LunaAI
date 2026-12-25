@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    async_trait, Message, LlmClient, ToolDefinition, Result, ChatResponse, LlmError, Role, ToolCall,
+};
 use crate::config::ModelPreset;
 use crate::llm::observability::{classify_reqwest_error, CallOutcome, LlmCallSpan};
 use crate::llm::tokenizer::TokenCounter;
@@ -107,7 +109,7 @@ impl LlmClient for OllamaClient {
                 tracing::debug!(
                     role = ?msg.role,
                     content_length = msg.content.len(),
-                    attachment_count = msg.attachments.as_ref().map(|a| a.len()).unwrap_or(0),
+                    attachment_count = msg.attachments.as_ref().map(std::vec::Vec::len).unwrap_or(0),
                     "Converting message to Ollama format (tools)"
                 );
                 

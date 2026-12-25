@@ -20,7 +20,7 @@ impl ServerHandler {
         let entries = if let Some(q) = query.filter(|s| !s.trim().is_empty()) {
             let keywords: Vec<String> = q
                 .split_whitespace()
-                .map(|s| s.to_string())
+                .map(std::string::ToString::to_string)
                 .collect();
             storage
                 .search_memory_paginated(&keywords, limit, offset)

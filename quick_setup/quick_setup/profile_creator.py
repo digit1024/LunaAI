@@ -33,7 +33,6 @@ def _normalize_backend(backend: str) -> str:
 
 def build_model_preset(
     *,
-    preset_name: str,
     backend: str,
     model: str,
     endpoint: str,

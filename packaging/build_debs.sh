@@ -52,7 +52,7 @@ chmod 755 "$UI_BIN/luna-thin"
 # Desktop and icon already in packaging tree; ensure icon is present
 cp "$REPO_ROOT/luna_thin_ui/res/com.github.digit1024.luna.svg" "$UI_ICONS/"
 # Desktop file already created
-test -f "$UI_APPS/com.github.digit1024.luna.desktop"
+[[ -f "$UI_APPS/com.github.digit1024.luna.desktop" ]]
 
 # --- Build .deb packages ---
 echo "=== Creating .deb files ==="

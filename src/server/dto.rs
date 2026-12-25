@@ -244,7 +244,7 @@ impl AttachmentView {
     fn from_stored(attachment: &crate::llm::Attachment) -> Self {
         let uid = std::path::Path::new(&attachment.file_path)
             .file_stem()
-            .and_then(|s| s.to_str())
+            .and_then(std::ffi::OsStr::to_str)
             .unwrap_or("")
             .to_string();
         Self {

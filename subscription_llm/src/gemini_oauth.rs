@@ -552,7 +552,7 @@ impl CredentialManager {
                 if let Ok(data) = r.json::<serde_json::Value>().await {
                     data.get("cloudaicompanionProject")
                         .and_then(|p| p.as_str())
-                        .map(|s| s.to_string())
+                        .map(std::string::ToString::to_string)
                 } else {
                     None
                 }
@@ -765,7 +765,7 @@ impl CredentialManager {
                 let mut attempts = 0;
                 while !lro_data
                     .get("done")
-                    .and_then(|d| d.as_bool())
+                    .and_then(serde_json::Value::as_bool)
                     .unwrap_or(true)
                     && attempts < 15
                 {
@@ -1103,7 +1103,7 @@ impl GeminiOauthProvider {
                 .iter()
                 .filter(|part| {
                     // Drop empty objects `{}`
-                    if part.as_object().is_some_and(|o| o.is_empty()) {
+                    if part.as_object().is_some_and(serde_json::Map::is_empty) {
                         return false;
                     }
                     // Drop non-thought text parts with empty text, but only when
@@ -1111,7 +1111,7 @@ impl GeminiOauthProvider {
                     if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
                         let is_thought = part
                             .get("thought")
-                            .and_then(|t| t.as_bool())
+                            .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false);
                         if !is_thought && text.is_empty() && part.get("functionCall").is_none() {
                             return false;
@@ -1154,7 +1154,7 @@ impl GeminiOauthProvider {
         }
 
         if let Some(rest) = model.strip_prefix("gemini-") {
-            let version_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let version_str: String = rest.chars().take_while(char::is_ascii_digit).collect();
             let major: u32 = match version_str.parse() {
                 Ok(v) => v,
                 Err(_) => {
@@ -1826,7 +1826,7 @@ impl GeminiOauthProvider {
                         if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
                             let is_thought = part
                                 .get("thought")
-                                .and_then(|t| t.as_bool())
+                                .and_then(serde_json::Value::as_bool)
                                 .unwrap_or(false);
                             if !is_thought {
                                 combined_text.push_str(text);
@@ -1867,19 +1867,19 @@ impl GeminiOauthProvider {
                 prompt_feedback = Some(pf.clone());
             }
             if let Some(usage) = resp.get("usageMetadata") {
-                if let Some(pt) = usage.get("promptTokenCount").and_then(|pt| pt.as_i64()) {
+                if let Some(pt) = usage.get("promptTokenCount").and_then(serde_json::Value::as_i64) {
                     prompt_tokens = pt;
                 }
-                if let Some(ct) = usage.get("candidatesTokenCount").and_then(|ct| ct.as_i64()) {
+                if let Some(ct) = usage.get("candidatesTokenCount").and_then(serde_json::Value::as_i64) {
                     candidates_tokens = ct;
                 }
                 if let Some(ct) = usage
                     .get("cachedContentTokenCount")
-                    .and_then(|t| t.as_u64())
+                    .and_then(serde_json::Value::as_u64)
                 {
                     cached_content_token_count = Some(ct as u32);
                 }
-                if let Some(tt) = usage.get("totalTokenCount").and_then(|t| t.as_u64()) {
+                if let Some(tt) = usage.get("totalTokenCount").and_then(serde_json::Value::as_u64) {
                     total_token_count = Some(tt as u32);
                 }
             }
@@ -1904,7 +1904,7 @@ impl GeminiOauthProvider {
             .as_ref()
             .and_then(|pf| pf.get("blockReason"))
             .and_then(|r| r.as_str())
-            .map(|r| r.to_string());
+            .map(std::string::ToString::to_string);
         if let Some(ref reason) = prompt_block_reason {
             warn!(
                 block_reason = reason.as_str(),
@@ -1969,15 +1969,15 @@ impl GeminiOauthProvider {
         let usage = body.get("usageMetadata");
         let input_tokens = usage
             .and_then(|u| u.get("promptTokenCount"))
-            .and_then(|c| c.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .unwrap_or(0) as u32;
         let output_tokens = usage
             .and_then(|u| u.get("candidatesTokenCount"))
-            .and_then(|c| c.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .unwrap_or(0) as u32;
         let cached_content_tokens = usage
             .and_then(|u| u.get("cachedContentTokenCount"))
-            .and_then(|c| c.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .unwrap_or(0) as u32;
 
         // Gemini's *other* block mechanism: `promptFeedback.blockReason` means
@@ -2054,7 +2054,7 @@ impl GeminiOauthProvider {
                     let id = fc
                         .get("id")
                         .and_then(|i| i.as_str())
-                        .map(|s| s.to_string())
+                        .map(std::string::ToString::to_string)
                         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                     // Capture thoughtSignature (sibling of functionCall in the part)
                     // so it can be echoed back when replaying history.
@@ -2125,7 +2125,7 @@ impl GeminiOauthProvider {
         let _model_version = body
             .get("modelVersion")
             .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+            .map(std::string::ToString::to_string);
         let _grounding_metadata = candidate.get("groundingMetadata").cloned();
         let _citation_metadata = candidate.get("citationMetadata").cloned();
 
@@ -2187,7 +2187,7 @@ impl LlmProvider for GeminiOauthProvider {
         let sigs = self
             .thought_signatures
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let req_json = Self::to_gemini_request(
             &request.messages,
@@ -2221,7 +2221,7 @@ impl LlmProvider for GeminiOauthProvider {
         let sigs = self
             .thought_signatures
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let req_json = Self::to_gemini_request(
             &request.messages,
@@ -2245,7 +2245,7 @@ impl LlmProvider for GeminiOauthProvider {
             let mut sigs = self
                 .thought_signatures
                 .lock()
-                .unwrap_or_else(|e| e.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             sigs.extend(new_sigs);
             let live_ids: std::collections::HashSet<&str> = request
                 .messages
@@ -3296,7 +3296,7 @@ mod tests {
         let (_resp, tool_calls, sigs) = GeminiOauthProvider::from_gemini_response(body).unwrap();
         assert_eq!(tool_calls.len(), 1);
         assert_eq!(
-            sigs.get(&tool_calls[0].id).map(|s| s.as_str()),
+            sigs.get(&tool_calls[0].id).map(std::string::String::as_str),
             Some("abc123sig")
         );
     }

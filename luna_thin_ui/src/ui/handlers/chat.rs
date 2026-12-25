@@ -361,7 +361,7 @@ fn handle_download_image(
             match dialog.save_file().await {
                 Ok(response) => match response.url() {
                     Some(file_url) => match file_url.to_file_path() {
-                        Ok(path) => match std::fs::write(&path, &bytes) {
+                        Ok(path) => match tokio::fs::write(&path, &bytes).await {
                             Ok(()) => Message::ImageSaved(path.to_string_lossy().to_string()),
                             Err(e) => Message::ImageSaveError(format!("Failed to write file: {e}")),
                         },
@@ -447,8 +447,8 @@ fn guess_image_extension(bytes: &[u8], is_svg: bool) -> &'static str {
 fn is_text_attachment(name: &str) -> bool {
     let ext = std::path::Path::new(name)
         .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     matches!(
         ext.as_str(),

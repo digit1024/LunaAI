@@ -79,9 +79,9 @@ impl LunaWsClient {
     pub fn subscribe(&self) -> Option<EventReceiver> {
         self.event_tx
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map(|tx| tx.subscribe())
+            .map(tokio::sync::broadcast::Sender::subscribe)
     }
 
     pub async fn connect(
@@ -192,11 +192,11 @@ impl LunaWsClient {
             is_streaming: is_streaming.clone(),
         });
 
-        *self.handle_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle.clone());
+        *self.handle_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle.clone());
         let handle_slot = self.handle_slot.clone();
         let event_tx_clone = event_tx.clone();
         let event_tx_slot = self.event_tx.clone();
-        *event_tx_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(event_tx);
+        *event_tx_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(event_tx);
 
         let connection_task = tokio::spawn(async move {
             let mut health_interval = tokio::time::interval(HEALTH_CHECK_INTERVAL);
@@ -304,8 +304,8 @@ impl LunaWsClient {
                 }
             }
 
-            *handle_slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            *event_tx_slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *handle_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            *event_tx_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             tracing::info!("WebSocket connection loop ended");
         });
 
@@ -317,19 +317,19 @@ impl LunaWsClient {
             task.abort();
             let _ = task.await;
         }
-        *self.handle_slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *self.event_tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.handle_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *self.event_tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     pub fn set_streaming(&self, streaming: bool) {
-        if let Some(handle) = self.handle_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(handle) = self.handle_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
             handle.is_streaming.store(streaming, Ordering::Relaxed);
             tracing::debug!("WebSocket streaming state: {}", streaming);
         }
     }
 
     pub fn send(&self, command: ClientCommand) {
-        if let Some(handle) = self.handle_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(handle) = self.handle_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
             if let Err(e) = handle.command_tx.send(command) {
                 tracing::error!("Failed to send command: {}", e);
             }
@@ -339,7 +339,7 @@ impl LunaWsClient {
     }
 
     pub fn is_connected(&self) -> bool {
-        self.handle_slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        self.handle_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
     }
 }
 

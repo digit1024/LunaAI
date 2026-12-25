@@ -44,20 +44,62 @@ pub struct RemoveFileResponse {
     success: bool,
 }
 
+/// MCP server status, flattened into `MCPServerInfo` as `"status": "..."`.
+/// snake_case so future states serialize as e.g. `"needs_auth"`.
 #[derive(Debug, Serialize)]
-#[serde(tag = "status", rename_all = "lowercase")]
+#[serde(tag = "status", rename_all = "snake_case")]
 pub enum MCPServerStatus {
     Connected,
     Failed { error: String },
+    Disabled,
 }
 
 #[derive(Debug, Serialize)]
 pub struct MCPServerInfo {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// `"stdio"` | `"http"`
+    pub transport: &'static str,
+    /// `"none"` | `"headers"` | `"oauth"` (header values are never returned)
+    pub auth: &'static str,
+    /// Remote endpoint (http transport only), redacted: no userinfo, query or
+    /// fragment, token-like path segments masked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     pub tool_count: u32,
     pub tools: Vec<String>,
     #[serde(flatten)]
     pub status: MCPServerStatus,
+}
+
+/// Transport / auth / url view of a server config for the status DTO.
+/// Never includes header values or secrets.
+fn mcp_server_descriptor(
+    cfg: Option<&agentic_loop::mcp_config::model::MCPServerConfig>,
+) -> (&'static str, &'static str, Option<String>, Option<String>) {
+    use agentic_loop::mcp_config::model::McpTransport;
+    let Some(cfg) = cfg else {
+        return ("stdio", "none", None, None);
+    };
+    let is_http = matches!(cfg.transport(), Ok(McpTransport::StreamableHttp));
+    let auth = if cfg.auth.is_some() {
+        "oauth"
+    } else if !cfg.headers.is_empty() {
+        "headers"
+    } else {
+        "none"
+    };
+    if is_http {
+        // Remote URLs may embed credentials (query keys, token path segments).
+        let url = cfg
+            .url
+            .as_deref()
+            .map(agentic_loop::mcp_config::redact::redact_url);
+        ("http", auth, url, cfg.display_name.clone())
+    } else {
+        ("stdio", "none", None, cfg.display_name.clone())
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -67,7 +109,7 @@ pub struct ListMCPServersResponse {
 
 fn extract_api_key(headers: &HeaderMap) -> Option<String> {
     if let Some(value) = headers.get("x-api-key") {
-        return value.to_str().ok().map(|s| s.to_string());
+        return value.to_str().ok().map(std::string::ToString::to_string);
     }
     if let Some(value) = headers.get("authorization")
         && let Ok(header) = value.to_str()
@@ -212,7 +254,7 @@ impl AuthThrottle {
     /// Record a failed attempt; returns true when the IP just crossed the limit.
     pub fn record_failure(&self, ip: IpAddr) -> bool {
         let now = Self::now_secs();
-        let mut map = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = {
             let entry = map.entry(ip).or_insert((0, now));
             if now.saturating_sub(entry.1) >= self.window_secs {
@@ -232,7 +274,7 @@ impl AuthThrottle {
     /// True when this IP is currently over the failure limit within its window.
     pub fn is_throttled(&self, ip: IpAddr) -> bool {
         let now = Self::now_secs();
-        let map = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let map = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match map.get(&ip) {
             Some((count, start)) => {
                 now.saturating_sub(*start) < self.window_secs && *count >= self.max
@@ -243,7 +285,7 @@ impl AuthThrottle {
 
     /// Forget failures for an IP after a successful authentication.
     pub fn clear(&self, ip: IpAddr) {
-        let mut map = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         map.remove(&ip);
     }
 }
@@ -484,37 +526,51 @@ pub async fn list_mcp_servers_handler(
         drop(connection_guard);
         tool_names_map.insert(server_name.clone(), names);
     }
+    let descriptors: std::collections::HashMap<String, _> = servers_with_status
+        .iter()
+        .map(|s| {
+            (
+                s.server_name.clone(),
+                mcp_server_descriptor(registry.server_config(&s.server_name)),
+            )
+        })
+        .collect();
     drop(registry); // Release the read lock
 
-    let servers: Vec<MCPServerInfo> = servers_with_status
+    use agentic_loop::mcp_servers_registry::model::ServerStatus;
+    let mut servers: Vec<MCPServerInfo> = servers_with_status
         .into_iter()
         .map(|server| {
             let tools = match &server.server_status {
-                agentic_loop::mcp_servers_registry::model::ServerStatus::Connected => {
-                    tool_names_map
-                        .get(&server.server_name)
-                        .cloned()
-                        .unwrap_or_default()
-                }
-                agentic_loop::mcp_servers_registry::model::ServerStatus::Failed(_) => Vec::new(),
+                ServerStatus::Connected => tool_names_map
+                    .get(&server.server_name)
+                    .cloned()
+                    .unwrap_or_default(),
+                ServerStatus::Failed(_) | ServerStatus::Disabled => Vec::new(),
             };
             let tool_count = tools.len() as u32;
+            let (transport, auth, url, display_name) = descriptors
+                .get(&server.server_name)
+                .cloned()
+                .unwrap_or(("stdio", "none", None, None));
 
             MCPServerInfo {
                 name: server.server_name,
+                display_name,
+                transport,
+                auth,
+                url,
                 tool_count,
                 tools,
                 status: match server.server_status {
-                    agentic_loop::mcp_servers_registry::model::ServerStatus::Connected => {
-                        MCPServerStatus::Connected
-                    }
-                    agentic_loop::mcp_servers_registry::model::ServerStatus::Failed(error) => {
-                        MCPServerStatus::Failed { error }
-                    }
+                    ServerStatus::Connected => MCPServerStatus::Connected,
+                    ServerStatus::Failed(error) => MCPServerStatus::Failed { error },
+                    ServerStatus::Disabled => MCPServerStatus::Disabled,
                 },
             }
         })
         .collect();
+    servers.sort_by(|a, b| a.name.cmp(&b.name));
 
     Ok(Json(ListMCPServersResponse { servers }))
 }
@@ -646,6 +702,56 @@ pub fn create_http_router(ctx: Arc<ServerContext>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_server_info_json_shape() {
+        let failed = MCPServerInfo {
+            name: "fs".into(),
+            display_name: None,
+            transport: "stdio",
+            auth: "none",
+            url: None,
+            tool_count: 0,
+            tools: vec![],
+            status: MCPServerStatus::Failed { error: "boom".into() },
+        };
+        let v = serde_json::to_value(&failed).unwrap();
+        assert_eq!(v["status"], "failed");
+        assert_eq!(v["error"], "boom");
+        assert_eq!(v["transport"], "stdio");
+        assert!(v.get("url").is_none());
+
+        let disabled = MCPServerInfo {
+            status: MCPServerStatus::Disabled,
+            ..failed
+        };
+        assert_eq!(serde_json::to_value(&disabled).unwrap()["status"], "disabled");
+    }
+
+    #[test]
+    fn mcp_descriptor_never_leaks_header_values() {
+        let cfg: agentic_loop::mcp_config::model::MCPServerConfig = serde_json::from_str(
+            r#"{"url":"https://x.example/mcp","headers":{"Authorization":"Bearer SECRET"},"display_name":"X"}"#,
+        )
+        .unwrap();
+        let (transport, auth, url, display) = mcp_server_descriptor(Some(&cfg));
+        assert_eq!((transport, auth), ("http", "headers"));
+        assert_eq!(url.as_deref(), Some("https://x.example/mcp"));
+        assert_eq!(display.as_deref(), Some("X"));
+        let info = MCPServerInfo {
+            name: "x".into(),
+            display_name: display,
+            transport,
+            auth,
+            url,
+            tool_count: 1,
+            tools: vec!["t".into()],
+            status: MCPServerStatus::Connected,
+        };
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(!json.contains("SECRET"));
+        assert!(json.contains(r#""status":"connected""#));
+    }
 
     #[test]
     fn attachment_filename_exact_match() {
@@ -877,6 +983,231 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn mcp_descriptor_redacts_url_query_and_token_path() {
+        let cfg: agentic_loop::mcp_config::model::MCPServerConfig = serde_json::from_str(
+            r#"{"url":"https://actions.zapier.com/mcp/s/sk_aB3dE5fG7hJ9kL1mN3pQ5rS7/mcp?api_key=QKEYSECRET"}"#,
+        )
+        .unwrap();
+        let (_, _, url, _) = mcp_server_descriptor(Some(&cfg));
+        assert_eq!(url.as_deref(), Some("https://actions.zapier.com/mcp/s/•••/mcp"));
+    }
+
+    /// GET /api/mcp-servers must not echo URL secrets, neither in `url` nor in
+    /// the failure `error` string.
+    #[tokio::test]
+    async fn list_mcp_servers_endpoint_redacts_url_secrets() {
+        use tower::ServiceExt;
+
+        let key = "test-key-0123456789abcdef";
+        let ctx = test_ctx(key);
+        let engine_cfg: agentic_loop::mcp_config::MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{
+                "q":{"url":"http://127.0.0.1:1/mcp?api_key=QUERYSECRET42"},
+                "zap":{"url":"http://127.0.0.1:1/s/AbCdEfGh1234567890XyZw/mcp"}
+            }}"#,
+        )
+        .unwrap();
+        ctx.mcp_registry
+            .write()
+            .await
+            .initialize_from_config(&engine_cfg)
+            .await
+            .unwrap();
+        let resp = create_http_router(ctx)
+            .oneshot(
+                Request::builder()
+                    .uri("/api/mcp-servers")
+                    .header("x-api-key", key)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!body.contains("QUERYSECRET42"), "{body}");
+        assert!(!body.contains("AbCdEfGh1234567890XyZw"), "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let get = |n: &str| {
+            v["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == n)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(get("q")["url"], "http://127.0.0.1:1/mcp");
+        assert_eq!(get("zap")["url"], "http://127.0.0.1:1/s/•••/mcp");
+        assert_eq!(get("q")["status"], "failed");
+    }
+
+    /// Tester-added (PR1 re-verify): userinfo, fragment, Zapier token path and
+    /// query secrets never reach the response (url field or error string), and
+    /// plain URLs are returned unchanged.
+    #[tokio::test]
+    async fn list_mcp_servers_endpoint_redacts_userinfo_fragment_and_token_path() {
+        use tower::ServiceExt;
+
+        let key = "test-key-0123456789abcdef";
+        let ctx = test_ctx(key);
+        let engine_cfg: agentic_loop::mcp_config::MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{
+                "userinfo":{"url":"http://alice:USERINFOPW77@127.0.0.1:1/mcp"},
+                "frag":{"url":"http://127.0.0.1:1/mcp#access_token=FRAGSECRET88"},
+                "zapier":{"url":"http://127.0.0.1:1/api/mcp/s/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6/sse",
+                          "headers":{"Authorization":"Bearer ZAPHDR99"}},
+                "all":{"url":"http://bob:ALLPW11@127.0.0.1:1/s/ZmFrZS10b2tlbi1mb3ItdGVzdGluZw/mcp?api_key=ALLQ22#ALLF33"},
+                "plain":{"url":"https://mcp.deepwiki.com/mcp","disabled":true}
+            }}"#,
+        )
+        .unwrap();
+        ctx.mcp_registry
+            .write()
+            .await
+            .initialize_from_config(&engine_cfg)
+            .await
+            .unwrap();
+        // failed_servers itself (not just the API view) must be clean.
+        {
+            let reg = ctx.mcp_registry.read().await;
+            let all_errors = format!("{:?}", reg.failed_servers);
+            for s in [
+                "USERINFOPW77", "FRAGSECRET88", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6", "ZAPHDR99",
+                "ALLPW11", "ZmFrZS10b2tlbi1mb3ItdGVzdGluZw", "ALLQ22", "ALLF33",
+            ] {
+                assert!(!all_errors.contains(s), "failed_servers leaked {s}: {all_errors}");
+            }
+            assert_eq!(reg.failed_servers.len(), 4, "{all_errors}");
+        }
+        let resp = create_http_router(ctx)
+            .oneshot(
+                Request::builder()
+                    .uri("/api/mcp-servers")
+                    .header("x-api-key", key)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        for s in [
+            "USERINFOPW77", "alice", "FRAGSECRET88", "access_token",
+            "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6", "ZAPHDR99", "ALLPW11", "bob",
+            "ZmFrZS10b2tlbi1mb3ItdGVzdGluZw", "ALLQ22", "ALLF33",
+        ] {
+            assert!(!body.contains(s), "leaked {s}: {body}");
+        }
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let get = |n: &str| {
+            v["servers"].as_array().unwrap().iter().find(|s| s["name"] == n).unwrap().clone()
+        };
+        assert_eq!(get("userinfo")["url"], "http://127.0.0.1:1/mcp");
+        assert_eq!(get("frag")["url"], "http://127.0.0.1:1/mcp");
+        assert_eq!(get("zapier")["url"], "http://127.0.0.1:1/api/mcp/s/•••/sse");
+        assert_eq!(get("all")["url"], "http://127.0.0.1:1/s/•••/mcp");
+        assert_eq!(get("plain")["url"], "https://mcp.deepwiki.com/mcp");
+        for n in ["userinfo", "frag", "zapier", "all"] {
+            assert_eq!(get(n)["status"], "failed", "{n}");
+        }
+    }
+
+    /// Tester-added (PR1): end-to-end GET /api/mcp-servers over the real router
+    /// with a registry initialised from a mixed config.
+    #[tokio::test]
+    async fn list_mcp_servers_endpoint_shape_and_no_header_leak() {
+        use tower::ServiceExt;
+
+        let key = "test-key-0123456789abcdef";
+        let ctx = test_ctx(key);
+        let engine_cfg: agentic_loop::mcp_config::MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{
+                "off":{"command":"definitely-not-a-real-binary-luna","disabled":true,
+                       "display_name":"Off Server"},
+                "remote_hdr":{"type":"streamable_http","url":"http://127.0.0.1:1/mcp",
+                       "headers":{"Authorization":"Bearer HEADER_SECRET_VALUE_123"},
+                       "display_name":"Remote"},
+                "remote_oauth":{"url":"https://oauth.invalid/mcp",
+                       "headers":{"X-Other":"OTHER_SECRET_VALUE_456"},
+                       "auth":{"client_id":"cid","client_secret":"CLIENT_SECRET_789"}},
+                "bad_stdio":{"command":"definitely-not-a-real-binary-luna",
+                       "headers":{"X-Ignored":"STDIO_HDR_SECRET_000"}}
+            }}"#,
+        )
+        .unwrap();
+        ctx.mcp_registry
+            .write()
+            .await
+            .initialize_from_config(&engine_cfg)
+            .await
+            .unwrap();
+        let app = create_http_router(ctx);
+
+        // Still gated by api_key.
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/mcp-servers").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/mcp-servers")
+                    .header("x-api-key", key)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        for secret in [
+            "HEADER_SECRET_VALUE_123",
+            "OTHER_SECRET_VALUE_456",
+            "CLIENT_SECRET_789",
+            "STDIO_HDR_SECRET_000",
+        ] {
+            assert!(!body.contains(secret), "leaked {secret}: {body}");
+        }
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let servers = v["servers"].as_array().unwrap();
+        assert_eq!(servers.len(), 4, "{body}");
+        let get = |n: &str| servers.iter().find(|s| s["name"] == n).unwrap().clone();
+
+        let off = get("off");
+        assert_eq!(off["status"], "disabled");
+        assert_eq!(off["display_name"], "Off Server");
+        assert_eq!(off["transport"], "stdio");
+        assert_eq!(off["auth"], "none");
+        assert!(off.get("url").is_none());
+
+        let rh = get("remote_hdr");
+        assert_eq!(rh["status"], "failed", "{rh}");
+        assert_eq!(rh["transport"], "http");
+        assert_eq!(rh["auth"], "headers");
+        assert_eq!(rh["url"], "http://127.0.0.1:1/mcp");
+        assert_eq!(rh["display_name"], "Remote");
+
+        let ro = get("remote_oauth");
+        assert_eq!(ro["status"], "failed");
+        assert_eq!(ro["auth"], "oauth");
+        assert!(ro["error"].as_str().unwrap().contains("OAuth not yet supported"), "{ro}");
+
+        let bs = get("bad_stdio");
+        assert_eq!(bs["status"], "failed");
+        assert_eq!(bs["transport"], "stdio");
+        assert_eq!(bs["auth"], "none");
+        assert!(bs.get("url").is_none());
+        assert!(bs.get("display_name").is_none());
     }
 
     #[tokio::test]

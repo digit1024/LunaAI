@@ -21,9 +21,9 @@ BUILD="🔨"
 ROCKET="🚀"
 
 # Script directory (works in both zsh and bash)
-if [ -n "$ZSH_VERSION" ]; then
+if [[ -n "$ZSH_VERSION" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "${(%):-%x}")" && pwd)"
-elif [ -n "$BASH_VERSION" ]; then
+elif [[ -n "$BASH_VERSION" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 else
     SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -32,10 +32,10 @@ MOBILE_APP_DIR="${SCRIPT_DIR}/mobile_app"
 
 # Parse command line arguments
 DEBUG_MODE=""
-if [ "$1" = "--debug" ] || [ "$1" = "-d" ]; then
+if [[ "$1" = "--debug" ]] || [[ "$1" = "-d" ]]; then
     DEBUG_MODE="--debug"
     echo "${YELLOW}⚠ Building in DEBUG mode${NC}"
-elif [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
+elif [[ "$1" = "--help" ]] || [[ "$1" = "-h" ]]; then
     echo "Usage: $0 [OPTIONS]"
     echo ""
     echo "Deploy Luna Wear OS app to connected watch in release mode"
@@ -77,7 +77,7 @@ set +e  # Temporarily disable exit on error
 DEVICES=$(adb devices | grep -v "List of devices" | grep -v "^$" | grep "device$")
 set -e  # Re-enable exit on error
 
-if [ -z "$DEVICES" ]; then
+if [[ -z "$DEVICES" ]]; then
     echo "${RED}${CROSS} No devices found${NC}"
     echo "${YELLOW}Please connect your Wear OS watch via ADB:${NC}"
     echo "  1. Enable Developer Options on watch"
@@ -92,7 +92,7 @@ adb devices -l | grep -v "List of devices" | grep -v "^$"
 
 # Fix wear package if needed
 echo "\n${BLUE}${BUILD} Patching wear package (if needed)...${NC}"
-if [ -f "./fix_wear_package.sh" ]; then
+if [[ -f "./fix_wear_package.sh" ]]; then
     ./fix_wear_package.sh
 fi
 
@@ -101,7 +101,7 @@ echo "\n${BLUE}${BUILD} Getting dependencies...${NC}"
 flutter pub get
 
 # Build Wear OS APK
-if [ -n "$DEBUG_MODE" ]; then
+if [[ -n "$DEBUG_MODE" ]]; then
     echo "\n${BLUE}${BUILD} Building Wear OS debug APK...${NC}"
     flutter build apk -t wear/lib/main.dart --debug
     APK_PATH="build/app/outputs/flutter-apk/app-debug.apk"
@@ -111,7 +111,7 @@ else
     APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
 fi
 
-if [ ! -f "$APK_PATH" ]; then
+if [[ ! -f "$APK_PATH" ]]; then
     echo "${RED}${CROSS} APK not found at expected path: ${APK_PATH}${NC}"
     exit 1
 fi

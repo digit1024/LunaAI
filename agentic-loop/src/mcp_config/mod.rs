@@ -1,4 +1,5 @@
 pub mod model;
+pub mod redact;
 
 use std::path::Path;
 
@@ -80,13 +81,13 @@ mod tests {
         
         // Verify filesystem server
         let filesystem = config.servers.get("filesystem").expect("filesystem server not found");
-        assert_eq!(filesystem.command, "npx");
+        assert_eq!(filesystem.command.as_deref(), Some("npx"));
         assert_eq!(filesystem.args.len(), 2);
         assert!(filesystem.env.is_empty());
         
         // Verify weather server
         let weather = config.servers.get("weather").expect("weather server not found");
-        assert_eq!(weather.command, "npx");
+        assert_eq!(weather.command.as_deref(), Some("npx"));
         assert_eq!(weather.args.len(), 1);
         assert_eq!(weather.env.get("OPENWEATHER_API_KEY"), Some(&"test-key".to_string()));
     }

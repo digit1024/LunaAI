@@ -85,7 +85,6 @@ def merge_tools_policy_enabled_mcp(
 def build_embedding_config(
     *,
     api_key: str,
-    backend: str,
 ) -> dict[str, Any]:
     """OpenAI-compatible embedding section; enabled=true."""
     return {
@@ -162,7 +161,6 @@ def finalize_full_luna_config(
         if emb_key:
             data["embedding"] = build_embedding_config(
                 api_key=emb_key,
-                backend=chat_backend,
             )
             summary["embedding_on"] = True
         data["deep_sleep"] = build_deep_sleep_config(profile_name)

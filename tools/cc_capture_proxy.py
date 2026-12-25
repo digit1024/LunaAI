@@ -3,8 +3,8 @@
 
 Listens on 127.0.0.1:8899, records every request (headers masked) + body,
 forwards to api.anthropic.com over real TLS, relays the response back.
-Raw captures (incl. Authorization) land in CAP_DIR with 0600 perms; the
-masked summary is what we print.
+Captures (credential headers masked, bodies in full) land in CAP_DIR with
+0600 perms; a one-line status per request is printed.
 """
 import http.client
 import json
@@ -14,10 +14,15 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-CAP_DIR = os.environ.get("CAP_DIR", "/tmp/cc_capture")
+CAP_DIR = os.environ.get("CAP_DIR") or os.path.expanduser("~/.cache/cc_capture")
 os.makedirs(CAP_DIR, mode=0o700, exist_ok=True)
 REDACT = {"authorization", "cookie", "x-api-key", "anthropic-api-key"}
 n = 0
+
+
+def _private(path, flags):
+    """Opener that creates capture files readable by the owner only."""
+    return os.open(path, flags, 0o600)
 
 
 def dump(method, path, headers, body, status, dur):
@@ -38,10 +43,9 @@ def dump(method, path, headers, body, status, dur):
         "dur_s": round(dur, 2),
     }
     safe = {**raw, "headers": masked}
-    with open(f"{CAP_DIR}/raw_{n:03d}.json", "w") as f:  # full, 0600
-        os.chmod(f"{CAP_DIR}/raw_{n:03d}.json", 0o600)
-        json.dump(safe, f, indent=1)  # even raw file keeps token masked; token is in config anyway
-    with open(f"{CAP_DIR}/summary.log", "a") as f:
+    with open(f"{CAP_DIR}/raw_{n:03d}.json", "w", opener=_private) as f:
+        json.dump(safe, f, indent=1)
+    with open(f"{CAP_DIR}/summary.log", "a", opener=_private) as f:
         f.write(json.dumps(safe) + "\n")
     print(f"[cap] #{n} {method} {path} -> {status} ({dur:.1f}s)", flush=True)
 

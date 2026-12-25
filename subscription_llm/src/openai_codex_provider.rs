@@ -902,11 +902,11 @@ fn parse_sse_response(body: &str) -> Result<ParsedResponse, LlmError> {
                     if let Some(usage) = response.get("usage") {
                         input_tokens = usage
                             .get("input_tokens")
-                            .and_then(|v| v.as_u64())
+                            .and_then(serde_json::Value::as_u64)
                             .unwrap_or(0) as u32;
                         output_tokens = usage
                             .get("output_tokens")
-                            .and_then(|v| v.as_u64())
+                            .and_then(serde_json::Value::as_u64)
                             .unwrap_or(0) as u32;
                     }
                     // Extract status

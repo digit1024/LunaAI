@@ -359,7 +359,7 @@ impl CodexChatGptProvider {
                     .filter_map(|m| {
                         m.get("slug")
                             .and_then(|s| s.as_str())
-                            .map(|s| s.to_string())
+                            .map(std::string::ToString::to_string)
                     })
                     .collect()
             })
@@ -656,11 +656,8 @@ impl CodexChatGptProvider {
 
                     return Self::parse_sse_response_stream(retry_resp, self.request_timeout, sink)
                         .await;
-                } else {
-                    tracing::warn!(
-                        "Token refresh failed. Please re-authenticate with: codex --login"
-                    );
                 }
+                tracing::warn!("Token refresh failed. Please re-authenticate with: codex --login");
             }
 
             // No refresh token or refresh failed — return the 401 error
@@ -956,11 +953,11 @@ impl CodexChatGptProvider {
                 {
                     result.input_tokens = usage
                         .get("input_tokens")
-                        .and_then(|v| v.as_u64())
+                        .and_then(serde_json::Value::as_u64)
                         .unwrap_or(0) as u32;
                     result.output_tokens = usage
                         .get("output_tokens")
-                        .and_then(|v| v.as_u64())
+                        .and_then(serde_json::Value::as_u64)
                         .unwrap_or(0) as u32;
                 }
                 if let Some(response) = parsed.get("response") {
@@ -1320,7 +1317,7 @@ impl LlmProvider for CodexChatGptProvider {
         // Return resolved model if available, otherwise the configured name.
         self.resolved_model
             .get()
-            .map(|s| s.as_str())
+            .map(std::string::String::as_str)
             .unwrap_or(&self.configured_model)
     }
 

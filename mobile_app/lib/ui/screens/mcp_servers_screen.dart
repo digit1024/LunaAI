@@ -126,13 +126,53 @@ class _McpServerTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isConnected = server.status == MCPServerStatusEnum.connected;
     final colorScheme = Theme.of(context).colorScheme;
-    final statusColor = isConnected ? colorScheme.success : colorScheme.error;
-    final statusLabel = isConnected ? 'Connected' : 'Failed';
-    final subtitle = isConnected
-        ? '${server.toolCount} tools available'
-        : (server.error ?? 'Connection failed');
+    final (statusLabel, statusColor, statusSubtitle) = switch (server.status) {
+      MCPServerStatusEnum.connected => (
+          'Connected',
+          colorScheme.success,
+          '${server.toolCount} tools available',
+        ),
+      MCPServerStatusEnum.failed => (
+          'Failed',
+          colorScheme.error,
+          server.error ?? 'Connection failed',
+        ),
+      MCPServerStatusEnum.connecting => (
+          'Connecting…',
+          colorScheme.primary,
+          'Reaching server',
+        ),
+      MCPServerStatusEnum.needsAuth => (
+          'Sign-in required',
+          colorScheme.warning,
+          'This server needs your permission',
+        ),
+      MCPServerStatusEnum.authorizing => (
+          'Waiting for browser…',
+          colorScheme.warning,
+          'Finish signing in, then come back',
+        ),
+      MCPServerStatusEnum.authExpired => (
+          'Reconnect',
+          colorScheme.warning,
+          'Your session expired',
+        ),
+      MCPServerStatusEnum.disabled => (
+          'Off',
+          colorScheme.outline,
+          'Not used by Luna',
+        ),
+      MCPServerStatusEnum.unknown => (
+          'Unavailable',
+          colorScheme.outline,
+          'Status not supported by this app version',
+        ),
+    };
+    final url = server.url;
+    final subtitle = (server.isRemote && url != null && url.isNotEmpty)
+        ? '$statusSubtitle\n$url'
+        : statusSubtitle;
 
     return ExpansionTile(
       key: PageStorageKey<String>(server.name),
@@ -142,10 +182,21 @@ class _McpServerTile extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              server.name,
+              server.label,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
+          if (server.transport != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Text(
+                server.isRemote ? 'HTTP' : 'stdio',
+                style: TextStyle(
+                  color: colorScheme.outline,
+                  fontSize: 11,
+                ),
+              ),
+            ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(

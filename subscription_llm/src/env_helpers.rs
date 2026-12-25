@@ -19,7 +19,7 @@ pub static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
 /// Acquire the env-var mutex, recovering from poison.
 pub fn lock_env() -> std::sync::MutexGuard<'static, ()> {
-    ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner())
+    ENV_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +65,7 @@ pub fn register_secondary_fallback(f: impl Fn(&str) -> Option<String> + Send + S
 pub fn set_runtime_env(key: &str, value: &str) {
     runtime_overrides()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(
             key.to_string(),
             RuntimeEnvOverride::Value(value.to_string()),
@@ -80,7 +80,7 @@ pub fn set_runtime_env(key: &str, value: &str) {
 pub fn mask_runtime_env(key: &str) {
     runtime_overrides()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key.to_string(), RuntimeEnvOverride::Mask);
 }
 
@@ -88,7 +88,7 @@ pub fn mask_runtime_env(key: &str) {
 pub fn remove_runtime_env(key: &str) {
     runtime_overrides()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(key);
 }
 
@@ -100,7 +100,7 @@ pub fn remove_runtime_env(key: &str) {
 pub fn snapshot_runtime_env(key: &str) -> RuntimeEnvSnapshot {
     let value = runtime_overrides()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(key)
         .cloned();
     RuntimeEnvSnapshot {
@@ -113,7 +113,7 @@ pub fn snapshot_runtime_env(key: &str) -> RuntimeEnvSnapshot {
 pub fn restore_runtime_env(snapshot: RuntimeEnvSnapshot) {
     let mut overrides = runtime_overrides()
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match snapshot.value {
         Some(value) => {
             overrides.insert(snapshot.key, value);
@@ -133,7 +133,7 @@ pub fn env_or_override(key: &str) -> Option<String> {
     let runtime_value = {
         let overrides = runtime_overrides()
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match overrides.get(key) {
             Some(RuntimeEnvOverride::Mask) => return None,
             Some(RuntimeEnvOverride::Value(value)) if !value.is_empty() => Some(value.clone()),

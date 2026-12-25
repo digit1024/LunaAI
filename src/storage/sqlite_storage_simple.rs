@@ -255,7 +255,7 @@ impl SqliteStorage {
     fn w(&self) -> std::sync::MutexGuard<'_, Connection> {
         // Poisoned mutex => a previous holder panicked mid-statement; the
         // connection itself is still usable (statements drop cleanly).
-        self.write_conn.lock().unwrap_or_else(|e| e.into_inner())
+        self.write_conn.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Guard on a pooled reader connection (round-robin). SELECT-only methods.
@@ -268,7 +268,7 @@ impl SqliteStorage {
             % self.read_conns.len();
         self.read_conns[idx]
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn configure_connection(conn: &Connection, settings: &SqliteSettings) -> SqliteResult<()> {
@@ -1310,7 +1310,7 @@ impl SqliteStorage {
         Ok(MemoryEntry {
             id,
             content: content.to_string(),
-            category: category.map(|s| s.to_string()),
+            category: category.map(std::string::ToString::to_string),
             importance,
             created_at: now,
             updated_at: Some(now),
@@ -2232,6 +2232,31 @@ impl SqliteStorage {
     }
 }
 
+#[derive(Default)]
+pub struct MessageMetadata<'a> {
+    pub tool_calls: Option<&'a [ToolCall]>,
+    pub tool_call_id: Option<&'a str>,
+    pub tool_name: Option<&'a str>,
+    pub tool_status: Option<&'a str>,
+    pub tool_params_json: Option<&'a Value>,
+    pub tool_result_json: Option<&'a Value>,
+    pub reasoning_content: Option<&'a str>, // For DeepSeek thinking/reasoning content
+    pub attachments: Option<&'a [Attachment]>,
+}
+
+
+impl SqliteStorage {
+    fn read_json_value(raw: Option<String>) -> Option<Value> {
+        raw.and_then(|json| match serde_json::from_str(&json) {
+            Ok(value) => Some(value),
+            Err(err) => {
+                tracing::warn!("Failed to deserialize JSON payload: {}", err);
+                None
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2626,30 +2651,5 @@ mod tests {
 
         let _ = fs::remove_file(&db_path);
         Ok(())
-    }
-}
-
-#[derive(Default)]
-pub struct MessageMetadata<'a> {
-    pub tool_calls: Option<&'a [ToolCall]>,
-    pub tool_call_id: Option<&'a str>,
-    pub tool_name: Option<&'a str>,
-    pub tool_status: Option<&'a str>,
-    pub tool_params_json: Option<&'a Value>,
-    pub tool_result_json: Option<&'a Value>,
-    pub reasoning_content: Option<&'a str>, // For DeepSeek thinking/reasoning content
-    pub attachments: Option<&'a [Attachment]>,
-}
-
-
-impl SqliteStorage {
-    fn read_json_value(raw: Option<String>) -> Option<Value> {
-        raw.and_then(|json| match serde_json::from_str(&json) {
-            Ok(value) => Some(value),
-            Err(err) => {
-                tracing::warn!("Failed to deserialize JSON payload: {}", err);
-                None
-            }
-        })
     }
 }

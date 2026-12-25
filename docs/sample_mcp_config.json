@@ -1,4 +1,5 @@
 {
+  "_comment": "Remote entries use Streamable HTTP. TLS uses bundled webpki roots (corporate/self-signed CAs unsupported for now). Update desktop/mobile clients alongside the server.",
   "mcpServers": {
     "filesystem": {
       "command": "npx",
@@ -34,6 +35,20 @@
       "env": {
         "COSMIC_LLM_DB_PATH": "/home/youruser/.local/share/cosmic_llm/conversations.db"
       }
+    },
+    "deepwiki": {
+      "type": "http",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "display_name": "DeepWiki"
+    },
+    "stripe": {
+      "type": "http",
+      "url": "https://mcp.stripe.com",
+      "display_name": "Stripe",
+      "headers": {
+        "Authorization": "Bearer ${env:STRIPE_SECRET_KEY}"
+      },
+      "disabled": true
     }
   }
 }

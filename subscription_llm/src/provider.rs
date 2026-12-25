@@ -92,7 +92,7 @@ pub(crate) fn normalize_openai_image_detail(detail: Option<&str>) -> String {
     match detail
         .map(str::trim)
         .filter(|detail| !detail.is_empty())
-        .map(|detail| detail.to_ascii_lowercase())
+        .map(str::to_ascii_lowercase)
     {
         Some(detail) if matches!(detail.as_str(), "auto" | "low" | "high") => detail,
         _ => "auto".to_string(),

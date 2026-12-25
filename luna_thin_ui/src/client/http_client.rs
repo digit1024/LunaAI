@@ -64,7 +64,7 @@ impl FileClient {
         let path = file_path.as_ref();
         let file_name = path
             .file_name()
-            .and_then(|n| n.to_str())
+            .and_then(std::ffi::OsStr::to_str)
             .unwrap_or("file")
             .to_string();
 

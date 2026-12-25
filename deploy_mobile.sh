@@ -21,9 +21,9 @@ BUILD="🔨"
 ROCKET="🚀"
 
 # Script directory (works in both zsh and bash)
-if [ -n "$ZSH_VERSION" ]; then
+if [[ -n "$ZSH_VERSION" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "${(%):-%x}")" && pwd)"
-elif [ -n "$BASH_VERSION" ]; then
+elif [[ -n "$BASH_VERSION" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 else
     SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -32,11 +32,13 @@ MOBILE_APP_DIR="${SCRIPT_DIR}/mobile_app"
 
 # Parse command line arguments
 PLATFORM_ARG=""
-if [ "$1" = "--android" ] || [ "$1" = "-a" ]; then
-    PLATFORM_ARG="android"
-elif [ "$1" = "--ios" ] || [ "$1" = "-i" ]; then
+readonly ANDROID="android"
+
+if [[ "$1" = "--android" ]] || [[ "$1" = "-a" ]]; then
+    PLATFORM_ARG="$ANDROID"
+elif [[ "$1" = "--ios" ]] || [[ "$1" = "-i" ]]; then
     PLATFORM_ARG="ios"
-elif [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
+elif [[ "$1" = "--help" ]] || [[ "$1" = "-h" ]]; then
     echo "Usage: $0 [OPTIONS]"
     echo ""
     echo "Deploy Luna Mobile app to connected device in release mode"
@@ -69,7 +71,7 @@ set +e  # Temporarily disable exit on error for grep
 DEVICES=$(flutter devices --machine 2>/dev/null | grep -E 'device|emulator' || true)
 set -e  # Re-enable exit on error
 
-if [ -z "$DEVICES" ]; then
+if [[ -z "$DEVICES" ]]; then
     echo "${RED}${CROSS} No devices or emulators found${NC}"
     echo "${YELLOW}Please connect a device or start an emulator${NC}"
     exit 1
@@ -81,7 +83,7 @@ flutter devices
 
 # Determine platform
 PLATFORM=""
-if [ -n "$PLATFORM_ARG" ]; then
+if [[ -n "$PLATFORM_ARG" ]]; then
     PLATFORM="$PLATFORM_ARG"
     echo "${BLUE}${ARROW} Platform specified: ${PLATFORM}${NC}"
 else
@@ -92,14 +94,14 @@ else
     IOS_COUNT=$(echo "$DEVICE_OUTPUT" | grep -ic 'ios\|iphone\|ipad' || echo "0")
     set -e  # Re-enable exit on error
     
-    if [ "$ANDROID_COUNT" -gt 0 ] && [ "$IOS_COUNT" -eq 0 ]; then
-        PLATFORM="android"
-    elif [ "$IOS_COUNT" -gt 0 ] && [ "$ANDROID_COUNT" -eq 0 ]; then
+    if [[ "$ANDROID_COUNT" -gt 0 ]] && [[ "$IOS_COUNT" -eq 0 ]]; then
+        PLATFORM="$ANDROID"
+    elif [[ "$IOS_COUNT" -gt 0 ]] && [[ "$ANDROID_COUNT" -eq 0 ]]; then
         PLATFORM="ios"
-    elif [ "$ANDROID_COUNT" -gt 0 ] && [ "$IOS_COUNT" -gt 0 ]; then
+    elif [[ "$ANDROID_COUNT" -gt 0 ]] && [[ "$IOS_COUNT" -gt 0 ]]; then
         echo "${YELLOW}⚠ Multiple platforms detected. Defaulting to Android.${NC}"
         echo "${YELLOW}   Use --android or --ios to specify explicitly${NC}"
-        PLATFORM="android"
+        PLATFORM="$ANDROID"
     else
         echo "${RED}${CROSS} Could not detect platform from connected devices${NC}"
         echo "${YELLOW}   Use --android or --ios to specify platform${NC}"
@@ -109,12 +111,12 @@ fi
 
 # Verify device is available for selected platform
 set +e  # Temporarily disable exit on error for grep
-if [ "$PLATFORM" = "android" ]; then
+if [[ "$PLATFORM" = "$ANDROID" ]]; then
     if ! flutter devices | grep -qi 'android\|chrome'; then
         echo "${RED}${CROSS} No Android device found${NC}"
         exit 1
     fi
-elif [ "$PLATFORM" = "ios" ]; then
+elif [[ "$PLATFORM" = "ios" ]]; then
     if ! flutter devices | grep -qi 'ios\|iphone\|ipad'; then
         echo "${RED}${CROSS} No iOS device found${NC}"
         exit 1
@@ -133,7 +135,7 @@ echo "${BLUE}${BUILD} Getting dependencies...${NC}"
 flutter pub get
 
 # Build and deploy based on platform
-if [ "$PLATFORM" = "android" ]; then
+if [[ "$PLATFORM" = "$ANDROID" ]]; then
     echo "\n${BLUE}${BUILD} Building Android release APK...${NC}"
     flutter build apk --release
     
@@ -141,7 +143,7 @@ if [ "$PLATFORM" = "android" ]; then
     flutter install --release
     
     APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
-    if [ -f "$APK_PATH" ]; then
+    if [[ -f "$APK_PATH" ]]; then
         echo "\n${GREEN}${CHECK} APK built successfully: ${APK_PATH}${NC}"
         echo "${GREEN}${CHECK} App installed to device${NC}"
     else
@@ -149,7 +151,7 @@ if [ "$PLATFORM" = "android" ]; then
         exit 1
     fi
     
-elif [ "$PLATFORM" = "ios" ]; then
+elif [[ "$PLATFORM" = "ios" ]]; then
     echo "\n${BLUE}${BUILD} Building iOS release...${NC}"
     flutter build ios --release --no-codesign
     

@@ -813,3 +813,40 @@ fn spawn_title_generation_thread(
     });
 }
 
+
+#[cfg(test)]
+mod convert_mcp_config_tests {
+    use super::convert_mcp_config;
+
+    /// Tester-added (PR1): `convert_mcp_config` silently returns an empty config
+    /// on mismatch, so assert the real function keeps every new field.
+    #[test]
+    fn convert_preserves_remote_fields_and_does_not_fall_back_to_empty() {
+        let user: crate::config::MCPConfig = serde_json::from_str(
+            r#"{"mcpServers":{
+                "fs":{"command":"npx","args":["-y","pkg"]},
+                "c7":{"type":"streamable_http","url":"https://mcp.context7.com/mcp",
+                      "headers":{"CONTEXT7_API_KEY":"k"},"display_name":"Context7"},
+                "o":{"url":"https://o.example/mcp","disabled":true,
+                     "auth":{"client_id":"id","client_secret":"s","scope":"r",
+                             "client_metadata_url":"https://m.example/c.json"}}
+            }}"#,
+        )
+        .unwrap();
+        let engine = convert_mcp_config(&user);
+        assert_eq!(engine.servers.len(), 3, "fell back to empty config?");
+        let c7 = &engine.servers["c7"];
+        assert_eq!(c7.url.as_deref(), Some("https://mcp.context7.com/mcp"));
+        assert_eq!(c7.transport.as_deref(), Some("streamable_http"));
+        assert_eq!(c7.headers["CONTEXT7_API_KEY"], "k");
+        assert_eq!(c7.display_name.as_deref(), Some("Context7"));
+        let o = &engine.servers["o"];
+        assert!(o.disabled);
+        let a = o.auth.as_ref().unwrap();
+        assert_eq!(
+            (a.client_id.as_deref(), a.client_secret.as_deref(), a.scope.as_deref(), a.client_metadata_url.as_deref()),
+            (Some("id"), Some("s"), Some("r"), Some("https://m.example/c.json"))
+        );
+        assert_eq!(engine.servers["fs"].command.as_deref(), Some("npx"));
+    }
+}

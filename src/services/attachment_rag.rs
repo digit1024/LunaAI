@@ -53,7 +53,7 @@ pub fn full_extract_for_indexing(path: &str) -> Option<String> {
     let p = Path::new(path);
     let ext = p
         .extension()
-        .and_then(|e| e.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("")
         .to_string();
     let ft = FileType::from_extension(&ext);

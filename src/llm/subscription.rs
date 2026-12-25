@@ -2,15 +2,20 @@
 //! providers (see `subscription_llm/` and its `VENDORED.md`).
 //!
 //! Backends handled here:
-//! - `claude_pro`   — Claude Pro/Max via `claude login` OAuth
+//! - `claude_pro`   — Claude Pro/Max subscription (auto-renewed from the Claude
+//!   Code login on this host) or an Anthropic API key in the preset `api_key`
 //! - `chatgpt_plus` — ChatGPT Plus/Pro; reuses the Codex CLI login when
 //!   present, otherwise runs IronClaw's own OAuth sign-in
 //! - `google_ai_pro`— Google AI Pro/Ultra via the Gemini CLI Cloud Code backend
 //!
 //! The provider is constructed lazily on the first message because sign-in may
-//! open a browser; `build_llm_client` itself stays synchronous.
+//! open a browser; `build_llm_client` itself stays synchronous. A credential
+//! that goes stale mid-session drops the cached provider, so the next message
+//! picks up a fresh vendor login without restarting the server.
 
-use super::*;
+use super::{
+    Result, LlmError, ToolDefinition, Message, ChatStreamEvent, LlmClient, ChatResponse, ToolCall,
+};
 use crate::config::ModelPreset;
 use async_trait::async_trait;
 use futures::Stream;
@@ -410,7 +415,7 @@ mod tests {
 
     #[test]
     fn converts_roles_one_to_one() {
-        use super::Role as LunaRole;
+        use crate::llm::Role as LunaRole;
         let cases = [
             (LunaRole::System, ProviderRole::System),
             (LunaRole::User, ProviderRole::User),

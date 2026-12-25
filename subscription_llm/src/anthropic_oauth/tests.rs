@@ -816,7 +816,7 @@ impl CompletionStreamSink for RecordingSink {
     async fn text_delta(&self, delta: String) {
         self.0
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(delta);
     }
 }
@@ -844,7 +844,7 @@ async fn anthropic_stream_emits_text_and_preserves_terminal_tools_and_usage() {
     assert_eq!(
         sink.0
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_slice(),
         ["hello "]
     );
@@ -996,7 +996,7 @@ async fn complete_streaming_rejects_eof_without_terminal_event() {
     assert_eq!(
         sink.0
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_slice(),
         ["partial"]
     );

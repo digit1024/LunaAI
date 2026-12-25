@@ -4,7 +4,7 @@
 
 WEAR_PACKAGE_PATH="$HOME/.pub-cache/hosted/pub.dev/wear-1.1.0/android/build.gradle"
 
-if [ -f "$WEAR_PACKAGE_PATH" ]; then
+if [[ -f "$WEAR_PACKAGE_PATH" ]]; then
     # Check if namespace is already added
     if ! grep -q "namespace" "$WEAR_PACKAGE_PATH"; then
         echo "Applying namespace fix to wear package..."

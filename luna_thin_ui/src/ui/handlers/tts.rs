@@ -52,12 +52,11 @@ pub fn handle_tts_messages(
                     },
                     cosmic::Action::App,
                 ));
-            } else {
-                tracing::warn!("TTS client not available");
-                // Reset state if client not available
-                app.current_tts_message_id = None;
-                app.tts_status = TtsStatus::Idle;
             }
+            tracing::warn!("TTS client not available");
+            // Reset state if client not available
+            app.current_tts_message_id = None;
+            app.tts_status = TtsStatus::Idle;
             None
         }
         Message::StopTts => {
@@ -78,12 +77,11 @@ pub fn handle_tts_messages(
                     },
                     cosmic::Action::App,
                 ));
-            } else {
-                tracing::warn!("TTS client not available for stop");
-                // Reset state if client not available
-                app.current_tts_message_id = None;
-                app.tts_status = TtsStatus::Idle;
             }
+            tracing::warn!("TTS client not available for stop");
+            // Reset state if client not available
+            app.current_tts_message_id = None;
+            app.tts_status = TtsStatus::Idle;
             None
         }
         Message::TtsStatusChanged(status) => {

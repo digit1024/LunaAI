@@ -596,7 +596,7 @@ async fn step3_extract_new_memories(
                     .split_whitespace()
                     .filter(|w| w.len() >= 3)
                     .take(5)
-                    .map(|s| s.to_lowercase())
+                    .map(str::to_lowercase)
                     .collect();
 
                 if !keywords.is_empty()
@@ -610,14 +610,14 @@ async fn step3_extract_new_memories(
                             .to_lowercase()
                             .split_whitespace()
                             .filter(|w| w.len() >= 3)
-                            .map(|s| s.to_string())
+                            .map(std::string::ToString::to_string)
                             .collect();
                         let existing_words: std::collections::HashSet<_> = e
                             .content
                             .to_lowercase()
                             .split_whitespace()
                             .filter(|w| w.len() >= 3)
-                            .map(|s| s.to_string())
+                            .map(std::string::ToString::to_string)
                             .collect();
                         if proposed_words.is_empty() {
                             return false;

@@ -1314,7 +1314,7 @@ impl LunaThinApp {
         {
             msg.content = content.to_string();
             msg.markdown_items = items;
-            msg.reasoning_content = reasoning_content.map(|s| s.to_string());
+            msg.reasoning_content = reasoning_content.map(std::string::ToString::to_string);
             msg.is_streaming = false;
             return fetch_task;
         }
@@ -1327,12 +1327,12 @@ impl LunaThinApp {
         {
             msg.content = content.to_string();
             msg.markdown_items = items;
-            msg.reasoning_content = reasoning_content.map(|s| s.to_string());
+            msg.reasoning_content = reasoning_content.map(std::string::ToString::to_string);
             msg.is_streaming = false;
         } else {
             self.messages.push(ChatMessage::assistant(
                 content.to_string(),
-                reasoning_content.map(|s| s.to_string()),
+                reasoning_content.map(std::string::ToString::to_string),
             ));
         }
         fetch_task
@@ -1952,14 +1952,13 @@ impl Application for LunaThinApp {
                         },
                         cosmic::Action::App,
                     );
-                } else {
-                    return app::Task::perform(
-                        async move {
-                            Message::MCPServersLoadError("Not connected to server".to_string())
-                        },
-                        cosmic::Action::App,
-                    );
                 }
+                return app::Task::perform(
+                    async move {
+                        Message::MCPServersLoadError("Not connected to server".to_string())
+                    },
+                    cosmic::Action::App,
+                );
             }
             Message::MCPServersLoaded(servers) => {
                 self.mcp_servers = servers;

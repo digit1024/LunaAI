@@ -62,7 +62,6 @@ class TestProfileCreator:
     def test_build_model_preset(self):
         from quick_setup.profile_creator import build_model_preset
         p = build_model_preset(
-            preset_name="test_preset",
             backend="openai",
             model="gpt-4",
             endpoint="https://api.openai.com/v1/chat/completions",
@@ -112,7 +111,6 @@ class TestProfileCreator:
         )
         path = tmp_config_dir / "config.toml"
         preset = build_model_preset(
-            preset_name="p1",
             backend="openai",
             model="gpt-4",
             endpoint="https://api.openai.com/v1/chat/completions",

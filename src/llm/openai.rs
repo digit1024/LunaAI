@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    async_trait, ToolCall, Message, Role, ChatStreamEvent, Result, LlmError, LlmClient,
+    ToolDefinition, ChatResponse,
+};
 use crate::config::ModelPreset;
 use crate::llm::observability::{classify_reqwest_error, CallOutcome, LlmCallSpan};
 use crate::llm::tokenizer::TokenCounter;
@@ -376,7 +379,7 @@ impl OpenAIClient {
                 tracing::debug!(
                     role = ?msg.role,
                     content_length = msg.content.len(),
-                    attachment_count = msg.attachments.as_ref().map(|a| a.len()).unwrap_or(0),
+                    attachment_count = msg.attachments.as_ref().map(std::vec::Vec::len).unwrap_or(0),
                     "Converting message to OpenAI format"
                 );
 
@@ -644,7 +647,7 @@ impl OpenAIClient {
             .or_else(|| resp.headers().get("openai-request-id"))
             .or_else(|| resp.headers().get("x-amzn-RequestId"))
             .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
     }
 
     /// Parse `Retry-After`. Per RFC 7231 it may be seconds OR an HTTP-date;

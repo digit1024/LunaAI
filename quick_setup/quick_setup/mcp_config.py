@@ -135,8 +135,6 @@ def default_mcp_servers(
     *,
     mcp_luna_memory_binary: str | Path | None = None,
     cosmic_llm_db_path: str | Path | None = None,
-    skills_folder: str | Path | None = None,
-    allow_commands: str | None = None,
 ) -> dict[str, Any]:
     """Build default mcpServers dict (all catalog servers + Luna memory if path given)."""
     catalog = load_mcp_catalog()
@@ -159,7 +157,6 @@ def merge_default_mcp_servers(
     merge: bool = True,
     mcp_luna_memory_binary: str | Path | None = None,
     cosmic_llm_db_path: str | Path | None = None,
-    skills_folder: str | Path | None = None,
     config_path: Path | None = None,
 ) -> dict[str, Any]:
     """Like merge_mcp_servers with all catalog servers selected and optional Luna memory."""
