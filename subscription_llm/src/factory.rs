@@ -29,17 +29,27 @@ use crate::token_refreshing::TokenRefreshingProvider;
 
 /// Claude Pro/Max via `claude login` OAuth.
 ///
-/// Token resolution order (same as upstream resolution):
-/// 1. `ANTHROPIC_OAUTH_TOKEN` env var,
-/// 2. the Claude Code credential store (macOS Keychain or
+/// Token resolution order (same as upstream resolution, extended with an
+/// explicit override for config-driven setups like LunaAI presets):
+/// 1. `token_override` (e.g. preset `api_key`,
+///    `claude setup-token` output,
+/// 2. `ANTHROPIC_OAUTH_TOKEN` env var,
+/// 3. the Claude Code credential store (macOS Keychain or
 ///    `~/.claude/.credentials.json`).
 pub fn create_claude_oauth_provider(
     model: &str,
     cache_retention: CacheRetention,
+    token_override: Option<&str>,
 ) -> Result<Arc<dyn LlmProvider>, LlmError> {
-    let token = std::env::var("ANTHROPIC_OAUTH_TOKEN")
-        .ok()
-        .filter(|t| !t.trim().is_empty())
+    let token = token_override
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::var("ANTHROPIC_OAUTH_TOKEN")
+                .ok()
+                .filter(|t| !t.trim().is_empty())
+        })
         .or_else(anthropic_oauth::refresh_claude_oauth_token)
         .ok_or_else(|| LlmError::AuthFailed {
             provider: "anthropic_oauth".to_string(),

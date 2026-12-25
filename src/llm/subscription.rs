@@ -83,8 +83,17 @@ impl SubscriptionClient {
         let timeout_secs = 120u64;
         match self.kind {
             SubscriptionBackend::ClaudePro => {
-                sub::factory::create_claude_oauth_provider(&self.preset.model, Default::default())
-                    .map_err(|e| map_provider_error(self.kind, e))
+                // Preset api_key holds a `claude setup-token` value when the
+                // wizard/user supplied one; otherwise the env var / Claude
+                // Code credential store are consulted.
+                let override_token =
+                    (!self.preset.api_key.is_empty()).then_some(self.preset.api_key.as_str());
+                sub::factory::create_claude_oauth_provider(
+                    &self.preset.model,
+                    Default::default(),
+                    override_token,
+                )
+                .map_err(|e| map_provider_error(self.kind, e))
             }
             SubscriptionBackend::ChatGptPlus => {
                 // Prefer the Codex CLI's existing login (`~/.codex/auth.json`)
