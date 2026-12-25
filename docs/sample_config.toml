@@ -37,7 +37,7 @@ effort = "high"        # none | minimal | low | medium | high | xhigh (max on su
 
 [model_presets.anthropic_claude]
 backend = "anthropic"
-model = "claude-sonnet-4-5"
+model = "claude-sonnet-5-6"
 endpoint = "https://api.anthropic.com/v1/messages"
 api_key = "sk-ant-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 max_tokens = 4000
@@ -58,7 +58,7 @@ max_tokens = 4000
 
 [model_presets.claude_pro]
 backend = "claude_pro"
-model = "claude-sonnet-4-5"
+model = "claude-sonnet-5-6"
 api_key = ""       # or a sk-ant-oat… token from `claude setup-token`
 max_tokens = 4000
 

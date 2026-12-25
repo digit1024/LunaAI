@@ -45,7 +45,7 @@ max_tokens = 4000
 # the ANTHROPIC_OAUTH_TOKEN env var / a local Claude Code login)
 [model_presets.luna_claude]
 backend = "claude_pro"
-model = "claude-sonnet-4-5"
+model = "claude-sonnet-5-6"
 api_key = "sk-ant-oat01-..."
 
 # ChatGPT — pick "default" to auto-detect, or pin e.g. "gpt-5.5"

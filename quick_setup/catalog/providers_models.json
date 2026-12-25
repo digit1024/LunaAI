@@ -1,5 +1,5 @@
 {
-  "_comment": "Catalog validated for February 2026. Model IDs match provider APIs; update periodically. Entries with \"auth\": \"subscription\" use vendor subscription OAuth (no API key); see ../docs/subscription_providers.md.",
+  "_comment": "Claude family re-validated 2026-12-25 against live /v1/models (4-5 ids are retired). Other entries validated for February 2026. Entries with \"auth\": \"subscription\" use vendor subscription OAuth (no API key); see ../docs/subscription_providers.md.",
   "providers": {
     "openai": {
       "label": "OpenAI",
@@ -18,11 +18,11 @@
       "label": "Anthropic Claude",
       "backend": "anthropic",
       "endpoint": "https://api.anthropic.com/v1/messages",
-      "default_model_id": "claude-sonnet-4-5",
+      "default_model_id": "claude-sonnet-5-6",
       "models": [
-        { "id": "claude-opus-4-5-20251101", "label": "Claude Opus 4.5", "context_window": 200000, "note": "Most capable" },
-        { "id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5", "context_window": 200000, "note": "Best for coding/agents, recommended default" },
-        { "id": "claude-3-5-haiku-20241022", "label": "Claude 3.5 Haiku", "context_window": 200000, "note": "Faster, cheaper" }
+        { "id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6", "context_window": 1000000, "note": "Current flagship, recommended default" },
+        { "id": "claude-opus-5-6", "label": "Claude Opus 5.6", "context_window": 1000000, "note": "Most capable" },
+        { "id": "claude-haiku-5-5", "label": "Claude Haiku 5.5", "context_window": 1000000, "note": "Fastest, cheapest" }
       ]
     },
     "gemini": {
@@ -64,11 +64,11 @@
       "backend": "claude_pro",
       "auth": "subscription",
       "endpoint": "",
-      "default_model_id": "claude-sonnet-4-5",
+      "default_model_id": "claude-sonnet-5-6",
       "models": [
-        { "id": "claude-opus-4-5-20251101", "label": "Claude Opus 4.5", "context_window": 200000, "note": "Needs Max plan for higher limits" },
-        { "id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5", "context_window": 200000, "note": "Pro plan, recommended default" },
-        { "id": "claude-3-5-haiku-20241022", "label": "Claude 3.5 Haiku", "context_window": 200000, "note": "Faster, cheaper quota draw" }
+        { "id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6", "context_window": 1000000, "note": "Pro plan, recommended default" },
+        { "id": "claude-opus-5-6", "label": "Claude Opus 5.6", "context_window": 1000000, "note": "Needs Max plan for meaningful limits" },
+        { "id": "claude-haiku-5-5", "label": "Claude Haiku 5.5", "context_window": 1000000, "note": "Faster, cheaper quota draw" }
       ]
     },
     "chatgpt_plus": {
