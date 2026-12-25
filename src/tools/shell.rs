@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn expands_env_references() {
-        std::env::set_var("LUNA_ENV_EXPAND_TEST", "expanded-value");
+        unsafe { std::env::set_var("LUNA_ENV_EXPAND_TEST", "expanded-value") };
         assert_eq!(
             expand_env_vars("prefix-${env:LUNA_ENV_EXPAND_TEST}"),
             "prefix-expanded-value"
