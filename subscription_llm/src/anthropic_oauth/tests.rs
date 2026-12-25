@@ -332,7 +332,12 @@ async fn oauth_unsupported_model_downgrades_to_no_caching() {
         .await;
     let body = captured_json(captured).await;
 
-    assert!(body["system"].is_string(), "{body}");
+    assert!(body["system"].is_array(), "{body}");
+    assert_eq!(
+        body["system"][0]["text"].as_str(),
+        Some(AGENT_SDK_MARKER),
+        "subscription gate: Agent SDK marker leads the system blocks"
+    );
     assert!(
         !serde_json::to_string(&body)
             .unwrap()
@@ -506,9 +511,9 @@ fn apply_breakpoints_marks_text_block_tail_and_skips_empty_blocks() {
     assert!(matches!(&empty_blocks.tools, Some(tools) if tools.is_empty()));
 }
 
-/// Branch coverage: a system value already in block form is restored
-/// untouched — never dropped by the take-and-rebuild — pinning the
-/// restore-on-non-Text arm.
+/// Branch coverage: a system value already in block form keeps its blocks
+/// (never dropped by the take-and-rebuild) and receives the cache breakpoint
+/// on its last block — pinning the restore-and-stamp arm.
 #[test]
 fn apply_breakpoints_preserves_prebuilt_system_blocks() {
     let mut request = request_with_messages(vec![AnthropicMessage {
@@ -527,11 +532,14 @@ fn apply_breakpoints_preserves_prebuilt_system_blocks() {
     };
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].text, "prebuilt");
-    assert!(blocks[0].cache_control.is_none(), "restored untouched");
+    assert!(
+        blocks[0].cache_control.is_some(),
+        "breakpoint moves to the last system block"
+    );
 }
 
-/// Wire-level pin: retention `None` keeps the legacy wire shape — system
-/// as a plain string, and no cache_control anywhere.
+/// Wire-level pin: retention `None` means no cache_control anywhere, and
+/// system travels as block array with the Agent SDK gate marker leading.
 #[tokio::test]
 async fn oauth_no_retention_keeps_legacy_wire_shape() {
     let (base_url, captured) = capture_one_request().await;
@@ -546,9 +554,11 @@ async fn oauth_no_retention_keeps_legacy_wire_shape() {
     let body = captured_json(captured).await;
 
     assert!(
-        body["system"].is_string(),
-        "system stays a plain string when caching is off: {body}"
+        body["system"].is_array(),
+        "system is marker + prompt blocks even with caching off: {body}"
     );
+    assert_eq!(body["system"][0]["text"], AGENT_SDK_MARKER);
+    assert_eq!(body["system"][1]["text"], "You are helpful.");
     assert!(
         !serde_json::to_string(&body)
             .unwrap()

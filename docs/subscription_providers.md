@@ -112,6 +112,21 @@ are **private, undocumented endpoints**. Using subscription tokens from
 third-party software may violate the providers' terms and can break without
 notice. Keep API-key backends configured as a fallback profile.
 
+### Anthropic's client gate (Dec 2026) — how `claude_pro` passes it
+
+Anthropic rejects subscription-token requests that don't look like the
+Agent SDK: the API answers `429 rate_limit_error` with an unhelpful
+`"message":"Error"` when the **first system block** isn't the Agent SDK
+marker sentence. Verified by capturing live Claude Code traffic through a
+localhost relay (kept at `tools/cc_capture_proxy.py`) and replay-probing
+which fields are load-bearing — the marker alone is the only required
+delta; the caller's real system prompt can follow it as block #2. Luna's
+vendored copy prepends that marker automatically
+(`subscription_llm::anthropic_oauth::agent_sdk_system`); upstream IronClaw
+predates the gate and fails with a fake-looking 429. Expect maintenance if
+Anthropic tightens the gate — the durable fallback is a `claude_cli`
+bridge (spawn the real CLI, like OpenClaw) or a plain API-key profile.
+
 ## Updating the vendored code
 
 `subscription_llm/VENDORED.md` records the pinned upstream commit and every

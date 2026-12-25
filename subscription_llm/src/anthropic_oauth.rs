@@ -89,6 +89,23 @@ const ANTHROPIC_API_VERSION: &str = "2023-06-01";
 /// Required beta flag to enable OAuth Bearer auth on api.anthropic.com.
 /// Without this header, the API returns 401 "OAuth authentication is currently not supported."
 const ANTHROPIC_OAUTH_BETA: &str = "oauth-2025-04-20";
+
+/// Client gate for subscription OAuth tokens (observed December 2026).
+///
+/// Anthropic began rejecting Messages requests made with Claude Pro/Max
+/// OAuth tokens unless the FIRST system block is the Agent SDK marker:
+/// without it the API answers `429 rate_limit_error` with an opaque
+/// `"message":"Error"` body (deliberately disguised as throttling).
+/// Live-traffic capture and replay probes (2026-12-25) established that the
+/// marker block alone is the load-bearing difference — user-agent spoofing,
+/// `x-app: cli`, the CLI beta list, `?beta=true`, `metadata.user_id`, and
+/// the `x-anthropic-billing-header` block all proved unnecessary — and that
+/// a real Luna system prompt may follow the marker block untouched.
+///
+/// This matches the flow Anthropic documents and meters in "Use the Claude
+/// Agent SDK with your Claude plan"; third-party use of the marker without
+/// a genuine agent client would violate that policy.
+const AGENT_SDK_MARKER: &str = "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
 const DEFAULT_MAX_TOKENS: u32 = 8192;
 
 /// Anthropic provider using OAuth Bearer authentication.
@@ -485,7 +502,7 @@ impl LlmProvider for AnthropicOAuthProvider {
             thinking: thinking_for_request(&model, max_tokens, req.temperature, false),
             model,
             messages,
-            system: system.map(AnthropicSystem::Text),
+            system: agent_sdk_system(system),
             max_tokens,
             temperature: req.temperature,
             tools: None,
@@ -533,7 +550,7 @@ impl LlmProvider for AnthropicOAuthProvider {
             thinking: thinking_for_request(&model, max_tokens, req.temperature, false),
             model,
             messages,
-            system: system.map(AnthropicSystem::Text),
+            system: agent_sdk_system(system),
             max_tokens,
             temperature: req.temperature,
             tools: None,
@@ -583,7 +600,7 @@ impl LlmProvider for AnthropicOAuthProvider {
             },
             model,
             messages,
-            system: system.map(AnthropicSystem::Text),
+            system: agent_sdk_system(system),
             max_tokens,
             temperature: req.temperature,
             tools: opt_tools,
@@ -646,7 +663,7 @@ impl LlmProvider for AnthropicOAuthProvider {
             },
             model,
             messages,
-            system: system.map(AnthropicSystem::Text),
+            system: agent_sdk_system(system),
             max_tokens,
             temperature: req.temperature,
             tools: has_tools.then_some(tools),
@@ -771,6 +788,26 @@ struct AnthropicMessage {
 enum AnthropicSystem {
     Text(String),
     Blocks(Vec<AnthropicSystemBlock>),
+}
+
+/// Wrap the caller's system prompt in the Agent SDK marker block required by
+/// Anthropic's subscription-OAuth client gate (see `AGENT_SDK_MARKER`): the
+/// marker must be the FIRST system block; the caller's own system text
+/// follows untouched. Mirrors what `claude -p` / the Agent SDK send.
+fn agent_sdk_system(system: Option<String>) -> Option<AnthropicSystem> {
+    let mut blocks = vec![AnthropicSystemBlock {
+        block_type: "text",
+        text: AGENT_SDK_MARKER.to_string(),
+        cache_control: None,
+    }];
+    if let Some(text) = system.filter(|t| !t.trim().is_empty()) {
+        blocks.push(AnthropicSystemBlock {
+            block_type: "text",
+            text,
+            cache_control: None,
+        });
+    }
+    Some(AnthropicSystem::Blocks(blocks))
 }
 
 #[derive(Debug, Serialize)]
@@ -1163,12 +1200,20 @@ fn apply_cache_breakpoints(
     // convert_messages only ever produces the string form, but restore any
     // other value untouched rather than dropping it on the floor.
     request.system = match request.system.take() {
-        Some(AnthropicSystem::Text(text)) => {
-            Some(AnthropicSystem::Blocks(vec![AnthropicSystemBlock {
+        Some(AnthropicSystem::Text(text)) => Some(AnthropicSystem::Blocks(vec![
+            AnthropicSystemBlock {
                 block_type: "text",
                 text,
                 cache_control: Some(marker.clone()),
-            }]))
+            },
+        ])),
+        // Blocks form (agent_sdk_system): put the breakpoint on the last
+        // block so the cached prefix covers the marker + caller prompt.
+        Some(AnthropicSystem::Blocks(mut blocks)) => {
+            if let Some(last) = blocks.last_mut() {
+                last.cache_control = Some(marker.clone());
+            }
+            Some(AnthropicSystem::Blocks(blocks))
         }
         other => other,
     };

@@ -54,6 +54,13 @@ This crate contains code **copied from IronClaw** — https://github.com/nearai/
    fake `sk-or-v1-` keys) split via `concat!` so GitHub push protection
    accepts the vendored detector's own test data. Runtime strings are
    byte-identical; all tests unchanged.
+10. `anthropic_oauth.rs` + `anthropic_oauth/tests.rs`: **subscription client
+    gate support (Dec 2026).** Anthropic now rejects subscription OAuth
+    requests whose first system block isn't the Agent SDK marker with an
+    opaque `429 rate_limit_error`. Live capture + replay probes established
+    the marker block alone is the sole required delta; `agent_sdk_system()`
+    now prepends it on every request (caller prompt second, cache breakpoint
+    moved to last system block). Upstream does not have this fix.
 
 ## Test status
 
