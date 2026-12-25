@@ -6,8 +6,7 @@ pub mod observability;
 // server wiring; the rest are used by LLM provider modules directly.
 #[allow(unused_imports)]
 pub use observability::{
-    llm_observer, set_llm_observer, shared_http_client, LlmCallRecord, LlmCallSpan,
-    LlmObserver,
+    LlmCallRecord, LlmCallSpan, LlmObserver, llm_observer, set_llm_observer, shared_http_client,
 };
 
 use anyhow::Result;
@@ -186,7 +185,9 @@ pub enum LlmError {
     /// not emit any usable content or completed tool call. Distinct from a
     /// successful-but-truncated response so the UI can show a precise
     /// "raise your max_tokens" hint instead of a generic empty turn.
-    #[error("Model output truncated by length limit before any usable output (partial_tool_calls={partial_tool_calls})")]
+    #[error(
+        "Model output truncated by length limit before any usable output (partial_tool_calls={partial_tool_calls})"
+    )]
     LengthTruncated {
         partial_tool_calls: usize,
         content_chars: usize,
@@ -199,10 +200,10 @@ pub enum LlmError {
     /// time. Distinct from `LengthTruncated` (those won't recover on
     /// retry — they need a bigger max_tokens) and from a genuine
     /// stop-with-empty-output (which is the model's decision, not a bug).
-    #[error("Provider produced empty completion despite tool-call intent ({partial_tool_calls} partial tool call(s) dropped)")]
-    EmptyToolCallsCompletion {
-        partial_tool_calls: usize,
-    },
+    #[error(
+        "Provider produced empty completion despite tool-call intent ({partial_tool_calls} partial tool call(s) dropped)"
+    )]
+    EmptyToolCallsCompletion { partial_tool_calls: usize },
     /// Stream was severed before the provider signalled completion. Carries
     /// what we observed so the agentic loop can distinguish this from a clean
     /// finish (which is what was silently masking DeepSeek drops).
@@ -304,6 +305,7 @@ pub mod gemini;
 pub mod mime;
 pub mod ollama;
 pub mod openai;
+pub mod subscription;
 pub mod tokenizer;
 
 pub fn build_llm_client(preset: &crate::config::ModelPreset) -> Arc<dyn LlmClient> {
@@ -312,6 +314,13 @@ pub fn build_llm_client(preset: &crate::config::ModelPreset) -> Arc<dyn LlmClien
         "openai" => Arc::new(crate::llm::openai::OpenAIClient::new(preset.clone())),
         "ollama" => Arc::new(crate::llm::ollama::OllamaClient::new(preset.clone())),
         "gemini" => Arc::new(crate::llm::gemini::GeminiClient::new(preset.clone())),
+        "claude_pro" | "chatgpt_plus" | "google_ai_pro" => {
+            Arc::new(crate::llm::subscription::SubscriptionClient::new(
+                crate::llm::subscription::SubscriptionBackend::from_backend(&preset.backend)
+                    .expect("backend matched above"),
+                preset.clone(),
+            ))
+        }
         _ => Arc::new(crate::llm::openai::OpenAIClient::new(preset.clone())),
     }
 }
