@@ -6214,9 +6214,9 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-sdk"
-version = "2.1.0"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "835929069ddb2a896ab35c8b9bf07479c051f4c2943a6b1279043587dffd2aa7"
+checksum = "1ef5bdf088012c391514219cdc375eb23840d6a14dd80ceeaf771ab83d0d37ec"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6238,9 +6238,9 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-transport"
-version = "2.0.1"
+version = "2.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "472441be3c8f6b89ec1bae0750d8180198fb764244c7a071df201d7ad1ef7f62"
+checksum = "d277519b52fd59a7ae8b35b76b827c787b58226550a263fb4ec0e46ddf23d64a"
 dependencies = [
  "async-trait",
  "bytes",
