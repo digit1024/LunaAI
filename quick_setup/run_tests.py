@@ -50,6 +50,35 @@ def run():
     except Exception as e:
         fail.append(("profile_creator", str(e)))
 
+    # Subscription providers (catalog entries, preset build, key isolation)
+    try:
+        import json as _json
+        catalog = _json.loads(
+            (Path(__file__).parent / "catalog" / "providers_models.json").read_text()
+        )
+        subs = {
+            pid: p
+            for pid, p in catalog["providers"].items()
+            if p.get("auth") == "subscription"
+        }
+        assert set(subs) == {"claude_pro", "chatgpt_plus", "google_ai_pro"}, subs.keys()
+        for pid, p in subs.items():
+            assert p["backend"] == pid, f"{pid} backend mismatch"
+            assert p.get("default_model_id") in [m["id"] for m in p["models"]], pid
+            assert "models" in p and p["models"], pid
+        # Subscription backends must survive normalization untouched
+        sp = build_model_preset(
+            preset_name="s", backend="chatgpt_plus", model="default",
+            endpoint="", api_key="",
+        )
+        assert sp["backend"] == "chatgpt_plus"
+        # Subscription tokens are never reused for embeddings (API-key only)
+        assert embedding_api_key_from_chat("sk-ant-oat01-x", "claude_pro") == ""
+        assert embedding_api_key_from_chat("", "google_ai_pro", "emb") == "emb"
+        ok.append("subscription providers")
+    except Exception as e:
+        fail.append(("subscription providers", str(e)))
+
     # Config load/save (temp dir)
     try:
         import tempfile

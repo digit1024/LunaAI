@@ -5,7 +5,7 @@
 ## What it does
 
 0. **Dependencies** – Checks for `uvx` and `npx`. Installs **uv** if missing; tries Node/npx via apt or prints instructions.
-1. **Provider & model** – OpenAI, Claude, Gemini, DeepSeek, OpenRouter + API key.
+1. **Provider & model** – OpenAI, Claude, Gemini, DeepSeek, OpenRouter + API key; or subscription plans (Claude Pro / ChatGPT Plus / Google AI Pro) with no key — see `docs/subscription_providers.md` in the repo root.
 2. **Personality** – Luna, Vera, or Jude system prompts.
 3. **Profile** – Temperature, max tokens, profile name → `[model_presets]` + `[profiles]` in `config.toml`.
 4. **Server** – `[server]` + thin UI `server_config.toml` (`0.0.0.0` → thin UI uses `localhost`).

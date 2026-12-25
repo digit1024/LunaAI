@@ -21,7 +21,10 @@ def _ensure_toml() -> None:
         raise RuntimeError("Install 'toml' (pip install toml) for config write support.")
 
 
-# Server only has "openai", "anthropic", "gemini", "ollama". DeepSeek is OpenAI-compatible.
+# Server has "openai", "anthropic", "gemini", "ollama" (API-key) plus the
+# subscription backends "claude_pro", "chatgpt_plus", "google_ai_pro"
+# (vendored IronClaw OAuth — see docs/subscription_providers.md).
+# DeepSeek/OpenRouter are OpenAI-compatible and normalize to "openai".
 def _normalize_backend(backend: str) -> str:
     if backend == "deepseek" or backend == "openrouter":
         return "openai"

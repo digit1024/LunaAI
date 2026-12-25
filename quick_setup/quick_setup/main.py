@@ -101,6 +101,74 @@ def _ask_api_key(provider_label: str) -> str:
     return getpass.getpass("  Key (hidden): ").strip()
 
 
+def _subscription_signin(provider_id: str) -> str:
+    """
+    Sign-in check for subscription backends (`"auth": "subscription"`).
+    No API key is required; these use vendor OAuth (vendored from IronClaw,
+    see docs/subscription_providers.md). Returns an optional long-lived token
+    to store in the profile's api_key field (claude_pro only — the others
+    reuse vendor CLI logins or sign in on the first message).
+    """
+    home = Path.home()
+    print(f"\n  Subscription provider: {provider_id} (no API key needed)")
+
+    if provider_id == "claude_pro":
+        if os.environ.get("ANTHROPIC_OAUTH_TOKEN", "").strip():
+            print("  ✓ ANTHROPIC_OAUTH_TOKEN is set — it will be used.")
+            return ""
+        creds = home / ".claude" / ".credentials.json"
+        if creds.exists() or sys.platform == "darwin":
+            where = str(creds) if creds.exists() else "macOS Keychain"
+            print(f"  ✓ Found Claude Code login ({where}).")
+            print("    Heads-up: that token only stays fresh while the claude CLI runs")
+            print("    on this machine. For headless hosts (Pi/server) prefer a")
+            print("    long-lived token from `claude setup-token` — paste it next.")
+        else:
+            print("  No Claude Code credentials found here — get a long-lived token:")
+            print("    1. on any machine with a browser: npm i -g @anthropic-ai/claude-code")
+            print("    2. run `claude setup-token` and approve in the browser")
+        raw = getpass.getpass("  Paste setup-token (sk-ant-oat…, blank to skip): ").strip()
+        if raw:
+            print("  ✓ Stored in this profile's preset (api_key field).")
+        return raw
+
+    if provider_id == "chatgpt_plus":
+        auth = home / ".codex" / "auth.json"
+        mode = None
+        if auth.exists():
+            try:
+                data = json.loads(auth.read_text())
+                mode = data.get("auth_mode")
+                if mode is None and (data.get("tokens") or {}).get("access_token"):
+                    mode = "chatgpt"  # older Codex files omit auth_mode
+            except (OSError, ValueError):
+                mode = None
+        if mode == "chatgpt":
+            print(f"  ✓ Found Codex CLI ChatGPT login ({auth}) — it will be reused.")
+        elif mode == "apiKey":
+            print(f"  ⚠ {auth} is in API-key mode — subscription needs a ChatGPT login.")
+            print("    Run `codex login` (choose ChatGPT), or sign in on first message.")
+        else:
+            print("  No Codex CLI ChatGPT login here. That's fine: on the first message")
+            print("  Luna prints a one-time device code — open it on your phone, no")
+            print("  browser needed on this host. Sessions persist automatically.")
+        return ""
+
+    if provider_id == "google_ai_pro":
+        creds = home / ".gemini" / "oauth_creds.json"
+        if creds.exists():
+            print(f"  ✓ Found Gemini CLI login ({creds}) — it will be reused.")
+        else:
+            print("  No Gemini CLI credentials here. On the first message Luna prints an")
+            print("  auth URL: open it on any device, then paste the redirect URL back")
+            print("  into this terminal (works fully headless over SSH). Tokens refresh")
+            print("  automatically afterwards.")
+        return ""
+
+    print("  Unknown subscription provider — configure sign-in manually per docs.")
+    return ""
+
+
 def _ask_personality() -> str:
     personas = get_personas()
     ids = list(personas.keys())
@@ -335,12 +403,16 @@ def run() -> None:
             sys.exit(1)
     sample_root = _sample_data_root()
 
-    # 1) Provider & model & API key
+    # 1) Provider & model & API key (subscription providers: OAuth sign-in check)
     provider_id, provider = _ask_provider(catalog)
     model_id, context_window = _ask_model(provider_id, provider)
-    api_key = _ask_api_key(provider.get("label", provider_id))
+    is_subscription = provider.get("auth") == "subscription"
+    if is_subscription:
+        api_key = _subscription_signin(provider_id)
+    else:
+        api_key = _ask_api_key(provider.get("label", provider_id))
     backend = provider.get("backend", provider_id)
-    if not api_key and backend not in ("ollama",):
+    if not api_key and backend not in ("ollama",) and not is_subscription:
         print("  Warning: API key is empty; this profile may fail until you add a key to config.")
     endpoint = provider.get("endpoint", "")
 

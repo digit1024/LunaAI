@@ -1,5 +1,5 @@
 {
-  "_comment": "Catalog validated for February 2026. Model IDs match provider APIs; update periodically.",
+  "_comment": "Catalog validated for February 2026. Model IDs match provider APIs; update periodically. Entries with \"auth\": \"subscription\" use vendor subscription OAuth (no API key); see ../docs/subscription_providers.md.",
   "providers": {
     "openai": {
       "label": "OpenAI",
@@ -57,6 +57,42 @@
         { "id": "mistralai/mixtral-8x22b-instruct", "label": "Mixtral 8x22B Instruct", "context_window": 65536, "note": "Mistral default, strong coding" },
         { "id": "mistralai/devstral-2", "label": "Mistral Devstral 2", "context_window": 256000, "note": "Free tier, agentic coding" },
         { "id": "mistralai/mixtral-8x7b-instruct", "label": "Mixtral 8x7B Instruct", "context_window": 32768, "note": "Lighter Mistral" }
+      ]
+    },
+    "claude_pro": {
+      "label": "Claude Pro/Max (subscription, no API key)",
+      "backend": "claude_pro",
+      "auth": "subscription",
+      "endpoint": "",
+      "default_model_id": "claude-sonnet-4-5",
+      "models": [
+        { "id": "claude-opus-4-5-20251101", "label": "Claude Opus 4.5", "context_window": 200000, "note": "Needs Max plan for higher limits" },
+        { "id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5", "context_window": 200000, "note": "Pro plan, recommended default" },
+        { "id": "claude-3-5-haiku-20241022", "label": "Claude 3.5 Haiku", "context_window": 200000, "note": "Faster, cheaper quota draw" }
+      ]
+    },
+    "chatgpt_plus": {
+      "label": "ChatGPT Plus/Pro (subscription, no API key)",
+      "backend": "chatgpt_plus",
+      "auth": "subscription",
+      "endpoint": "",
+      "default_model_id": "default",
+      "models": [
+        { "id": "default", "label": "Auto (best model on account)", "context_window": 272000, "note": "Detected from your subscription on first call, recommended default" },
+        { "id": "gpt-5.5", "label": "GPT-5.5", "context_window": 272000, "note": "Pin if available on your plan" }
+      ]
+    },
+    "google_ai_pro": {
+      "label": "Google AI Pro/Ultra (subscription, no API key)",
+      "backend": "google_ai_pro",
+      "auth": "subscription",
+      "endpoint": "",
+      "default_model_id": "gemini-2.5-flash",
+      "models": [
+        { "id": "gemini-3.1-pro-preview", "label": "Gemini 3.1 Pro", "context_window": 2000000, "note": "Strongest reasoning, preview" },
+        { "id": "gemini-3-flash-preview", "label": "Gemini 3 Flash", "context_window": 1048576, "note": "Newest, fast" },
+        { "id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash", "context_window": 1048576, "note": "Best price/performance quota-wise, recommended default" },
+        { "id": "gemini-2.5-pro", "label": "Gemini 2.5 Pro", "context_window": 1048576, "note": "Higher quality, needs Pro plan" }
       ]
     }
   }

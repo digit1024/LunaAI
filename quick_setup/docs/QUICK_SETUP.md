@@ -17,9 +17,9 @@ One-shot, **opinionated** setup so a user can quickly start using **full Luna**:
 ## Flow (main CLI)
 
 1. **Dependencies** – Check/install `uvx`, `npx`.
-2. **Provider** – OpenAI, Claude, Gemini, DeepSeek, OpenRouter.
+2. **Provider** – OpenAI, Claude, Gemini, DeepSeek, OpenRouter, plus subscription backends Claude Pro / ChatGPT Plus / Google AI Pro (no API key).
 3. **Model** – Pick from catalog; default from catalog `default_model_id`.
-4. **API key** – Hidden input; warns if empty (except ollama).
+4. **API key** – Hidden input; warns if empty (except ollama). Subscription providers instead check for existing vendor CLI logins and walk you through sign-in / `claude setup-token` (see `docs/subscription_providers.md` in the repo).
 5. **Personality** – Luna / Vera / Jude; installs system + profile prompts.
 6. **Temperature / max tokens / profile name** – Writes preset + profile (tools policy placeholder).
 7. **Server** – Host, port, API key; thin UI `server_config.toml`.
@@ -32,9 +32,10 @@ One-shot, **opinionated** setup so a user can quickly start using **full Luna**:
 
 ## Catalog (`catalog/providers_models.json`)
 
-- **providers**: `openai`, `claude`, `gemini`, `deepseek`, `openrouter`.
+- **providers**: `openai`, `claude`, `gemini`, `deepseek`, `openrouter`, `claude_pro`, `chatgpt_plus`, `google_ai_pro`.
 - Each has: `label`, `backend`, `endpoint`, `default_model_id`, `models[]` with `id`, `label`, `context_window`, `note`.
 - DeepSeek/OpenRouter presets use `backend = "openai"` with provider-specific endpoint (Luna OpenAI client).
+- Subscription entries carry `"auth": "subscription"`: the wizard skips the key prompt, probes `~/.codex`, `~/.claude`, `~/.gemini` logins, and (Claude only) may store a long-lived `setup-token` in the preset `api_key`.
 
 ## Sample data (`sample_data/personas/`)
 
