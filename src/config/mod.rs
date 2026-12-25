@@ -22,7 +22,14 @@ pub struct ModelPreset {
     pub backend: String,
     pub model: String,
     /// Full URL we POST to (chat completions). No path appended.
+    /// Optional: unused by subscription backends (`claude_pro`,
+    /// `chatgpt_plus`, `google_ai_pro`) and Ollama-style clients that build
+    /// their own URLs.
+    #[serde(default)]
     pub endpoint: String,
+    /// Optional: subscription backends authenticate via OAuth (preset value
+    /// acts as an override, e.g. a `claude setup-token` for claude_pro).
+    #[serde(default)]
     pub api_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
@@ -1249,5 +1256,57 @@ mod tests {
     #[test]
     fn default_host_is_localhost() {
         assert_eq!(ServerConfig::default().host, "127.0.0.1");
+    }
+
+    /// Regression: subscription presets legitimately omit `endpoint` and
+    /// `api_key` (see docs/subscription_providers.md). Before `#[serde(default)]`
+    /// these missing fields made the WHOLE config fail to deserialize and the
+    /// server silently fell back to defaults.
+    #[test]
+    fn loads_config_with_subscription_preset_without_endpoint_or_key() {
+        let toml_src = r#"
+default = "luna_claude"
+
+[model_presets.luna_claude]
+backend = "claude_pro"
+model = "claude-sonnet-4-5"
+max_tokens = 4000
+
+[model_presets.luna_codex]
+backend = "chatgpt_plus"
+model = "default"
+
+[profiles.luna_claude]
+model_preset = "luna_claude"
+tools_policy = "default"
+prompts = []
+
+[profiles.luna_codex]
+model_preset = "luna_codex"
+tools_policy = "default"
+prompts = []
+"#;
+        let path = std::env::temp_dir().join(format!(
+            "cosmic_llm_cfg_test_{}_{:#}.toml",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, toml_src).unwrap();
+        let cfg = AppConfig::load_from_path(Some(&path)).expect("subscription preset must load");
+        std::fs::remove_file(&path).ok();
+
+        let preset = &cfg.model_presets["luna_claude"];
+        assert_eq!(preset.backend, "claude_pro");
+        assert!(preset.endpoint.is_empty(), "endpoint defaults to empty");
+        assert!(preset.api_key.is_empty(), "api_key defaults to empty");
+        assert_eq!(preset.max_tokens, Some(4000));
+        // resolve path used by build_llm_client works end to end
+        let resolved = cfg
+            .resolve_profile("luna_codex")
+            .expect("profile resolves to its preset");
+        assert_eq!(resolved.preset.backend, "chatgpt_plus");
     }
 }
