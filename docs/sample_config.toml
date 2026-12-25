@@ -43,6 +43,25 @@ api_key = "sk-ant-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 max_tokens = 4000
 temperature = 0.7
 
+# ── Subscription backends (no API-key billing; vendor OAuth, see
+#    docs/subscription_providers.md). endpoint is unused, api_key only
+#    meaningful for claude_pro (`claude setup-token` output).
+[model_presets.chatgpt_plus]
+backend = "chatgpt_plus"
+model = "default"   # auto-detects the best model on the plan; or "gpt-5.5"
+max_tokens = 4000
+
+[model_presets.google_ai_pro]
+backend = "google_ai_pro"
+model = "gemini-2.5-flash"
+max_tokens = 4000
+
+[model_presets.claude_pro]
+backend = "claude_pro"
+model = "claude-sonnet-4-5"
+api_key = ""       # or a sk-ant-oat… token from `claude setup-token`
+max_tokens = 4000
+
 [model_presets.ollama_local]
 backend = "ollama"
 model = "llama3.1:8b"
