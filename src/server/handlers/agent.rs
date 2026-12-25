@@ -523,16 +523,16 @@ impl ServerHandler {
         }
         for (index, content, inlined) in expansions {
             messages[index].content = content;
-            if !inlined.is_empty() {
-                if let Some(atts) = messages[index].attachments.as_mut() {
-                    atts.retain(|a| {
-                        let uid = std::path::Path::new(&a.file_path)
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("");
-                        !inlined.iter().any(|inlined_uid| inlined_uid == uid)
-                    });
-                }
+            if !inlined.is_empty()
+                && let Some(atts) = messages[index].attachments.as_mut()
+            {
+                atts.retain(|a| {
+                    let uid = std::path::Path::new(&a.file_path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("");
+                    !inlined.iter().any(|inlined_uid| inlined_uid == uid)
+                });
             }
         }
 

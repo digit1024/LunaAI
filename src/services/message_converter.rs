@@ -56,11 +56,10 @@ impl MessageConverter {
         for msg in db_messages {
             if msg.role == "assistant"
                 && !(skip_summarized && msg.is_summarized && !msg.is_summary)
+                && let Some(ref tool_calls) = msg.tool_calls
             {
-                if let Some(ref tool_calls) = msg.tool_calls {
-                    for tc in tool_calls {
-                        valid_tool_call_ids.insert(tc.id.clone());
-                    }
+                for tc in tool_calls {
+                    valid_tool_call_ids.insert(tc.id.clone());
                 }
             }
         }

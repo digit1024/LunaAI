@@ -221,14 +221,14 @@ impl GeminiClient {
             };
 
             // If role changes, push accumulated content
-            if let Some(prev_role) = &current_role {
-                if prev_role != role
-                    && !current_parts.is_empty() {
-                        gemini_contents.push(GeminiContent {
-                            role: prev_role.clone(),
-                            parts: std::mem::take(&mut current_parts),
-                        });
-                    }
+            if let Some(prev_role) = &current_role
+                && prev_role != role
+                && !current_parts.is_empty()
+            {
+                gemini_contents.push(GeminiContent {
+                    role: prev_role.clone(),
+                    parts: std::mem::take(&mut current_parts),
+                });
             }
 
             // Add message parts
@@ -299,13 +299,13 @@ impl GeminiClient {
         }
 
         // Push remaining content
-        if !current_parts.is_empty() {
-            if let Some(role) = current_role {
-                gemini_contents.push(GeminiContent {
-                    role,
-                    parts: current_parts,
-                });
-            }
+        if !current_parts.is_empty()
+            && let Some(role) = current_role
+        {
+            gemini_contents.push(GeminiContent {
+                role,
+                parts: current_parts,
+            });
         }
 
         gemini_contents

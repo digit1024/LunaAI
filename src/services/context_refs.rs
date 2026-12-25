@@ -218,23 +218,22 @@ fn is_denied(path: &Path) -> bool {
     ];
 
     for component in path.components() {
-        if let std::path::Component::Normal(os) = component {
-            if let Some(s) = os.to_str() {
-                if DENY_COMPONENTS.contains(&s) {
-                    return true;
-                }
-            }
-        }
-    }
-    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-        if DENY_NAMES.contains(&name) {
+        if let std::path::Component::Normal(os) = component
+            && let Some(s) = os.to_str()
+            && DENY_COMPONENTS.contains(&s)
+        {
             return true;
         }
     }
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        if DENY_EXTS.contains(&ext.to_ascii_lowercase().as_str()) {
-            return true;
-        }
+    if let Some(name) = path.file_name().and_then(|n| n.to_str())
+        && DENY_NAMES.contains(&name)
+    {
+        return true;
+    }
+    if let Some(ext) = path.extension().and_then(|e| e.to_str())
+        && DENY_EXTS.contains(&ext.to_ascii_lowercase().as_str())
+    {
+        return true;
     }
     let s = path.to_string_lossy();
     DENY_PATH_SUBSTRINGS.iter().any(|needle| s.contains(needle))

@@ -1225,14 +1225,14 @@ impl LunaThinApp {
     /// Apply assistant delta - find or create assistant bubble
     fn apply_assistant_delta(&mut self, chunk: &str) {
         // Find existing bubble by our tracked ID
-        if let Some(ref bubble_id) = self.current_assistant_bubble_id {
-            if let Some(msg) = self.messages.iter_mut().find(|m| &m.id == bubble_id) {
-                msg.content.push_str(chunk);
-                // Plain text while streaming; markdown parsed once in complete_assistant.
-                msg.markdown_items.clear();
-                msg.is_streaming = true;
-                return;
-            }
+        if let Some(ref bubble_id) = self.current_assistant_bubble_id
+            && let Some(msg) = self.messages.iter_mut().find(|m| &m.id == bubble_id)
+        {
+            msg.content.push_str(chunk);
+            // Plain text while streaming; markdown parsed once in complete_assistant.
+            msg.markdown_items.clear();
+            msg.is_streaming = true;
+            return;
         }
         
         // Create new assistant bubble
@@ -1261,13 +1261,13 @@ impl LunaThinApp {
     /// Apply reasoning content delta
     fn apply_reasoning_delta(&mut self, chunk: &str) {
         // Find existing bubble by our tracked ID
-        if let Some(ref bubble_id) = self.current_assistant_bubble_id {
-            if let Some(msg) = self.messages.iter_mut().find(|m| &m.id == bubble_id) {
-                let current = msg.reasoning_content.take().unwrap_or_default();
-                msg.reasoning_content = Some(format!("{}{}", current, chunk));
-                msg.is_streaming = true;
-                return;
-            }
+        if let Some(ref bubble_id) = self.current_assistant_bubble_id
+            && let Some(msg) = self.messages.iter_mut().find(|m| &m.id == bubble_id)
+        {
+            let current = msg.reasoning_content.take().unwrap_or_default();
+            msg.reasoning_content = Some(format!("{}{}", current, chunk));
+            msg.is_streaming = true;
+            return;
         }
         
         // If no assistant bubble exists yet, create one with reasoning content
@@ -1309,14 +1309,14 @@ impl LunaThinApp {
         let items = ChatMessage::parse_markdown_items(content);
         let fetch_task = self.fetch_missing_images(&items);
 
-        if let Some(ref bubble_id) = self.current_assistant_bubble_id.clone() {
-            if let Some(msg) = self.messages.iter_mut().find(|m| &m.id == bubble_id) {
-                msg.content = content.to_string();
-                msg.markdown_items = items;
-                msg.reasoning_content = reasoning_content.map(|s| s.to_string());
-                msg.is_streaming = false;
-                return fetch_task;
-            }
+        if let Some(ref bubble_id) = self.current_assistant_bubble_id.clone()
+            && let Some(msg) = self.messages.iter_mut().find(|m| &m.id == bubble_id)
+        {
+            msg.content = content.to_string();
+            msg.markdown_items = items;
+            msg.reasoning_content = reasoning_content.map(|s| s.to_string());
+            msg.is_streaming = false;
+            return fetch_task;
         }
 
         if let Some(msg) = self
@@ -1410,10 +1410,10 @@ impl LunaThinApp {
                     self.inline_error = None;
                     return app::Task::done(cosmic::Action::App(Message::ServerDisconnected));
                 }
-                if let Some(id) = self.current_conversation_id.clone() {
-                    if self.streaming_conversations.contains(&id) {
-                        self.unmark_conversation_streaming(&id);
-                    }
+                if let Some(id) = self.current_conversation_id.clone()
+                    && self.streaming_conversations.contains(&id)
+                {
+                    self.unmark_conversation_streaming(&id);
                 }
                 self.inline_error = Some(message);
             }

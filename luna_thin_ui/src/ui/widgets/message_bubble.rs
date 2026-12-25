@@ -155,25 +155,25 @@ pub fn user_bubble<'a>(
         );
     }
 
-    if recalled_count > 0 {
-        if let Some(on_show_recalled) = on_show_recalled {
-            let count_label = recalled_count.to_string();
-            buttons = buttons.push(
-                button::custom(
-                    Row::new()
-                        .push(
-                            widget::icon::icon(icons::get_handle("emblem-favorite-symbolic", 14))
-                                .size(14),
-                        )
-                        .push(text(count_label).size(12))
-                        .spacing(4)
-                        .align_y(cosmic::iced::Alignment::Center),
-                )
-                .on_press(on_show_recalled)
-                .class(cosmic::style::Button::Text)
-                .padding(4),
-            );
-        }
+    if recalled_count > 0
+        && let Some(on_show_recalled) = on_show_recalled
+    {
+        let count_label = recalled_count.to_string();
+        buttons = buttons.push(
+            button::custom(
+                Row::new()
+                    .push(
+                        widget::icon::icon(icons::get_handle("emblem-favorite-symbolic", 14))
+                            .size(14),
+                    )
+                    .push(text(count_label).size(12))
+                    .spacing(4)
+                    .align_y(cosmic::iced::Alignment::Center),
+            )
+            .on_press(on_show_recalled)
+            .class(cosmic::style::Button::Text)
+            .padding(4),
+        );
     }
 
     buttons = buttons
@@ -282,37 +282,37 @@ pub fn assistant_bubble<'a>(
 
     let mut col = Column::new().push(content_widget).spacing(8);
 
-    if let Some(reasoning_content) = reasoning_owned {
-        if !reasoning_content.is_empty() {
-            let toggle_text = format!(
-                "{} 💭 Thinking",
-                if is_reasoning_expanded { "▼" } else { "▶" }
+    if let Some(reasoning_content) = reasoning_owned
+        && !reasoning_content.is_empty()
+    {
+        let toggle_text = format!(
+            "{} 💭 Thinking",
+            if is_reasoning_expanded { "▼" } else { "▶" }
+        );
+
+        if let Some(on_toggle) = actions.on_toggle_reasoning {
+            col = col.push(
+                button::text(toggle_text)
+                    .on_press(on_toggle)
+                    .class(cosmic::style::Button::Text)
+                    .width(Length::Fill),
             );
 
-            if let Some(on_toggle) = actions.on_toggle_reasoning {
+            if is_reasoning_expanded {
                 col = col.push(
-                    button::text(toggle_text)
-                        .on_press(on_toggle)
-                        .class(cosmic::style::Button::Text)
-                        .width(Length::Fill),
+                    container(
+                        text(reasoning_content)
+                            .size(12)
+                            .font(cosmic::font::Font::MONOSPACE)
+                            .class(cosmic::style::Text::Color(cosmic::iced::Color::from_rgb(
+                                0.6, 0.7, 0.9,
+                            )))
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([8, 12]))
+                    .class(cosmic::style::Container::Card)
+                    .width(Length::Fill),
                 );
-
-                if is_reasoning_expanded {
-                    col = col.push(
-                        container(
-                            text(reasoning_content)
-                                .size(12)
-                                .font(cosmic::font::Font::MONOSPACE)
-                                .class(cosmic::style::Text::Color(
-                                    cosmic::iced::Color::from_rgb(0.6, 0.7, 0.9),
-                                ))
-                                .width(Length::Fill),
-                        )
-                        .padding(Padding::from([8, 12]))
-                        .class(cosmic::style::Container::Card)
-                        .width(Length::Fill),
-                    );
-                }
             }
         }
     }

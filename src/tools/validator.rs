@@ -150,10 +150,10 @@ impl CommandValidator {
             if arg == option && index + 1 < args.len() && pred(&args[index + 1]) {
                 return true;
             }
-            if let Some(v) = arg.strip_prefix(&format!("{}=", option)) {
-                if pred(v) {
-                    return true;
-                }
+            if let Some(v) = arg.strip_prefix(&format!("{}=", option))
+                && pred(v)
+            {
+                return true;
             }
         }
         false

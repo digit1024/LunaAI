@@ -96,24 +96,24 @@ pub fn classify_with_caps(
 
     let (ext, kind): (String, UploadKind) = match detected.as_ref() {
         Some(s) if s.mime.starts_with("image/") => {
-            if let Some(ck) = claim {
-                if ck != UploadKind::Image {
-                    return Err(UploadReject::ExtensionMismatch {
-                        claimed,
-                        detected: s.ext.to_string(),
-                    });
-                }
+            if let Some(ck) = claim
+                && ck != UploadKind::Image
+            {
+                return Err(UploadReject::ExtensionMismatch {
+                    claimed,
+                    detected: s.ext.to_string(),
+                });
             }
             (s.ext.to_string(), UploadKind::Image)
         }
         Some(s) if s.ext == "pdf" => {
-            if let Some(ck) = claim {
-                if ck != UploadKind::Document {
-                    return Err(UploadReject::ExtensionMismatch {
-                        claimed,
-                        detected: s.ext.to_string(),
-                    });
-                }
+            if let Some(ck) = claim
+                && ck != UploadKind::Document
+            {
+                return Err(UploadReject::ExtensionMismatch {
+                    claimed,
+                    detected: s.ext.to_string(),
+                });
             }
             ("pdf".to_string(), UploadKind::Document)
         }

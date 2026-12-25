@@ -42,11 +42,11 @@ impl IconCache {
         tracing::info!("Loading icons from: {}", icons_dir.display());
         if let Ok(entries) = fs::read_dir(&icons_dir) {
             for entry in entries.flatten() {
-                if let Some(name) = entry.file_name().to_str() {
-                    if let Some(stripped) = name.strip_suffix(".svg") {
-                        bundled_icons.insert(stripped.to_string());
-                        tracing::debug!("Found bundled icon: {}", stripped);
-                    }
+                if let Some(name) = entry.file_name().to_str()
+                    && let Some(stripped) = name.strip_suffix(".svg")
+                {
+                    bundled_icons.insert(stripped.to_string());
+                    tracing::debug!("Found bundled icon: {}", stripped);
                 }
             }
         } else {
