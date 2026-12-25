@@ -5,13 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'turn_detector.dart';
 import 'voice_catalog.dart';
 import 'voice_models.dart';
 
 class VoicePreferences {
   const VoicePreferences({
     this.ttsEnabled = false,
-    this.inputMode = VoiceInputMode.tap,
+    this.inputMode = VoiceInputMode.handsFree,
+    this.turnPatience = VoiceTurnPatience.balanced,
     this.language = 'en-US',
     this.stt = const SttConfig(),
     this.tts = const TtsConfig(),
@@ -20,6 +22,9 @@ class VoicePreferences {
 
   final bool ttsEnabled;
   final VoiceInputMode inputMode;
+
+  /// How long hands-free mode waits through a pause before replying.
+  final VoiceTurnPatience turnPatience;
   final String language;
   final SttConfig stt;
   final TtsConfig tts;
@@ -28,6 +33,7 @@ class VoicePreferences {
   VoicePreferences copyWith({
     bool? ttsEnabled,
     VoiceInputMode? inputMode,
+    VoiceTurnPatience? turnPatience,
     String? language,
     SttConfig? stt,
     TtsConfig? tts,
@@ -36,6 +42,7 @@ class VoicePreferences {
     return VoicePreferences(
       ttsEnabled: ttsEnabled ?? this.ttsEnabled,
       inputMode: inputMode ?? this.inputMode,
+      turnPatience: turnPatience ?? this.turnPatience,
       language: language ?? this.language,
       stt: stt ?? this.stt,
       tts: tts ?? this.tts,
@@ -46,6 +53,7 @@ class VoicePreferences {
   Map<String, dynamic> toJson() => {
         'ttsEnabled': ttsEnabled,
         'inputMode': inputMode.name,
+        'turnPatience': turnPatience.name,
         'language': language,
         'stt': stt.toJson(),
         'tts': tts.toJson(),
@@ -53,17 +61,23 @@ class VoicePreferences {
       };
 
   factory VoicePreferences.fromJson(Map<String, dynamic> json) {
-    VoiceInputMode mode = VoiceInputMode.tap;
+    VoiceInputMode mode = VoiceInputMode.handsFree;
     final rawMode = json['inputMode'] as String?;
     if (rawMode != null) {
       mode = VoiceInputMode.values.firstWhere(
         (m) => m.name == rawMode,
-        orElse: () => VoiceInputMode.tap,
+        orElse: () => VoiceInputMode.handsFree,
       );
     }
+    final rawPatience = json['turnPatience'] as String?;
+    final patience = VoiceTurnPatience.values.firstWhere(
+      (p) => p.name == rawPatience,
+      orElse: () => VoiceTurnPatience.balanced,
+    );
     return VoicePreferences(
       ttsEnabled: json['ttsEnabled'] as bool? ?? false,
       inputMode: mode,
+      turnPatience: patience,
       language: json['language'] as String? ?? 'en-US',
       stt: json['stt'] is Map<String, dynamic>
           ? SttConfig.fromJson(json['stt'] as Map<String, dynamic>)
@@ -143,7 +157,7 @@ class VoicePreferencesNotifier extends Notifier<VoicePreferences> {
 
     return VoicePreferences(
       ttsEnabled: enabled,
-      inputMode: VoiceInputMode.tap,
+      inputMode: VoiceInputMode.handsFree,
       language: language,
       stt: const SttConfig(),
       tts: tts,
@@ -166,6 +180,11 @@ class VoicePreferencesNotifier extends Notifier<VoicePreferences> {
 
   Future<void> setInputMode(VoiceInputMode value) async {
     state = state.copyWith(inputMode: value);
+    await _save();
+  }
+
+  Future<void> setTurnPatience(VoiceTurnPatience value) async {
+    state = state.copyWith(turnPatience: value);
     await _save();
   }
 

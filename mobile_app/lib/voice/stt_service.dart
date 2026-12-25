@@ -24,6 +24,25 @@ class SttService {
   final Ref _ref;
 
   Future<String> transcribeFile(String path) async {
+    final file = File(path);
+    if (!await file.exists()) {
+      throw SttException('Recording file is missing');
+    }
+    try {
+      final bytes = await file.readAsBytes();
+      return await transcribeWav(bytes);
+    } finally {
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// Transcribes an in-memory WAV recording.
+  ///
+  /// Pass an [http.Client] to be able to abort the request (by closing the
+  /// client) when the result is no longer needed.
+  Future<String> transcribeWav(Uint8List bytes, {http.Client? client}) async {
     final prefs = _ref.read(voicePreferencesProvider);
     final config = prefs.stt;
     final provider = VoiceCatalog.provider(config.providerId);
@@ -48,11 +67,6 @@ class SttService {
       }
     }
 
-    final file = File(path);
-    if (!await file.exists()) {
-      throw SttException('Recording file is missing');
-    }
-    final bytes = await file.readAsBytes();
     if (bytes.isEmpty) {
       throw SttException('Recording is empty');
     }
@@ -64,6 +78,8 @@ class SttService {
     );
 
     final parts = <String>[];
+    final ownsClient = client == null;
+    final http.Client httpClient = client ?? http.Client();
     try {
       for (final chunk in chunks) {
         final text = provider.sttProtocol == VoiceApiProtocol.dashScopeAsr
@@ -75,6 +91,7 @@ class SttService {
                 language: prefs.language,
                 vocabulary: prefs.vocabulary,
                 extraParams: config.extraParamsJson,
+                client: httpClient,
               )
             : await _transcribeOpenAi(
                 chunk: chunk,
@@ -85,13 +102,12 @@ class SttService {
                 vocabulary: prefs.vocabulary,
                 supportsVocabularyHint: preset.supportsVocabularyHint,
                 extraParams: config.extraParamsJson,
+                client: httpClient,
               );
         if (text.trim().isNotEmpty) parts.add(text.trim());
       }
     } finally {
-      try {
-        if (await file.exists()) await file.delete();
-      } catch (_) {}
+      if (ownsClient) httpClient.close();
     }
 
     final merged = AudioChunker.mergeTranscripts(parts);
@@ -110,6 +126,7 @@ class SttService {
     required List<String> vocabulary,
     required bool supportsVocabularyHint,
     required String extraParams,
+    required http.Client client,
   }) async {
     final request = http.MultipartRequest('POST', Uri.parse(endpoint));
     if (apiKey != null && apiKey.isNotEmpty) {
@@ -137,7 +154,7 @@ class SttService {
       ),
     );
 
-    final streamed = await request.send();
+    final streamed = await client.send(request);
     final response = await http.Response.fromStream(streamed);
     if (response.statusCode != 200) {
       throw SttException(
@@ -158,6 +175,7 @@ class SttService {
     required String language,
     required List<String> vocabulary,
     required String extraParams,
+    required http.Client client,
   }) async {
     final dataUri = 'data:audio/wav;base64,${base64Encode(chunk)}';
     final messages = <Map<String, dynamic>>[];
@@ -190,7 +208,7 @@ class SttService {
       ..._parseExtraParams(extraParams),
     };
 
-    final response = await http.post(
+    final response = await client.post(
       Uri.parse(endpoint),
       headers: {
         if (apiKey != null && apiKey.isNotEmpty)

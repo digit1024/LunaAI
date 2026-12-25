@@ -22,7 +22,7 @@ const Duration kTtsRequestTimeout = Duration(seconds: 60);
 /// Long messages are split into chunks that are synthesised ahead of time and
 /// handed to a [GaplessAudioSink], which keeps one clip prepared while the
 /// previous one is still audible.
-class RemoteTtsProvider implements TtsProvider {
+class RemoteTtsProvider implements StreamingTtsProvider {
   RemoteTtsProvider(this._ref);
 
   final Ref _ref;
@@ -44,9 +44,30 @@ class RemoteTtsProvider implements TtsProvider {
       onComplete?.call();
       return;
     }
+    final stream = openStream(onComplete: onComplete);
+    stream.add(trimmed);
+    stream.close();
+    await stream.done;
+  }
 
+  @override
+  SpeechStream openStream({VoidCallback? onComplete}) {
     final generation = ++_generation;
+    final stream = _RemoteSpeechStream();
+    unawaited(_runStream(generation, stream, onComplete));
+    return stream;
+  }
+
+  Future<void> _runStream(
+    int generation,
+    _RemoteSpeechStream stream,
+    VoidCallback? onComplete,
+  ) async {
     await _cancelCurrent();
+    if (generation != _generation) {
+      stream._finish();
+      return;
+    }
     _pendingOnComplete = onComplete;
 
     final prefs = _ref.read(voicePreferencesProvider);
@@ -64,6 +85,7 @@ class RemoteTtsProvider implements TtsProvider {
     if (endpoint.isEmpty || model.isEmpty) {
       debugPrint('TTS: endpoint/model is not configured');
       _callComplete();
+      stream._finish();
       return;
     }
 
@@ -74,19 +96,13 @@ class RemoteTtsProvider implements TtsProvider {
           .getApiKey(config.providerId);
       if (apiKey == null || apiKey.trim().isEmpty) {
         debugPrint('TTS: API key is not configured');
-        _callComplete();
+        if (generation == _generation) _callComplete();
+        stream._finish();
         return;
       }
     }
-    if (generation != _generation) return;
-
-    final chunks = chunkTextForTts(
-      trimmed,
-      maxLen: preset.maxChars,
-      firstMaxLen: kDefaultTtsFirstChunkLength,
-    );
-    if (chunks.isEmpty) {
-      _callComplete();
+    if (generation != _generation) {
+      stream._finish();
       return;
     }
 
@@ -108,7 +124,7 @@ class RemoteTtsProvider implements TtsProvider {
       ),
       sink: sink,
       onChunkFailed: (index) => debugPrint(
-        'TTS: no audio for chunk ${index + 1}/${chunks.length}, skipping',
+        'TTS: no audio for chunk ${index + 1}, skipping',
       ),
     );
 
@@ -116,14 +132,31 @@ class RemoteTtsProvider implements TtsProvider {
     _sink = sink;
     _pipeline = pipeline;
 
+    final feed = TtsChunkFeed();
+    var first = true;
+    stream._attach(
+      (text) {
+        // Only the very first chunk of the utterance is kept short: it is the
+        // one the listener is waiting on.
+        feed.addAll(chunkTextForTts(
+          text,
+          maxLen: preset.maxChars,
+          firstMaxLen: first ? kDefaultTtsFirstChunkLength : null,
+        ));
+        first = false;
+      },
+      feed.close,
+    );
+
     try {
-      await pipeline.run(chunks);
+      await pipeline.runFeed(feed);
     } catch (e, st) {
       debugPrint('TTS: synthesis/playback failed: $e\n$st');
     } finally {
       await _teardown(pipeline, sink, client);
       // A newer speak()/stop() already reported completion for this session.
       if (generation == _generation) _callComplete();
+      stream._finish();
     }
   }
 
@@ -531,5 +564,57 @@ class RemoteTtsProvider implements TtsProvider {
     final trimmed = value.trim();
     if (trimmed.length <= 300) return trimmed;
     return '${trimmed.substring(0, 300)}…';
+  }
+}
+
+/// Buffers text until the provider has resolved its configuration, then
+/// forwards it to the playback feed.
+class _RemoteSpeechStream implements SpeechStream {
+  final List<String> _buffered = [];
+  final Completer<void> _done = Completer<void>();
+  void Function(String text)? _onText;
+  VoidCallback? _onClose;
+  bool _closed = false;
+  bool _finished = false;
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  void add(String text) {
+    if (_closed || _finished || text.trim().isEmpty) return;
+    final onText = _onText;
+    if (onText != null) {
+      onText(text.trim());
+    } else {
+      _buffered.add(text.trim());
+    }
+  }
+
+  @override
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _onClose?.call();
+  }
+
+  void _attach(void Function(String text) onText, VoidCallback onClose) {
+    if (_finished) return;
+    _onText = onText;
+    _onClose = onClose;
+    for (final text in _buffered) {
+      onText(text);
+    }
+    _buffered.clear();
+    if (_closed) onClose();
+  }
+
+  void _finish() {
+    if (_finished) return;
+    _finished = true;
+    _onText = null;
+    _onClose = null;
+    _buffered.clear();
+    if (!_done.isCompleted) _done.complete();
   }
 }

@@ -316,4 +316,68 @@ void main() {
       expect(TtsAudioClip(_bytes('x'), 'flac').mimeType, isNull);
     });
   });
+
+  group('TtsPlaybackPipeline.runFeed', () {
+    test('plays chunks added while earlier ones are playing', () async {
+      final synthLog = <String>[];
+      final sink = FakeSink();
+      final pipeline = TtsPlaybackPipeline(
+        synthesize: (chunk, index) async {
+          synthLog.add(chunk);
+          return _clip(chunk);
+        },
+        sink: sink,
+        retryDelay: Duration.zero,
+      );
+      final feed = TtsChunkFeed()..add('a');
+      var completed = false;
+      final run = pipeline.runFeed(feed).then((_) => completed = true);
+      await _flush();
+      expect(sink.buffered, ['buffered:a']);
+
+      // Late text is synthesised as soon as it arrives.
+      feed.add('b');
+      await _flush();
+      expect(synthLog, ['a', 'b']);
+      expect(sink.buffered, ['buffered:a', 'buffered:b']);
+
+      sink.finishOldest();
+      sink.finishOldest();
+      await _flush();
+      // Not closed yet: the pipeline keeps waiting for more text.
+      expect(completed, isFalse);
+
+      feed.add('c');
+      feed.close();
+      await _flush();
+      sink.finishOldest();
+      await run;
+      expect(sink.played, ['played:a', 'played:b', 'played:c']);
+    });
+
+    test('cancel wakes a pipeline that is waiting for text', () async {
+      final sink = FakeSink();
+      final pipeline = TtsPlaybackPipeline(
+        synthesize: (chunk, index) async => _clip(chunk),
+        sink: sink,
+        retryDelay: Duration.zero,
+      );
+      final feed = TtsChunkFeed();
+      final run = pipeline.runFeed(feed);
+      await _flush();
+      await pipeline.cancel();
+      await run.timeout(const Duration(seconds: 1));
+      expect(sink.played, isEmpty);
+    });
+
+    test('a closed empty feed completes immediately', () async {
+      final sink = FakeSink();
+      final pipeline = TtsPlaybackPipeline(
+        synthesize: (chunk, index) async => _clip(chunk),
+        sink: sink,
+      );
+      final feed = TtsChunkFeed()..close();
+      await pipeline.runFeed(feed).timeout(const Duration(seconds: 1));
+    });
+  });
 }

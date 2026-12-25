@@ -1,17 +1,18 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../application/app_state.dart';
+import '../../voice/voice_conversation.dart';
 import '../../voice/voice_models.dart';
+import 'voice_orb.dart';
 
 class VoiceModeOverlay extends StatefulWidget {
   const VoiceModeOverlay({
     super.key,
     required this.state,
     required this.inputMode,
-    required this.elapsedSeconds,
+    required this.conversation,
     required this.errorMessage,
-    required this.onStartListening,
-    required this.onStopListening,
     required this.onClose,
     required this.onRetry,
     required this.onOpenSettings,
@@ -19,10 +20,8 @@ class VoiceModeOverlay extends StatefulWidget {
 
   final VoiceModeState state;
   final VoiceInputMode inputMode;
-  final int elapsedSeconds;
+  final VoiceConversation conversation;
   final String? errorMessage;
-  final VoidCallback onStartListening;
-  final VoidCallback onStopListening;
   final VoidCallback onClose;
   final VoidCallback onRetry;
   final VoidCallback onOpenSettings;
@@ -31,39 +30,29 @@ class VoiceModeOverlay extends StatefulWidget {
   State<VoiceModeOverlay> createState() => _VoiceModeOverlayState();
 }
 
-class _VoiceModeOverlayState extends State<VoiceModeOverlay>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse;
+class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
   bool _pointerDown = false;
+  DateTime? _pressedAt;
+  bool _holdEngaged = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..repeat(reverse: true);
-  }
+  VoiceConversation get _voice => widget.conversation;
+
+  static const Duration _holdThreshold = Duration(milliseconds: 280);
 
   @override
   void didUpdateWidget(VoiceModeOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Hold mode: the mic opened but the finger is already gone.
     if (widget.inputMode == VoiceInputMode.hold &&
         widget.state == VoiceModeState.listening &&
         oldWidget.state != VoiceModeState.listening &&
         !_pointerDown) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.state == VoiceModeState.listening) {
-          widget.onStopListening();
+          _voice.finishListening();
         }
       });
     }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
   }
 
   bool get _canStart =>
@@ -71,126 +60,128 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay>
       widget.state == VoiceModeState.speaking ||
       widget.state == VoiceModeState.error;
 
-  bool get _canStop => widget.state == VoiceModeState.listening;
-
-  void _handleTap() {
-    if (widget.inputMode != VoiceInputMode.tap) return;
-    if (_canStart) {
-      widget.onStartListening();
-    } else if (_canStop) {
-      widget.onStopListening();
-    }
-  }
-
-  void _handlePointerDown(PointerDownEvent _) {
+  void _onPointerDown(PointerDownEvent _) {
     _pointerDown = true;
-    if (widget.inputMode == VoiceInputMode.hold && _canStart) {
-      widget.onStartListening();
+    _pressedAt = DateTime.now();
+    _holdEngaged = false;
+    switch (widget.inputMode) {
+      case VoiceInputMode.hold:
+        if (_canStart) _voice.beginListening();
+      case VoiceInputMode.handsFree:
+        if (widget.state == VoiceModeState.listening) {
+          // Becomes a hold if the finger stays down.
+          Future<void>.delayed(_holdThreshold, () {
+            if (!mounted || !_pointerDown) return;
+            if (widget.state != VoiceModeState.listening) return;
+            _holdEngaged = true;
+            _voice.setHold(true);
+          });
+        }
+      case VoiceInputMode.tap:
+        break;
     }
   }
 
-  void _handlePointerUp(PointerUpEvent _) {
+  void _onPointerUp(PointerEvent event) {
+    final wasDown = _pointerDown;
     _pointerDown = false;
-    if (widget.inputMode == VoiceInputMode.hold && _canStop) {
-      widget.onStopListening();
-    }
-  }
+    if (!wasDown) return;
+    final pressed = _pressedAt;
+    final quick = pressed != null &&
+        DateTime.now().difference(pressed) < _holdThreshold;
+    final cancelled = event is PointerCancelEvent;
 
-  void _handlePointerCancel(PointerCancelEvent _) {
-    _pointerDown = false;
-    if (widget.inputMode == VoiceInputMode.hold && _canStop) {
-      widget.onStopListening();
+    switch (widget.inputMode) {
+      case VoiceInputMode.hold:
+        if (widget.state == VoiceModeState.listening) {
+          _voice.finishListening();
+        }
+      case VoiceInputMode.tap:
+        if (cancelled) return;
+        if (_canStart) {
+          _voice.beginListening();
+        } else if (widget.state == VoiceModeState.listening) {
+          _voice.finishListening();
+        }
+      case VoiceInputMode.handsFree:
+        if (_holdEngaged) {
+          _holdEngaged = false;
+          _voice.setHold(false);
+          return;
+        }
+        if (cancelled || !quick) return;
+        switch (widget.state) {
+          case VoiceModeState.listening:
+            _voice.finishListening();
+          case VoiceModeState.speaking:
+          case VoiceModeState.thinking:
+            _voice.interrupt();
+          case VoiceModeState.idle:
+          case VoiceModeState.error:
+            _voice.beginListening();
+          case VoiceModeState.transcribing:
+            break;
+        }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = _colorsFor(widget.state);
-    final hint = _hintText();
-    final seconds = widget.elapsedSeconds;
-    final timer = seconds > 0
-        ? '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}'
-        : null;
-
+    final palette = voiceOrbPalette(widget.state);
     return Material(
       color: Colors.transparent,
       child: Stack(
         fit: StackFit.expand,
         children: [
           AnimatedContainer(
-            duration: const Duration(milliseconds: 400),
+            duration: const Duration(milliseconds: 700),
+            curve: Curves.easeOut,
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+              gradient: RadialGradient(
+                center: const Alignment(0, -0.1),
+                radius: 1.1,
                 colors: [
-                  colors.$1.withValues(alpha: 0.92),
-                  colors.$2.withValues(alpha: 0.96),
+                  Color.lerp(palette.$1, Colors.black, 0.72)!,
+                  Color.lerp(palette.$2, Colors.black, 0.88)!,
                   Colors.black,
                 ],
+                stops: const [0.0, 0.55, 1.0],
               ),
             ),
           ),
-          Positioned(
-            top: 48,
-            right: 16,
-            child: IconButton(
-              icon: const Icon(Icons.close, size: 32),
-              color: Colors.white70,
-              onPressed: widget.onClose,
-            ),
-          ),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.state == VoiceModeState.error) ...[
-                    _ErrorPanel(
-                      message: widget.errorMessage ?? 'Voice mode failed',
-                      onRetry: widget.onRetry,
-                      onOpenSettings: widget.onOpenSettings,
+          SafeArea(
+            child: Column(
+              children: [
+                Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4, right: 8),
+                    child: IconButton(
+                      icon: const Icon(Icons.close, size: 30),
+                      color: Colors.white70,
+                      tooltip: 'Leave voice mode',
+                      onPressed: widget.onClose,
                     ),
-                  ] else ...[
-                    Listener(
-                      onPointerDown: _handlePointerDown,
-                      onPointerUp: _handlePointerUp,
-                      onPointerCancel: _handlePointerCancel,
-                      child: GestureDetector(
-                        onTap: _handleTap,
-                        child: _buildCenterButton(colors.$3),
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: Text(
-                        hint,
-                        key: ValueKey('hint_${widget.state}'),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w300,
-                          letterSpacing: 0.6,
-                        ),
-                      ),
-                    ),
-                    if (timer != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        timer,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 14,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ],
-                ],
-              ),
+                  ),
+                ),
+                _UserTranscript(listenable: _voice.userTranscript),
+                Expanded(
+                  child: widget.state == VoiceModeState.error
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 32),
+                            child: _ErrorPanel(
+                              message:
+                                  widget.errorMessage ?? 'Voice mode failed',
+                              onRetry: widget.onRetry,
+                              onOpenSettings: widget.onOpenSettings,
+                            ),
+                          ),
+                        )
+                      : _buildCenter(),
+                ),
+                _Footer(hint: _footerHint()),
+              ],
             ),
           ),
         ],
@@ -198,94 +189,238 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay>
     );
   }
 
-  Widget _buildCenterButton(Color accent) {
-    final state = widget.state;
-    if (state == VoiceModeState.transcribing ||
-        state == VoiceModeState.thinking) {
-      return SizedBox(
-        width: 160,
-        height: 160,
-        child: Center(
-          child: CircularProgressIndicator(color: accent, strokeWidth: 4),
-        ),
-      );
-    }
-
-    final listening = state == VoiceModeState.listening;
-    final speaking = state == VoiceModeState.speaking;
-    final icon = listening
-        ? Icons.mic
-        : speaking
-            ? Icons.volume_up
-            : Icons.mic_none;
-
-    return AnimatedBuilder(
-      animation: _pulse,
-      builder: (context, child) {
-        final scale = listening
-            ? 1.0 + _pulse.value * 0.06
-            : speaking
-                ? 1.0 + _pulse.value * 0.09
-                : 1.0;
-        return Transform.scale(scale: scale, child: child);
-      },
-      child: Container(
-        width: 160,
-        height: 160,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: accent.withValues(alpha: listening ? 0.22 : 0.14),
-          border: Border.all(color: accent.withValues(alpha: 0.8), width: 3),
-          boxShadow: [
-            BoxShadow(
-              color: accent.withValues(alpha: 0.3),
-              blurRadius: 24,
-              spreadRadius: 6,
+  Widget _buildCenter() {
+    return ListenableBuilder(
+      listenable: Listenable.merge(
+        [_voice.activity, _voice.hearingSpeech, _voice.holding],
+      ),
+      builder: (context, _) {
+        final activity = _voice.activity.value;
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _onPointerDown,
+              onPointerUp: _onPointerUp,
+              onPointerCancel: _onPointerUp,
+              child: Semantics(
+                button: true,
+                label: _statusText(activity),
+                child: VoiceOrb(
+                  state: widget.state,
+                  level: _voice.level,
+                  hearingSpeech: _voice.hearingSpeech,
+                  holding: _voice.holding,
+                  working: activity != null,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child: Text(
+                _statusText(activity),
+                key: ValueKey('${widget.state}_$activity'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w300,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            _Elapsed(listenable: _voice.elapsedSeconds, state: widget.state),
+            const SizedBox(height: 18),
+            _Caption(
+              listenable: _voice.caption,
+              visible: widget.state == VoiceModeState.speaking,
             ),
           ],
-        ),
-        child: Icon(icon, color: accent, size: 78),
-      ),
+        );
+      },
     );
   }
 
-  String _hintText() {
+  String _statusText(String? activity) {
+    if (activity != null &&
+        (widget.state == VoiceModeState.thinking ||
+            widget.state == VoiceModeState.speaking)) {
+      return '$activity…';
+    }
     switch (widget.state) {
       case VoiceModeState.idle:
-        return widget.inputMode == VoiceInputMode.hold
-            ? 'Hold to speak'
-            : 'Tap to speak';
+        return switch (widget.inputMode) {
+          VoiceInputMode.handsFree => 'Tap to talk',
+          VoiceInputMode.tap => 'Tap to speak',
+          VoiceInputMode.hold => 'Hold to speak',
+        };
       case VoiceModeState.listening:
-        return widget.inputMode == VoiceInputMode.hold
-            ? 'Listening… release to send'
-            : 'Listening… tap to stop';
+        if (_voice.holding.value) return 'Holding… release when done';
+        return _voice.hearingSpeech.value ? 'Listening…' : 'Go ahead, I\'m listening';
       case VoiceModeState.transcribing:
-        return 'Transcribing…';
+        return 'Got it…';
       case VoiceModeState.thinking:
         return 'Thinking…';
       case VoiceModeState.speaking:
-        return widget.inputMode == VoiceInputMode.hold
-            ? 'Speaking… hold to interrupt'
-            : 'Speaking… tap to interrupt';
+        return 'Speaking';
       case VoiceModeState.error:
         return 'Voice mode error';
     }
   }
 
-  (Color, Color, Color) _colorsFor(VoiceModeState state) {
-    switch (state) {
-      case VoiceModeState.listening:
-      case VoiceModeState.transcribing:
-        return (const Color(0xFF0D47A1), const Color(0xFF1A237E), Colors.red);
-      case VoiceModeState.thinking:
-        return (const Color(0xFF4A148C), const Color(0xFF1A0533), Colors.blue);
-      case VoiceModeState.speaking:
-        return (const Color(0xFF1B5E20), const Color(0xFF003300), Colors.greenAccent);
-      case VoiceModeState.error:
-        return (const Color(0xFF4E0000), const Color(0xFF1A0000), Colors.redAccent);
-      case VoiceModeState.idle:
-        return (const Color(0xFF1A237E), const Color(0xFF0D47A1), Colors.lightBlueAccent);
+  String _footerHint() {
+    switch (widget.inputMode) {
+      case VoiceInputMode.handsFree:
+        return switch (widget.state) {
+          VoiceModeState.listening =>
+            'Pause to send · tap to send now · hold to keep talking',
+          VoiceModeState.speaking ||
+          VoiceModeState.thinking =>
+            'Tap the orb to interrupt',
+          _ => '',
+        };
+      case VoiceInputMode.tap:
+        return switch (widget.state) {
+          VoiceModeState.listening => 'Tap to stop',
+          VoiceModeState.speaking => 'Tap to interrupt',
+          _ => '',
+        };
+      case VoiceInputMode.hold:
+        return switch (widget.state) {
+          VoiceModeState.listening => 'Release to send',
+          VoiceModeState.speaking => 'Hold to interrupt',
+          _ => '',
+        };
     }
+  }
+}
+
+class _UserTranscript extends StatelessWidget {
+  const _UserTranscript({required this.listenable});
+
+  final ValueListenable<String?> listenable;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<String?>(
+      valueListenable: listenable,
+      builder: (context, text, _) {
+        return AnimatedOpacity(
+          duration: const Duration(milliseconds: 300),
+          opacity: text == null ? 0 : 1,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(32, 8, 32, 0),
+            child: Text(
+              text == null ? '' : '“$text”',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white60,
+                fontSize: 15,
+                fontStyle: FontStyle.italic,
+                height: 1.35,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Caption extends StatelessWidget {
+  const _Caption({required this.listenable, required this.visible});
+
+  final ValueListenable<String?> listenable;
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 72,
+      child: ValueListenableBuilder<String?>(
+        valueListenable: listenable,
+        builder: (context, text, _) {
+          return AnimatedSwitcher(
+            duration: const Duration(milliseconds: 350),
+            child: !visible || text == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    key: ValueKey(text),
+                    padding: const EdgeInsets.symmetric(horizontal: 36),
+                    child: Text(
+                      text,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 15,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Elapsed extends StatelessWidget {
+  const _Elapsed({required this.listenable, required this.state});
+
+  final ValueListenable<int> listenable;
+  final VoiceModeState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 18,
+      child: ValueListenableBuilder<int>(
+        valueListenable: listenable,
+        builder: (context, seconds, _) {
+          // Only worth showing for long dictation.
+          if (state != VoiceModeState.listening || seconds < 10) {
+            return const SizedBox.shrink();
+          }
+          return Text(
+            '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
+            style: const TextStyle(
+              color: Colors.white54,
+              fontSize: 13,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Footer extends StatelessWidget {
+  const _Footer({required this.hint});
+
+  final String hint;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 250),
+        child: Text(
+          hint,
+          key: ValueKey(hint),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white38, fontSize: 13),
+        ),
+      ),
+    );
   }
 }
 

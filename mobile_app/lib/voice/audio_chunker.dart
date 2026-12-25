@@ -65,6 +65,28 @@ class AudioChunker {
     return words.join(' ');
   }
 
+  /// Wraps raw little-endian PCM16 samples in a WAV container.
+  static Uint8List pcm16ToWav(
+    Uint8List pcm, {
+    int sampleRate = 16000,
+    int channels = 1,
+  }) {
+    final blockAlign = channels * 2;
+    return _buildWav(
+      _WavInfo(
+        audioFormat: 1,
+        channels: channels,
+        sampleRate: sampleRate,
+        byteRate: sampleRate * blockAlign,
+        blockAlign: blockAlign,
+        bitsPerSample: 16,
+        dataOffset: 44,
+        dataSize: pcm.length,
+      ),
+      pcm,
+    );
+  }
+
   static Uint8List _buildWav(_WavInfo info, List<int> data) {
     final dataSize = data.length;
     final header = Uint8List(44);

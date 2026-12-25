@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/tts_provider_resolver.dart';
 import '../../voice/stt_service.dart';
+import '../../voice/turn_detector.dart';
 import '../../voice/voice_catalog.dart';
 import '../../voice/voice_models.dart';
 import '../../voice/voice_preferences.dart';
@@ -217,6 +218,11 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
           SegmentedButton<VoiceInputMode>(
             segments: const [
               ButtonSegment(
+                value: VoiceInputMode.handsFree,
+                label: Text('Hands-free'),
+                icon: Icon(Icons.graphic_eq),
+              ),
+              ButtonSegment(
                 value: VoiceInputMode.tap,
                 label: Text('Tap'),
                 icon: Icon(Icons.touch_app),
@@ -234,11 +240,50 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            prefs.inputMode == VoiceInputMode.tap
-                ? 'Tap the microphone to start, tap again to stop.'
-                : 'Press and hold the microphone; release to transcribe.',
+            switch (prefs.inputMode) {
+              VoiceInputMode.handsFree =>
+                'Just talk. Luna replies when you pause and listens again '
+                    'after answering. Press and hold the orb to keep talking '
+                    'through a long pause; tap it to send right away.',
+              VoiceInputMode.tap =>
+                'Tap the microphone to start, tap again to stop.',
+              VoiceInputMode.hold =>
+                'Press and hold the microphone; release to transcribe.',
+            },
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (prefs.inputMode == VoiceInputMode.handsFree) ...[
+            const SizedBox(height: 16),
+            Text('Pause before replying',
+                style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 8),
+            SegmentedButton<VoiceTurnPatience>(
+              segments: const [
+                ButtonSegment(
+                  value: VoiceTurnPatience.quick,
+                  label: Text('Short'),
+                ),
+                ButtonSegment(
+                  value: VoiceTurnPatience.balanced,
+                  label: Text('Normal'),
+                ),
+                ButtonSegment(
+                  value: VoiceTurnPatience.relaxed,
+                  label: Text('Long'),
+                ),
+              ],
+              selected: {prefs.turnPatience},
+              onSelectionChanged: (selected) {
+                notifier.setTurnPatience(selected.first);
+              },
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Luna waits longer when your sentence sounds unfinished '
+              '("…and", "so…"). Choose Long if it still cuts you off.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             value: currentLanguage,

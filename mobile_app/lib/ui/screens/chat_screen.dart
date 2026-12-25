@@ -26,7 +26,8 @@ import '../../voice/stt_service.dart';
 import '../../voice/tts_readiness.dart';
 import '../../voice/voice_catalog.dart';
 import '../../voice/voice_preferences.dart';
-import '../../voice/voice_recorder.dart';
+import '../../voice/voice_conversation.dart';
+import '../../voice/voice_models.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/typing_bubble.dart';
 import '../widgets/voice_mode_overlay.dart';
@@ -72,11 +73,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// when the list actually grows (a new bubble/streaming delta), not on
   /// every rebuild.
   int _lastObservedMessageCount = 0;
-  late final VoiceRecorderService _recorder;
-  Timer? _voiceTimer;
-  DateTime? _listeningStartedAt;
-  int _elapsedSeconds = 0;
-  bool _voiceStarting = false;
+  late final VoiceConversation _voice;
 
   @override
   void initState() {
@@ -110,30 +107,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _streamingSubscription = ref.listenManual<bool>(
       streamingProvider,
       (previous, next) {
+        final voiceActive = ref.read(appControllerProvider).isVoiceModeActive;
         if (next) {
           if (previous != true) {
-            _startTypingFeedback();
+            // Voice mode has its own earcons and speaks the reply itself.
+            if (voiceActive) {
+              _voice.onStreamingStarted();
+            } else {
+              _startTypingFeedback();
+            }
             _beginStreamingTurn(ref.read(appControllerProvider));
           }
         } else if (previous == true) {
-          _stopTypingFeedback(playCompletion: true);
           final state = ref.read(appControllerProvider);
-          _finishStreamingTurn(state);
-          if (state.isVoiceModeActive &&
-              state.voiceModeState == VoiceModeState.thinking) {
-            // TTS (if configured) starts synchronously when the assistant
-            // message completes. If we are still thinking shortly after,
-            // no speech is going to play.
-            Future<void>.delayed(const Duration(milliseconds: 700), () {
-              if (!mounted) return;
-              final current = ref.read(appControllerProvider);
-              if (current.isVoiceModeActive &&
-                  current.voiceModeState == VoiceModeState.thinking) {
-                ref
-                    .read(appControllerProvider.notifier)
-                    .setVoiceModeState(VoiceModeState.idle);
-              }
-            });
+          if (voiceActive) {
+            _stopTypingFeedback();
+            _messageIdsAtStreamingStart = null;
+            _streamingConversationId = null;
+            _voice.onTurnFinished(state.chatMessages);
+          } else {
+            _stopTypingFeedback(playCompletion: true);
+            _finishStreamingTurn(state);
           }
         }
       },
@@ -157,6 +151,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               message.toolCallId != null &&
               !_completedToolIds.contains(message.toolCallId!)) {
             _completedToolIds.add(message.toolCallId!);
+            // Voice mode plays its own per-tool earcons.
+            if (ref.read(appControllerProvider).isVoiceModeActive) continue;
             _toolPlayer.stop();
             unawaited(_toolPlayer.play(AssetSource('audio/tool.mp3')));
           }
@@ -179,10 +175,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           return;
         }
         _handleNewAssistantMessages(previous, next);
+        if (ref.read(appControllerProvider).isVoiceModeActive) {
+          _voice.onMessages(next);
+        }
       },
     );
 
-    _recorder = VoiceRecorderService();
+    final controller = ref.read(appControllerProvider.notifier);
+    _voice = VoiceConversation(
+      readState: () => ref.read(appControllerProvider),
+      readPrefs: () => ref.read(voicePreferencesProvider),
+      setMode: controller.setVoiceModeState,
+      setError: controller.setVoiceModeError,
+      sendPrompt: controller.sendPrompt,
+      stopStreaming: () => controller.stopStreaming(
+        conversationId: ref.read(appControllerProvider).activeConversation?.id,
+      ),
+      tts: () => ref.read(ttsProviderResolver),
+      stt: ref.read(sttServiceProvider),
+    );
+    unawaited(_voice.init());
 
     // Listen for voice mode changes
     _voiceModeSubscription = ref.listenManual<bool>(
@@ -210,8 +222,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
-    _voiceTimer?.cancel();
-    _voiceTimer = null;
     _voiceModeSubscription.close();
     ref.read(appControllerProvider.notifier).stopVoiceMode();
     _streamingSubscription.close();
@@ -222,7 +232,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _sentPlayer.dispose();
     _toolPlayer.dispose();
     _bublePlayer.dispose();
-    _recorder.dispose();
+    unawaited(_voice.dispose());
     _controller.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -405,34 +415,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _playTtsForMessage(ChatMessage message) async {
+    // Voice mode speaks replies through VoiceConversation while they stream.
+    if (ref.read(appControllerProvider).isVoiceModeActive) return;
     final cleanText = prepareMessageForTts(message.content);
-    final state = ref.read(appControllerProvider);
-    if (cleanText.trim().isEmpty) {
-      if (state.isVoiceModeActive) {
-        ref
-            .read(appControllerProvider.notifier)
-            .setVoiceModeState(VoiceModeState.idle);
-      }
-      return;
-    }
+    if (cleanText.trim().isEmpty) return;
 
     final ttsProvider = ref.read(ttsProviderResolver);
     await ttsProvider.stop();
-
-    if (!state.isVoiceModeActive) {
-      await ttsProvider.speak(cleanText);
-      return;
-    }
-
-    final controller = ref.read(appControllerProvider.notifier);
-    controller.setVoiceModeState(VoiceModeState.speaking);
-    await ttsProvider.speak(cleanText, onComplete: () {
-      final current = ref.read(appControllerProvider);
-      if (!current.isVoiceModeActive) return;
-      if (current.voiceModeState == VoiceModeState.speaking) {
-        controller.setVoiceModeState(VoiceModeState.idle);
-      }
-    });
+    await ttsProvider.speak(cleanText);
   }
 
   /// Gates the voice loop on a working TTS provider: it answers out loud, so
@@ -515,105 +505,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (isMobile) {
       await WakelockPlus.enable();
     }
-    ref
-        .read(appControllerProvider.notifier)
-        .setVoiceModeState(VoiceModeState.idle);
+    await _voice.start();
   }
 
   Future<void> _exitVoiceMode() async {
-    _voiceTimer?.cancel();
-    _voiceTimer = null;
-    _listeningStartedAt = null;
-    if (mounted) setState(() => _elapsedSeconds = 0);
-    await _recorder.cancel();
-    await ref.read(ttsProviderResolver).stop();
+    await _voice.stop();
     if (isMobile) {
       await WakelockPlus.disable();
     }
   }
 
-  Future<void> _beginListening() async {
-    final current = ref.read(appControllerProvider);
-    if (!current.isVoiceModeActive || _voiceStarting) return;
-    if (current.voiceModeState == VoiceModeState.listening) return;
-
-    _voiceStarting = true;
-    final controller = ref.read(appControllerProvider.notifier);
-    try {
-      await ref.read(ttsProviderResolver).stop();
-      await _recorder.start();
-      _listeningStartedAt = DateTime.now();
-      if (mounted) setState(() => _elapsedSeconds = 0);
-      controller.setVoiceModeState(VoiceModeState.listening);
-      _voiceTimer?.cancel();
-      _voiceTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        if (!mounted) return;
-        final started = _listeningStartedAt;
-        if (started == null) return;
-        final seconds = DateTime.now().difference(started).inSeconds;
-        setState(() => _elapsedSeconds = seconds);
-        if (seconds >= 180) {
-          timer.cancel();
-          unawaited(_finishListening());
-        }
-      });
-    } on VoiceRecorderException catch (e) {
-      controller.setVoiceModeError(e.message);
-    } catch (e) {
-      controller.setVoiceModeError('Could not start listening: $e');
-    } finally {
-      _voiceStarting = false;
-    }
-  }
-
-  Future<void> _finishListening() async {
-    final current = ref.read(appControllerProvider);
-    if (!current.isVoiceModeActive ||
-        current.voiceModeState != VoiceModeState.listening) {
-      return;
-    }
-
-    _voiceTimer?.cancel();
-    _voiceTimer = null;
-    final started = _listeningStartedAt;
-    final duration = started == null
-        ? Duration.zero
-        : DateTime.now().difference(started);
-    _listeningStartedAt = null;
-    if (mounted) setState(() => _elapsedSeconds = 0);
-
-    final path = await _recorder.stop();
-    final controller = ref.read(appControllerProvider.notifier);
-
-    if (path == null || duration < const Duration(milliseconds: 400)) {
-      if (path != null) {
-        try {
-          await File(path).delete();
-        } catch (_) {}
-      }
-      controller.setVoiceModeState(VoiceModeState.idle);
-      return;
-    }
-
-    controller.setVoiceModeState(VoiceModeState.transcribing);
-    try {
-      final text = await ref.read(sttServiceProvider).transcribeFile(path);
-      if (!ref.read(appControllerProvider).isVoiceModeActive) return;
-      final trimmed = text.trim();
-      if (trimmed.isEmpty) {
-        controller.setVoiceModeError('No speech detected. Try again.');
-        return;
-      }
-      controller.setVoiceModeState(VoiceModeState.thinking);
-      controller.sendPrompt(trimmed);
-    } on SttException catch (e) {
-      controller.setVoiceModeError(e.message);
-    } catch (e) {
-      controller.setVoiceModeError('Transcription failed: $e');
-    }
-  }
-
   void _retryVoiceMode() {
+    if (ref.read(voicePreferencesProvider).inputMode ==
+        VoiceInputMode.handsFree) {
+      unawaited(_voice.beginListening());
+      return;
+    }
     ref
         .read(appControllerProvider.notifier)
         .setVoiceModeState(VoiceModeState.idle);
@@ -859,10 +766,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 VoiceModeOverlay(
                   state: state.voiceModeState,
                   inputMode: ref.watch(voicePreferencesProvider).inputMode,
-                  elapsedSeconds: _elapsedSeconds,
+                  conversation: _voice,
                   errorMessage: state.voiceModeError,
-                  onStartListening: _beginListening,
-                  onStopListening: _finishListening,
                   onClose: controller.stopVoiceMode,
                   onRetry: _retryVoiceMode,
                   onOpenSettings: _openVoiceSettings,

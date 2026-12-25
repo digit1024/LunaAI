@@ -1,4 +1,8 @@
-enum VoiceInputMode { tap, hold }
+/// How a voice turn starts and ends.
+///
+/// [handsFree] listens automatically and ends the turn when you stop talking;
+/// [tap] and [hold] are manual.
+enum VoiceInputMode { handsFree, tap, hold }
 
 enum VoiceApiProtocol {
   openAiSpeech,

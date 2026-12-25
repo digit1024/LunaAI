@@ -23,6 +23,51 @@ class TtsSynthesisFailure implements Exception {
   String toString() => 'TtsSynthesisFailure($message, retryable: $retryable)';
 }
 
+/// An append-only list of text chunks consumed by [TtsPlaybackPipeline.runFeed].
+///
+/// The producer [add]s chunks as they become available and [close]s the feed
+/// once no more will come; the pipeline finishes after the last chunk plays.
+class TtsChunkFeed {
+  final List<String> _chunks = [];
+  bool _closed = false;
+  Completer<void>? _waiter;
+  VoidCallback? _onAdded;
+
+  int get length => _chunks.length;
+  bool get isClosed => _closed;
+  String operator [](int index) => _chunks[index];
+
+  void add(String chunk) {
+    if (_closed) return;
+    if (chunk.trim().isEmpty) return;
+    _chunks.add(chunk);
+    _onAdded?.call();
+    _wake();
+  }
+
+  void addAll(Iterable<String> chunks) {
+    for (final chunk in chunks) {
+      add(chunk);
+    }
+  }
+
+  void close() {
+    _closed = true;
+    _wake();
+  }
+
+  Future<void> _waitForMore() {
+    final waiter = _waiter ??= Completer<void>();
+    return waiter.future;
+  }
+
+  void _wake() {
+    final waiter = _waiter;
+    _waiter = null;
+    if (waiter != null && !waiter.isCompleted) waiter.complete();
+  }
+}
+
 /// Feeds a [TtsAudioSink] from a [TtsSynthesizer] while keeping synthesis of
 /// the next chunks in flight, so playback never waits on the network.
 ///
@@ -61,37 +106,62 @@ class TtsPlaybackPipeline {
   /// has finished playing.
   Future<void> run(List<String> chunks) async {
     if (chunks.isEmpty) return;
+    final feed = TtsChunkFeed()..addAll(chunks);
+    feed.close();
+    await runFeed(feed);
+  }
+
+  /// Like [run], but chunks may still be appended to [feed] while earlier ones
+  /// are playing. Returns once [feed] is closed and everything has played.
+  ///
+  /// Synthesis of a chunk added while the pipeline waits starts immediately,
+  /// so text that arrives in pieces (a streaming reply) plays without the
+  /// per-utterance setup gap of separate [run] calls.
+  Future<void> runFeed(TtsChunkFeed feed) async {
+    _feed = feed;
+    var position = 0;
+    feed._onAdded = () => _ensureRequested(feed, position);
     try {
-      for (var i = 0; i < chunks.length; i++) {
-        if (_cancelled) break;
-        _ensureRequested(chunks, i);
-        final clip = await _inflight[i];
+      while (!_cancelled) {
+        while (position >= feed.length && !feed.isClosed && !_cancelled) {
+          await feed._waitForMore();
+        }
+        if (_cancelled || position >= feed.length) break;
+        _ensureRequested(feed, position);
+        final clip = await _inflight[position];
         if (_cancelled) break;
         if (clip == null) {
-          onChunkFailed?.call(i);
-          continue;
+          onChunkFailed?.call(position);
+        } else {
+          await _sink.add(clip);
         }
-        await _sink.add(clip);
+        position++;
       }
       if (!_cancelled) {
         await _sink.drain();
       }
     } finally {
+      feed._onAdded = null;
+      _feed = null;
       _inflight.clear();
     }
   }
 
+  TtsChunkFeed? _feed;
+
   /// Aborts synthesis, stops playback and releases the sink's buffers.
   Future<void> cancel() async {
     _cancelled = true;
+    _feed?._wake();
     await _sink.stop();
   }
 
-  void _ensureRequested(List<String> chunks, int from) {
-    if (_cancelled) return;
-    final last = math.min(from + prefetchDepth, chunks.length - 1);
+  void _ensureRequested(TtsChunkFeed feed, int from) {
+    if (_cancelled || feed.length == 0) return;
+    final last = math.min(from + prefetchDepth, feed.length - 1);
     for (var i = from; i <= last; i++) {
-      _inflight.putIfAbsent(i, () => _fetch(chunks[i], i));
+      final chunk = feed[i];
+      _inflight.putIfAbsent(i, () => _fetch(chunk, i));
     }
   }
 
