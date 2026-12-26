@@ -12,6 +12,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/ws/ws_dto.dart';
 import '../../services/tts_provider_resolver.dart';
 import '../../tts/message_speech.dart';
+import 'bubble_colors.dart';
 
 /// Slide direction for bubble animations
 enum SlideDirection { left, right, center }
@@ -185,7 +186,7 @@ class _UserBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final maxWidth = MediaQuery.of(context).size.width * 0.7;
-    final colorScheme = Theme.of(context).colorScheme;
+    final colors = BubbleColors.user(Theme.of(context).colorScheme);
 
     return Align(
       alignment: Alignment.centerRight,
@@ -196,7 +197,7 @@ class _UserBubble extends StatelessWidget {
           child: Container(
             margin: const EdgeInsets.symmetric(vertical: 6),
             decoration: BoxDecoration(
-              color: colorScheme.primaryContainer,
+              color: colors.background,
               borderRadius: BorderRadius.only(
                 topLeft: const Radius.circular(18),
                 topRight: const Radius.circular(18),
@@ -211,7 +212,10 @@ class _UserBubble extends StatelessWidget {
                 children: [
                   SelectableText(
                     message.content,
-                    style: Theme.of(context).textTheme.bodyMedium,
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(color: colors.text),
                   ),
                   if (message.attachments.isNotEmpty) ...[
                     const SizedBox(height: 6),
@@ -225,7 +229,7 @@ class _UserBubble extends StatelessWidget {
                       Text(
                         _formatTimestamp(message.timestamp),
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
+                              color: colors.muted,
                             ),
                       ),
                       if (onRetry != null) ...[
@@ -234,6 +238,7 @@ class _UserBubble extends StatelessWidget {
                           icon: const Icon(Icons.refresh, size: 16),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
+                          color: colors.muted,
                           tooltip: 'Retry from here',
                           onPressed: onRetry,
                         ),
@@ -267,7 +272,7 @@ class _AssistantBubble extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final maxWidth = MediaQuery.of(context).size.width * 0.85;
-    final colorScheme = Theme.of(context).colorScheme;
+    final colors = BubbleColors.assistant(Theme.of(context).colorScheme);
     final staticToken = ref.watch(appControllerProvider.select((s) => s.staticToken));
     final serverConfig = ref.watch(serverConfigProvider);
 
@@ -289,7 +294,7 @@ class _AssistantBubble extends ConsumerWidget {
               bottom: isNextAssistant ? 0 : 6,
             ),
             decoration: BoxDecoration(
-            color: colorScheme.secondaryContainer,
+              color: colors.background,
               borderRadius: BorderRadius.only(
                 topLeft: Radius.circular(topLeftRadius),
                 topRight: Radius.circular(topRightRadius),
@@ -311,6 +316,7 @@ class _AssistantBubble extends ConsumerWidget {
                       label: '💭 Thinking',
                       payload: message.reasoningContent!,
                       initiallyExpanded: false,
+                      colors: colors,
                     ),
                     if (message.content.isNotEmpty) const SizedBox(height: 8),
                   ],
@@ -318,14 +324,17 @@ class _AssistantBubble extends ConsumerWidget {
                     if (message.isStreaming)
                       SelectableText(
                         message.content,
-                        style: Theme.of(context).textTheme.bodyMedium,
+                        style: Theme.of(context)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(color: colors.text),
                       )
                     else
                       MarkdownBody(
                         data: message.content,
                         shrinkWrap: true,
-                        styleSheet: MarkdownStyleSheet(
-                          p: Theme.of(context).textTheme.bodyMedium,
+                        styleSheet: colors.markdownStyle(
+                          Theme.of(context).textTheme,
                         ),
                         imageBuilder: (uri, title, alt) => _buildMarkdownImage(
                           context,
@@ -346,7 +355,7 @@ class _AssistantBubble extends ConsumerWidget {
                         Text(
                           _formatTimestamp(message.timestamp),
                           style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
+                                color: colors.muted,
                               ),
                         ),
                         const SizedBox(width: 8),
@@ -354,6 +363,7 @@ class _AssistantBubble extends ConsumerWidget {
                           icon: const Icon(Icons.copy, size: 16),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
+                          color: colors.muted,
                           tooltip: 'Copy message',
                           onPressed: () => _copyToClipboard(context, message.content),
                         ),
@@ -361,6 +371,7 @@ class _AssistantBubble extends ConsumerWidget {
                           const SizedBox(width: 4),
                           _TtsPlayButton(
                             text: message.content,
+                            color: colors.accent,
                             ref: ref,
                           ),
                         ],
@@ -384,10 +395,12 @@ class _TtsPlayButton extends ConsumerStatefulWidget {
   const _TtsPlayButton({
     required this.text,
     required this.ref,
+    required this.color,
   });
 
   final String text;
   final WidgetRef ref;
+  final Color color;
 
   @override
   ConsumerState<_TtsPlayButton> createState() => _TtsPlayButtonState();
@@ -417,13 +430,12 @@ class _TtsPlayButtonState extends ConsumerState<_TtsPlayButton> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return IconButton(
       icon: Icon(_isPlaying ? Icons.stop : Icons.play_arrow),
       iconSize: 18,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(),
-      color: colorScheme.primary,
+      color: widget.color,
       tooltip: _isPlaying ? 'Stop reading' : 'Read aloud',
       onPressed: _toggleTts,
     );
@@ -531,7 +543,7 @@ class _ToolRequestBubbleState extends State<_ToolRequestBubble> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainerHighest.withOpacity(0.4),
+                      color: colorScheme.surfaceContainerLowest,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: SelectableText(
@@ -741,7 +753,7 @@ class _ToolResultBubbleState extends State<_ToolResultBubble> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainerHighest.withOpacity(0.4),
+                      color: colorScheme.surfaceContainerLowest,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: SelectableText(
@@ -768,11 +780,15 @@ class _CollapsiblePayload extends StatelessWidget {
     required this.label,
     required this.payload,
     this.initiallyExpanded = false,
+    this.colors,
   });
 
   final IconData icon;
   final String label;
   final String payload;
+
+  /// Set when shown inside a filled bubble; plain surface colours otherwise.
+  final BubbleColors? colors;
   final bool initiallyExpanded;
 
   @override
@@ -786,10 +802,15 @@ class _CollapsiblePayload extends StatelessWidget {
 
     return Theme(
       data: tileTheme,
-      child: Container(
-        decoration: BoxDecoration(
+      // A Material of its own, so the tap ripple shows on top of the bubble.
+      child: Material(
+        type: MaterialType.transparency,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: colorScheme.outlineVariant),
+          side: BorderSide(
+            color: colors?.line ?? colorScheme.outlineVariant,
+          ),
         ),
         child: ExpansionTile(
           dense: true,
@@ -798,23 +819,29 @@ class _CollapsiblePayload extends StatelessWidget {
           childrenPadding:
               const EdgeInsets.only(left: 16, right: 12, bottom: 12),
           visualDensity: VisualDensity.compact,
-          leading: Icon(icon, size: 18, color: colorScheme.primary),
+          leading: Icon(icon, size: 18, color: colors?.accent ?? colorScheme.primary),
+          iconColor: colors?.muted,
+          collapsedIconColor: colors?.muted,
           title: Text(
             label,
-            style: Theme.of(context).textTheme.bodyMedium,
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(color: colors?.text),
           ),
           children: [
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: colorScheme.surfaceContainerHighest.withOpacity(0.4),
+                color: colorScheme.surfaceContainerLowest,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: SelectableText(
                 payload,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       fontFamily: 'monospace',
+                      color: colorScheme.onSurface,
                     ),
               ),
             ),
@@ -1001,7 +1028,7 @@ class _AttachmentChips extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colors = BubbleColors.assistant(Theme.of(context).colorScheme);
     final config = ref.watch(serverConfigProvider);
 
     return Wrap(
@@ -1012,20 +1039,27 @@ class _AttachmentChips extends ConsumerWidget {
         final chip = Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
-            color: colorScheme.secondaryContainer,
+            color: colors.background,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(a.isImage ? Icons.image : Icons.description, size: 14),
+              Icon(
+                a.isImage ? Icons.image : Icons.description,
+                size: 14,
+                color: colors.text,
+              ),
               const SizedBox(width: 4),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 180),
                 child: Text(
                   '${a.fileName} (${_formatBytes(a.fileSize)})',
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall,
+                  style: Theme.of(context)
+                      .textTheme
+                      .labelSmall
+                      ?.copyWith(color: colors.text),
                 ),
               ),
             ],

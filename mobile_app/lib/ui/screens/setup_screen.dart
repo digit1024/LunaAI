@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../application/app_controller.dart';
 import '../../application/app_state.dart';
 import '../../core/config/server_config.dart';
-import '../../core/config/theme_config.dart';
 
 class SetupScreen extends ConsumerStatefulWidget {
   const SetupScreen({super.key});
@@ -97,14 +96,12 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   Widget build(BuildContext context) {
     final appState = ref.watch(appControllerProvider);
     final config = ref.watch(serverConfigProvider);
-    final themeConfig = ref.watch(themeConfigProvider);
     final error = appState.error;
 
     // Update controllers when config changes (e.g., when loaded from prefs)
     _updateControllersFromConfig(config);
 
     final serverConfigNotifier = ref.read(serverConfigProvider.notifier);
-    final themeNotifier = ref.read(themeConfigProvider.notifier);
     final appController = ref.read(appControllerProvider.notifier);
 
     return Center(
@@ -164,45 +161,6 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                       border: OutlineInputBorder(),
                     ),
                     onChanged: serverConfigNotifier.updateApiKey,
-                  ),
-                  const SizedBox(height: 24),
-                  // Theme selector
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.palette_outlined,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        'Theme',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  SegmentedButton<ThemePreference>(
-                    segments: const [
-                      ButtonSegment(
-                        value: ThemePreference.system,
-                        label: Text('Auto'),
-                        icon: Icon(Icons.brightness_auto),
-                      ),
-                      ButtonSegment(
-                        value: ThemePreference.light,
-                        label: Text('Light'),
-                        icon: Icon(Icons.light_mode),
-                      ),
-                      ButtonSegment(
-                        value: ThemePreference.dark,
-                        label: Text('Dark'),
-                        icon: Icon(Icons.dark_mode),
-                      ),
-                    ],
-                    selected: {themeConfig.preference},
-                    onSelectionChanged: (selected) {
-                      themeNotifier.setTheme(selected.first);
-                    },
                   ),
                   const SizedBox(height: 24),
                   const Divider(),

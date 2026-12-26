@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/app_controller.dart';
+import 'appearance_screen.dart';
 import 'vocabulary_screen.dart';
 import 'voice_settings_screen.dart';
 
@@ -55,11 +56,24 @@ class SettingsScreen extends ConsumerWidget {
               );
             },
           ),
+          ListTile(
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('Appearance'),
+            subtitle: const Text('Light or dark mode, colour themes'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const AppearanceScreen(),
+                ),
+              );
+            },
+          ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.dns_outlined),
-            title: const Text('Connection & Appearance'),
-            subtitle: const Text('Server address, API key, theme'),
+            title: const Text('Connection'),
+            subtitle: const Text('Server address and API key'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () {
               final navigator = Navigator.of(context);

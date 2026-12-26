@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'application/app_controller.dart';
 import 'application/app_state.dart';
 import 'core/config/theme_config.dart';
-import 'core/theme/app_theme.dart';
 import 'services/foreground_guard.dart';
 import 'services/notification_service.dart';
 import 'ui/screens/chat_screen.dart';
@@ -80,8 +79,11 @@ class _LunaAppState extends ConsumerState<LunaApp> with WidgetsBindingObserver {
     return MaterialApp(
       title: 'Luna Mobile',
       themeMode: themeConfig.themeMode,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
+      theme: themeConfig.palette.theme(Brightness.light),
+      darkTheme: themeConfig.palette.theme(
+        Brightness.dark,
+        pureBlack: themeConfig.pureBlack,
+      ),
       home: const _HomeRouter(),
     );
   }
