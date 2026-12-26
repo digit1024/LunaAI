@@ -26,13 +26,13 @@ pub fn mcp_servers_page(app: &LunaThinApp) -> Element<'_, Message> {
     let mut content = Column::new().spacing(16).padding(16);
 
     let trailing = if app.connection_status == ConnectionStatus::Connected {
-        format!("{} servers", app.mcp_servers.len())
+        format!("{} plugins", app.mcp_servers.len())
     } else {
-        "Connect to view servers".to_string()
+        "Connect to view plugins".to_string()
     };
 
     content = content.push(page_header::subpage_header(
-        "MCP Servers",
+        "Plugins",
         "network-server-symbolic",
         Some(trailing),
     ));
@@ -45,7 +45,7 @@ pub fn mcp_servers_page(app: &LunaThinApp) -> Element<'_, Message> {
     }
 
     if app.connection_status != ConnectionStatus::Connected {
-        content = content.push(empty_card("Connect to a server to view MCP servers", 12));
+        content = content.push(empty_card("Connect to a server to view plugins", 12));
     } else if let Some(add) = &app.mcp_add {
         content = content.push(add_connector_view(app, add));
     } else {
@@ -53,7 +53,7 @@ pub fn mcp_servers_page(app: &LunaThinApp) -> Element<'_, Message> {
             Row::new()
                 .push(cosmic::widget::Space::new().width(Length::Fill))
                 .push(
-                    button::suggested("Add connector")
+                    button::suggested("Add plugin")
                         .on_press(Message::McpManage(McpManageMsg::OpenAdd)),
                 ),
         );
@@ -68,7 +68,7 @@ fn push_server_list<'a>(
     mut content: Column<'a, Message, cosmic::Theme>,
 ) -> Column<'a, Message, cosmic::Theme> {
     if app.mcp_servers.is_empty() {
-        content = content.push(empty_card("No MCP servers found", 16));
+        content = content.push(empty_card("No plugins yet", 16));
     } else {
         for server in &app.mcp_servers {
             content = content.push(server_card(app, server));

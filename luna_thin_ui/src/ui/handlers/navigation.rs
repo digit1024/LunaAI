@@ -25,6 +25,9 @@ pub fn handle_navigation_messages(
                     cosmic::Action::App,
                 ));
             }
+            if page == Page::ScheduledTasks {
+                return Some(crate::ui::handlers::scheduled_tasks::load(app));
+            }
             if page == crate::ui::app::Page::Memories && app.connection_status == crate::ui::app::ConnectionStatus::Connected {
                 return Some(app::Task::perform(
                     async { Message::LoadMemories },

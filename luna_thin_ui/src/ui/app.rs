@@ -21,7 +21,7 @@ use crate::server::dto::{
     ServerEvent,
 };
 use crate::ui::pages::{
-    chat_page, history_page, memories_page, mcp_servers_page, settings_page, ChatPageState,
+    chat_page, history_page, memories_page, mcp_servers_page, scheduled_tasks_page, settings_page, ChatPageState,
 };
 use crate::ui::handlers::{
     handle_connection_messages,
@@ -30,6 +30,7 @@ use crate::ui::handlers::{
     handle_mcp_messages,
     handle_mcp_manage_messages,
     handle_navigation_messages,
+    handle_scheduled_task_messages,
     handle_settings_messages,
     handle_server_event_messages,
     handle_tts_messages,
@@ -180,6 +181,8 @@ pub enum Message {
     McpAuthCardContinue { conversation_id: String, server: String },
     /// Add connector dialog and card management (remove, enable, rename).
     McpManage(crate::ui::handlers::mcp_manage::McpManageMsg),
+    /// Scheduled tasks page.
+    Tasks(crate::ui::handlers::scheduled_tasks::TasksMsg),
 
     // Tick for animations
     Tick(cosmic::iced::time::Instant),
@@ -232,6 +235,7 @@ pub enum Page {
     History,
     Memories,
     MCPServers,
+    ScheduledTasks,
     Settings,
 }
 
@@ -522,7 +526,9 @@ pub struct LunaThinApp {
     pub mcp_expanded_servers: HashSet<String>,
     /// Sign-in flows, card errors and confirmations on the MCP page.
     pub mcp: crate::ui::handlers::mcp::McpUiState,
-    /// Open "Add connector" view (replaces the server list while open).
+    /// Scheduled tasks page.
+    pub tasks: crate::ui::handlers::scheduled_tasks::TasksState,
+    /// Open "Add plugin" view (replaces the server list while open).
     pub mcp_add: Option<crate::ui::handlers::mcp_manage::AddConnectorState>,
 
     // History page
@@ -650,6 +656,7 @@ impl LunaThinApp {
             mcp_expanded_servers: HashSet::new(),
             mcp: Default::default(),
             mcp_add: None,
+            tasks: Default::default(),
             history_search: String::new(),
             history_search_results: Vec::new(),
             renaming_conversation: None,
@@ -796,12 +803,17 @@ impl LunaThinApp {
             .icon(widget::icon::icon(icons::get_handle("emblem-favorite-symbolic", 16)))
             .data(NavItem::Page(Page::Memories));
 
-        // MCP Servers
+        // Plugins (MCP servers)
         model.insert()
-            .text("MCP Servers")
+            .text("Plugins")
             .icon(widget::icon::icon(icons::get_handle("network-server-symbolic", 16)))
             .data(NavItem::Page(Page::MCPServers))
             .divider_above(true);
+
+        model.insert()
+            .text("Scheduled tasks")
+            .icon(widget::icon::icon(icons::get_handle("appointment-soon-symbolic", 16)))
+            .data(NavItem::Page(Page::ScheduledTasks));
 
         // Settings
         model.insert()
@@ -1965,6 +1977,10 @@ impl Application for LunaThinApp {
             return task;
         }
 
+        if let Some(task) = handle_scheduled_task_messages(self, message.clone()) {
+            return task;
+        }
+
         // Try server event handlers (ServerEvent variants)
         if let Some(task) = handle_server_event_messages(self, message.clone()) {
             return task;
@@ -2046,7 +2062,7 @@ impl Application for LunaThinApp {
                 return app::Task::none();
             }
             Message::MCPServersLoadError(error) => {
-                self.inline_error = Some(format!("Failed to load MCP servers: {}", error));
+                self.inline_error = Some(format!("Failed to load plugins: {}", error));
                 return app::Task::none();
             }
             Message::ToggleMCPServerExpand(name) => {
@@ -2174,6 +2190,13 @@ impl Application for LunaThinApp {
             );
         }
 
+        // Keep the scheduled tasks page current while it is open.
+        if let Some(every) = self.tasks_refresh_interval() {
+            subscriptions.push(cosmic::iced::time::every(every).map(|_| {
+                Message::Tasks(crate::ui::handlers::scheduled_tasks::TasksMsg::Refresh)
+            }));
+        }
+
         // WebSocket event subscription - subscribes to broadcast channel (supports reconnection)
         if self.connection_status == ConnectionStatus::Connected {
             subscriptions.push(Subscription::run_with(
@@ -2191,6 +2214,7 @@ impl Application for LunaThinApp {
             Page::History => history_page(self),
             Page::Memories => memories_page(self),
             Page::MCPServers => mcp_servers_page(self),
+            Page::ScheduledTasks => scheduled_tasks_page(self),
             Page::Settings => settings_page(self),
         }
     }
@@ -2237,6 +2261,9 @@ impl Application for LunaThinApp {
                             async { Message::LoadMCPServers },
                             cosmic::Action::App,
                         );
+                    }
+                    if page == Page::ScheduledTasks {
+                        return crate::ui::handlers::scheduled_tasks::load(self);
                     }
                     if page == Page::Memories && self.connection_status == ConnectionStatus::Connected {
                         return app::Task::perform(

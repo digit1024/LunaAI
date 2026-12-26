@@ -1,4 +1,4 @@
-//! "Add connector" view: Gallery and Custom URL tabs.
+//! "Add plugin" view: Gallery and Custom URL tabs.
 
 use cosmic::{
     iced::{Alignment, Color, Length},
@@ -56,7 +56,7 @@ pub fn add_connector_view<'a>(app: &'a LunaThinApp, state: &'a AddConnectorState
         Row::new()
             .spacing(8)
             .align_y(Alignment::Center)
-            .push(text("Add connector").size(18))
+            .push(text("Add plugin").size(18))
             .push(Space::new().width(Length::Fill))
             .push(tab_button("Gallery", AddTab::Gallery))
             .push(tab_button("Custom URL", AddTab::Custom))

@@ -215,7 +215,7 @@ impl FileClient {
     }
 }
 
-/// Error from the MCP management endpoints. `Api` carries the server's
+/// Error from the management endpoints (plugins, scheduled tasks). `Api` carries the server's
 /// `{"error", "code"}` body; `Display` is the human-readable message.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum McpApiError {
@@ -457,9 +457,9 @@ impl std::fmt::Debug for PatchServerBody {
 }
 
 impl FileClient {
-    /// Send a request to an MCP endpoint (`{base}/api/{segments…}`) and
+    /// Send a request to `{base}/api/{segments…}` and
     /// return the raw success body, or the API error.
-    async fn mcp_send(
+    pub(super) async fn api_send(
         &self,
         method: reqwest::Method,
         segments: &[&str],
@@ -482,7 +482,7 @@ impl FileClient {
                 Ok(resp) => resp,
                 Err(e) => {
                     // Never log the body: it may carry a code or header values.
-                    tracing::warn!(url = %url, error = %e, "MCP request transport error");
+                    tracing::warn!(url = %url, error = %e, "API request transport error");
                     last_err = McpApiError::Transport(e.to_string());
                     continue;
                 }
@@ -507,7 +507,7 @@ impl FileClient {
         body: &impl Serialize,
     ) -> Result<T, McpApiError> {
         let body = serde_json::to_value(body).map_err(|e| McpApiError::Transport(e.to_string()))?;
-        let text = self.mcp_send(method, segments, Some(&body)).await?;
+        let text = self.api_send(method, segments, Some(&body)).await?;
         serde_json::from_str(&text)
             .map_err(|e| McpApiError::Transport(format!("invalid server response: {e}")))
     }
@@ -525,7 +525,7 @@ impl FileClient {
 
     /// `GET /api/mcp-gallery`.
     pub async fn mcp_gallery(&self) -> Result<Vec<crate::server::dto::GalleryEntry>, McpApiError> {
-        let text = self.mcp_send(reqwest::Method::GET, &["mcp-gallery"], None).await?;
+        let text = self.api_send(reqwest::Method::GET, &["mcp-gallery"], None).await?;
         serde_json::from_str(&text)
             .map_err(|e| McpApiError::Transport(format!("invalid server response: {e}")))
     }
@@ -562,7 +562,7 @@ impl FileClient {
 
     /// `DELETE /api/mcp-servers/{name}` (204).
     pub async fn delete_mcp(&self, name: &str) -> Result<(), McpApiError> {
-        self.mcp_send(reqwest::Method::DELETE, &["mcp-servers", name], None)
+        self.api_send(reqwest::Method::DELETE, &["mcp-servers", name], None)
             .await
             .map(|_| ())
     }
