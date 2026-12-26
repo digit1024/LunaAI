@@ -1113,17 +1113,25 @@ impl AgenticLoop {
                 let lines: Vec<String> = jobs
                     .into_iter()
                     .map(|j| {
-                        let run_at = chrono::DateTime::from_timestamp(j.run_at_utc_secs, 0)
-                            .map(|dt| dt.format("%Y-%m-%d %H:%M UTC").to_string())
-                            .unwrap_or_else(|| "unknown time".to_string());
+                        let run_at = match &self.schedule_service {
+                            Some(svc) => format!(
+                                "{} ({})",
+                                svc.local_iso(j.run_at_utc_secs).replace('T', " "),
+                                svc.timezone()
+                            ),
+                            None => chrono::DateTime::from_timestamp(j.run_at_utc_secs, 0)
+                                .map(|dt| dt.format("%Y-%m-%d %H:%M UTC").to_string())
+                                .unwrap_or_else(|| "unknown time".to_string()),
+                        };
                         let mut parts = vec![
                             format!("id: {}", j.id),
-                            format!("status: {}", j.status),
+                            format!("status: {}", if j.paused { "paused" } else { j.status.as_str() }),
                             format!("run_at: {}", run_at),
                             format!("message: {}", j.message),
                         ];
-                        if let Some(sched) = &j.schedule {
-                            parts.push(format!("schedule: {}", sched));
+                        if j.schedule.is_some() {
+                            let text = self.schedule_service.as_ref().map(|svc| svc.describe(&j));
+                            parts.push(format!("schedule: {}", text.or(j.schedule.clone()).unwrap_or_default()));
                         }
                         if let Some(title) = &j.title {
                             parts.push(format!("title: {}", title));
@@ -1580,15 +1588,17 @@ impl AgenticLoop {
                     .schedule
                     .as_ref()
                     .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("once"))
-                    .map(|s| format!(", recurring: {}", s))
+                    .map(|_| format!(", recurring: {}", svc.describe(&job)))
                     .unwrap_or_default();
-                let run_at_utc = chrono::DateTime::from_timestamp(job.run_at_utc_secs, 0)
-                    .map(|dt| dt.format("%Y-%m-%d %H:%M UTC").to_string())
-                    .unwrap_or_else(|| job.run_at_utc_secs.to_string());
+                let run_at_local = format!(
+                    "{} ({})",
+                    svc.local_iso(job.run_at_utc_secs).replace('T', " "),
+                    svc.timezone()
+                );
                 ToolResult {
                     content: format!(
                         "Scheduled for {} (id: {}){}",
-                        run_at_utc,
+                        run_at_local,
                         job.id,
                         schedule_desc
                     ),

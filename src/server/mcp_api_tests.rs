@@ -205,7 +205,7 @@ async fn env() -> Env {
             crate::config::MCPConfig::default(),
         )),
         subscriptions: Arc::new(crate::server::conversation_subscriptions::ConversationSubscriptions::new()),
-        schedule_service: Arc::new(ScheduleService::new(storage)),
+        schedule_service: Arc::new(ScheduleService::new(storage, "local")),
         embedding_provider: None,
         active_agent_runs: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
     });

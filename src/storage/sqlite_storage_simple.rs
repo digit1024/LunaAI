@@ -124,7 +124,7 @@ pub struct MemoryEntry {
 }
 
 /// A scheduled job (one-shot or recurring via cron)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScheduledJob {
     pub id: String,
     pub conversation_id: Option<String>,
@@ -135,8 +135,45 @@ pub struct ScheduledJob {
     pub status: String,
     pub created_at_utc_secs: i64,
     pub updated_at_utc_secs: i64,
+    /// Why the last run failed.
     pub error_message: Option<String>,
     pub schedule: Option<String>,
+    /// How `schedule` is read: `"local"` (server time) or, for old jobs that
+    /// could not be converted, `"utc"`.
+    pub schedule_tz: String,
+    /// Planned runs are skipped while paused.
+    pub paused: bool,
+    /// Run at the next opportunity, whatever `run_at_utc_secs` says.
+    pub run_now: bool,
+    pub last_run_at_utc_secs: Option<i64>,
+    /// `ok`, `stopped`, `skipped` or `failed`.
+    pub last_run_status: Option<String>,
+    /// Conversation used by the last (or current) run.
+    pub last_conversation_id: Option<String>,
+}
+
+const SCHEDULED_JOB_COLUMNS: &str = "id, conversation_id, run_at_utc_secs, message, profile_name, title, status, created_at_utc_secs, updated_at_utc_secs, error_message, schedule, schedule_tz, paused, run_now, last_run_at_utc_secs, last_run_status, last_conversation_id";
+
+fn scheduled_job_from_row(row: &rusqlite::Row<'_>) -> SqliteResult<ScheduledJob> {
+    Ok(ScheduledJob {
+        id: row.get(0)?,
+        conversation_id: row.get(1)?,
+        run_at_utc_secs: row.get(2)?,
+        message: row.get(3)?,
+        profile_name: row.get(4)?,
+        title: row.get(5)?,
+        status: row.get(6)?,
+        created_at_utc_secs: row.get(7)?,
+        updated_at_utc_secs: row.get(8)?,
+        error_message: row.get(9)?,
+        schedule: row.get(10)?,
+        schedule_tz: row.get(11)?,
+        paused: row.get(12)?,
+        run_now: row.get(13)?,
+        last_run_at_utc_secs: row.get(14)?,
+        last_run_status: row.get(15)?,
+        last_conversation_id: row.get(16)?,
+    })
 }
 
 /// One indexed attachment text chunk plus its embedding vector.
@@ -433,6 +470,18 @@ impl SqliteStorage {
             )",
             [],
         )?;
+        // Added later; "duplicate column" errors on current databases are fine.
+        // Rows from before `schedule_tz` hold UTC schedules, hence the default.
+        for column in [
+            "schedule_tz TEXT NOT NULL DEFAULT 'utc'",
+            "paused INTEGER NOT NULL DEFAULT 0",
+            "run_now INTEGER NOT NULL DEFAULT 0",
+            "last_run_at_utc_secs INTEGER",
+            "last_run_status TEXT",
+            "last_conversation_id TEXT",
+        ] {
+            let _ = conn.execute(&format!("ALTER TABLE scheduled_jobs ADD COLUMN {column}"), []);
+        }
 
         // Long-term memory storage (ported from mcp_luna_memory)
         conn.execute(
@@ -1930,9 +1979,8 @@ impl SqliteStorage {
 
     /// Insert a scheduled job
     pub fn insert_scheduled_job(&self, job: &ScheduledJob) -> SqliteResult<()> {
-        let conn = self.w();
-        conn.execute(
-            "INSERT INTO scheduled_jobs (id, conversation_id, run_at_utc_secs, message, profile_name, title, status, created_at_utc_secs, updated_at_utc_secs, error_message, schedule) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        self.w().execute(
+            &format!("INSERT INTO scheduled_jobs ({SCHEDULED_JOB_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"),
             params![
                 job.id,
                 job.conversation_id,
@@ -1945,104 +1993,137 @@ impl SqliteStorage {
                 job.updated_at_utc_secs,
                 job.error_message,
                 job.schedule,
+                job.schedule_tz,
+                job.paused,
+                job.run_now,
+                job.last_run_at_utc_secs,
+                job.last_run_status,
+                job.last_conversation_id,
             ],
         )?;
         Ok(())
     }
 
-    /// Get due scheduled jobs (pending, run_at <= now)
+    pub fn get_scheduled_job(&self, id: &str) -> SqliteResult<Option<ScheduledJob>> {
+        self.r()
+            .query_row(
+                &format!("SELECT {SCHEDULED_JOB_COLUMNS} FROM scheduled_jobs WHERE id = ?1"),
+                params![id],
+                scheduled_job_from_row,
+            )
+            .optional()
+    }
+
+    /// Save what the user can edit, plus status and next run. Returns false
+    /// when the job is running (or gone).
+    pub fn update_scheduled_job(&self, job: &ScheduledJob) -> SqliteResult<bool> {
+        let changes = self.w().execute(
+            "UPDATE scheduled_jobs SET conversation_id = ?2, run_at_utc_secs = ?3, message = ?4, profile_name = ?5, title = ?6, status = ?7, updated_at_utc_secs = ?8, schedule = ?9, schedule_tz = ?10, paused = ?11 WHERE id = ?1 AND status != 'running'",
+            params![
+                job.id,
+                job.conversation_id,
+                job.run_at_utc_secs,
+                job.message,
+                job.profile_name,
+                job.title,
+                job.status,
+                job.updated_at_utc_secs,
+                job.schedule,
+                job.schedule_tz,
+                job.paused,
+            ],
+        )?;
+        Ok(changes > 0)
+    }
+
+    pub fn set_scheduled_job_paused(&self, id: &str, paused: bool, now_utc_secs: i64) -> SqliteResult<bool> {
+        let changes = self.w().execute(
+            "UPDATE scheduled_jobs SET paused = ?2, updated_at_utc_secs = ?3 WHERE id = ?1",
+            params![id, paused, now_utc_secs],
+        )?;
+        Ok(changes > 0)
+    }
+
+    /// Make a job due immediately. Returns false when it is running (or gone).
+    pub fn request_scheduled_job_run(&self, id: &str, now_utc_secs: i64) -> SqliteResult<bool> {
+        let changes = self.w().execute(
+            "UPDATE scheduled_jobs SET run_now = 1, status = 'pending', updated_at_utc_secs = ?2 WHERE id = ?1 AND status != 'running'",
+            params![id, now_utc_secs],
+        )?;
+        Ok(changes > 0)
+    }
+
+    /// Get due scheduled jobs: planned time reached and not paused, or asked
+    /// to run now.
     pub fn get_due_scheduled_jobs(
         &self,
         now_utc_secs: i64,
         limit: u32,
     ) -> SqliteResult<Vec<ScheduledJob>> {
         let conn = self.r();
-        let mut stmt = conn.prepare(
-            "SELECT id, conversation_id, run_at_utc_secs, message, profile_name, title, status, created_at_utc_secs, updated_at_utc_secs, error_message, schedule FROM scheduled_jobs WHERE status = 'pending' AND run_at_utc_secs <= ?1 ORDER BY run_at_utc_secs ASC LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![now_utc_secs, limit as i64], |row| {
-            Ok(ScheduledJob {
-                id: row.get(0)?,
-                conversation_id: row.get(1)?,
-                run_at_utc_secs: row.get(2)?,
-                message: row.get(3)?,
-                profile_name: row.get(4)?,
-                title: row.get(5)?,
-                status: row.get(6)?,
-                created_at_utc_secs: row.get(7)?,
-                updated_at_utc_secs: row.get(8)?,
-                error_message: row.get(9)?,
-                schedule: row.get(10)?,
-            })
-        })?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SCHEDULED_JOB_COLUMNS} FROM scheduled_jobs WHERE status = 'pending' AND (run_now = 1 OR (paused = 0 AND run_at_utc_secs <= ?1)) ORDER BY run_now DESC, run_at_utc_secs ASC LIMIT ?2",
+        ))?;
+        let rows = stmt.query_map(params![now_utc_secs, limit as i64], scheduled_job_from_row)?;
         rows.collect()
     }
 
     /// Mark job as running; returns true if the row was updated (idempotent take)
     pub fn set_scheduled_job_running(&self, id: &str, now_utc_secs: i64) -> SqliteResult<bool> {
-        let conn = self.w();
-        let changes = conn.execute(
-            "UPDATE scheduled_jobs SET status = 'running', updated_at_utc_secs = ?1 WHERE id = ?2 AND status = 'pending'",
+        let changes = self.w().execute(
+            "UPDATE scheduled_jobs SET status = 'running', run_now = 0, updated_at_utc_secs = ?1 WHERE id = ?2 AND status = 'pending'",
             params![now_utc_secs, id],
         )?;
         Ok(changes > 0)
     }
 
     /// Recover jobs left in 'running' state by a crash/restart: return them to
-    /// 'pending' so the scheduler picks them up again (at-least-once semantics).
+    /// 'pending' so the scheduler picks them up again (at-least-once
+    /// semantics), also when the interrupted run was a "run now".
     /// Returns the number of recovered rows. Called once at startup.
     pub fn recover_stuck_running_jobs(&self, now_utc_secs: i64) -> SqliteResult<usize> {
-        let conn = self.w();
-        let changes = conn.execute(
-            "UPDATE scheduled_jobs SET status = 'pending', updated_at_utc_secs = ?1, \
+        self.w().execute(
+            "UPDATE scheduled_jobs SET status = 'pending', run_now = 1, updated_at_utc_secs = ?1, \
              error_message = 'recovered: server restarted while job was running' \
              WHERE status = 'running'",
             params![now_utc_secs],
-        )?;
-        Ok(changes)
+        )
     }
 
-    /// Mark job completed or failed
-    pub fn set_scheduled_job_completed(
-        &self,
-        id: &str,
-        now_utc_secs: i64,
-        failed: bool,
-        error_message: Option<&str>,
-    ) -> SqliteResult<()> {
-        let conn = self.w();
-        let status = if failed { "failed" } else { "completed" };
-        conn.execute(
-            "UPDATE scheduled_jobs SET status = ?1, updated_at_utc_secs = ?2, error_message = ?3 WHERE id = ?4",
-            params![status, now_utc_secs, error_message, id],
+    /// Remember the conversation a run uses.
+    pub fn set_scheduled_job_conversation(&self, id: &str, conversation_id: &str) -> SqliteResult<()> {
+        self.w().execute(
+            "UPDATE scheduled_jobs SET last_conversation_id = ?2 WHERE id = ?1",
+            params![id, conversation_id],
         )?;
         Ok(())
     }
 
-    /// Set next run for recurring job and set status back to pending
-    pub fn set_scheduled_job_next_run(
+    /// Record the end of a run and what the job does next.
+    pub fn finish_scheduled_job(
         &self,
         id: &str,
-        next_run_utc_secs: i64,
         now_utc_secs: i64,
+        status: &str,
+        run_at_utc_secs: i64,
+        last_run_status: &str,
+        error_message: Option<&str>,
     ) -> SqliteResult<()> {
-        let conn = self.w();
-        conn.execute(
-            "UPDATE scheduled_jobs SET run_at_utc_secs = ?1, status = 'pending', updated_at_utc_secs = ?2 WHERE id = ?3",
-            params![next_run_utc_secs, now_utc_secs, id],
+        self.w().execute(
+            "UPDATE scheduled_jobs SET status = ?2, run_at_utc_secs = ?3, last_run_at_utc_secs = ?4, last_run_status = ?5, error_message = ?6, updated_at_utc_secs = ?4 WHERE id = ?1",
+            params![id, status, run_at_utc_secs, now_utc_secs, last_run_status, error_message],
         )?;
         Ok(())
     }
 
     /// Delete a scheduled job by id. Returns true if a row was deleted.
     pub fn delete_scheduled_job(&self, id: &str) -> SqliteResult<bool> {
-        let conn = self.w();
-        let changes = conn
-            .execute("DELETE FROM scheduled_jobs WHERE id = ?1", params![id])?;
+        let changes = self.w().execute("DELETE FROM scheduled_jobs WHERE id = ?1", params![id])?;
         Ok(changes > 0)
     }
 
-    /// List scheduled jobs, optionally filtered by status. Ordered by run_at ASC.
+    /// List scheduled jobs, optionally filtered by status: active ones first
+    /// (soonest first), then finished ones (latest first).
     /// Pass `None` for status to return all statuses.
     pub fn list_scheduled_jobs(
         &self,
@@ -2050,24 +2131,21 @@ impl SqliteStorage {
         limit: usize,
     ) -> SqliteResult<Vec<ScheduledJob>> {
         let conn = self.r();
-        let sql = "SELECT id, conversation_id, run_at_utc_secs, message, profile_name, title, status, created_at_utc_secs, updated_at_utc_secs, error_message, schedule FROM scheduled_jobs WHERE (?1 IS NULL OR status = ?1) ORDER BY run_at_utc_secs ASC LIMIT ?2";
-        let mut stmt = conn.prepare(sql)?;
-        let rows = stmt.query_map(params![status, limit as i64], |row| {
-            Ok(ScheduledJob {
-                id: row.get(0)?,
-                conversation_id: row.get(1)?,
-                run_at_utc_secs: row.get(2)?,
-                message: row.get(3)?,
-                profile_name: row.get(4)?,
-                title: row.get(5)?,
-                status: row.get(6)?,
-                created_at_utc_secs: row.get(7)?,
-                updated_at_utc_secs: row.get(8)?,
-                error_message: row.get(9)?,
-                schedule: row.get(10)?,
-            })
-        })?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SCHEDULED_JOB_COLUMNS} FROM scheduled_jobs WHERE (?1 IS NULL OR status = ?1) \
+             ORDER BY status IN ('completed', 'failed'), \
+             CASE WHEN status IN ('completed', 'failed') THEN -run_at_utc_secs ELSE run_at_utc_secs END \
+             LIMIT ?2",
+        ))?;
+        let rows = stmt.query_map(params![status, limit as i64], scheduled_job_from_row)?;
         rows.collect()
+    }
+
+    /// Title of a conversation, `None` when it does not exist.
+    pub fn conversation_title(&self, id: &str) -> SqliteResult<Option<String>> {
+        self.r()
+            .query_row("SELECT title FROM conversations WHERE id = ?1", params![id], |row| row.get(0))
+            .optional()
     }
 
     /// Load the most recent `limit` messages from a conversation, skipping already-summarized
@@ -2582,6 +2660,7 @@ mod tests {
             updated_at_utc_secs: now - 120,
             error_message: None,
             schedule: None,
+            ..ScheduledJob::default()
         };
         storage.insert_scheduled_job(&job)?;
 

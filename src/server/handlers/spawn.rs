@@ -9,7 +9,7 @@ use crate::{
     llm::{self, Message as LlmMessage, Role},
     llm::tokenizer::TokenCounter,
     server::dto::{PlannedToolView, ServerEvent},
-    services::{ContextService, MessageConverter},
+    services::{ContextService, MessageConverter, RunOutcome},
     storage::{sqlite_storage_simple::Message as StorageMessage, ScheduledJob},
 };
 use anyhow::{anyhow, Context, Result};
@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 /// Spawn the agent task for a conversation. Used by handle_send_message and run_scheduled_task.
+/// The task returns why the run failed; clients are told through events.
 pub fn spawn_agent_task(
     ctx: Arc<ServerContext>,
     conversation_id: Uuid,
@@ -26,7 +27,7 @@ pub fn spawn_agent_task(
     profile_name: String,
     llm_client: Arc<dyn crate::llm::LlmClient>,
     allowed_tool_names: HashSet<String>,
-) -> JoinHandle<()> {
+) -> JoinHandle<Result<(), String>> {
     let subscriptions = ctx.subscriptions.clone();
     let mcp_registry = ctx.mcp_registry.clone();
     let schedule_service = ctx.schedule_service.clone();
@@ -85,40 +86,32 @@ pub fn spawn_agent_task(
         )
         .await;
 
-        match result {
-            Ok(Ok(_)) => {}
-            Ok(Err(err)) => {
-                subscriptions
-                    .broadcast(
-                        conversation_id,
-                        ServerEvent::Error {
-                            message: err.to_string(),
-                        },
-                    )
-                    .await;
-            }
+        let failure = match result {
+            Ok(Ok(_)) => None,
+            Ok(Err(err)) => Some((err.to_string(), format!("{err:#}"))),
             Err(elapsed) => {
-                subscriptions
-                    .broadcast(
-                        conversation_id,
-                        ServerEvent::Error {
-                            message: format!("Streaming timeout after {:?}", elapsed),
-                        },
-                    )
-                    .await;
+                let message = format!("Streaming timeout after {elapsed:?}");
+                Some((message.clone(), message))
             }
-        }
+        };
+        let failure = match failure {
+            Some((message, detail)) => {
+                subscriptions.broadcast(conversation_id, ServerEvent::Error { message }).await;
+                Some(detail)
+            }
+            None => None,
+        };
 
         let _ = stream_task.await;
 
         ctx.active_agent_runs.write().await.remove(&conversation_id);
+        failure.map_or(Ok(()), Err)
     })
 }
 
-/// Run a scheduled job: build messages, spawn agent, update job status (and next run if recurring).
-pub async fn run_scheduled_task(ctx: Arc<ServerContext>, job: ScheduledJob) -> Result<()> {
-    use crate::services::next_run_from_cron;
-
+/// Run a scheduled job: build messages, run the agent and report how it went.
+/// An `Err` means the run could not be started. The caller records the outcome.
+pub async fn run_scheduled_task(ctx: Arc<ServerContext>, job: ScheduledJob) -> Result<RunOutcome> {
     let profile_name = job
         .profile_name
         .as_deref()
@@ -137,16 +130,7 @@ pub async fn run_scheduled_task(ctx: Arc<ServerContext>, job: ScheduledJob) -> R
             storage.get_conversation(&conv_uuid).context("failed to get conversation")?.is_some()
         };
         if !exists {
-            let storage = ctx.storage.clone();
-            storage
-                .set_scheduled_job_completed(
-                    &job.id,
-                    chrono::Utc::now().timestamp(),
-                    true,
-                    Some("Conversation no longer exists"),
-                )
-                .context("failed to mark job failed")?;
-            return Ok(());
+            return Ok(RunOutcome::Fatal("Its conversation no longer exists".to_string()));
         }
         let db_messages = {
             let storage = ctx.storage.clone();
@@ -203,6 +187,11 @@ pub async fn run_scheduled_task(ctx: Arc<ServerContext>, job: ScheduledJob) -> R
             ContextService::inject_prompts(llm_messages, &ctx.prompt_manager, resolved.profile())?;
         (conv_id, agent_messages, None)
     };
+
+    // Lets the apps open the conversation while the task is still running.
+    ctx.storage
+        .set_scheduled_job_conversation(&job.id, &conversation_id.to_string())
+        .context("failed to record the task's conversation")?;
 
     // Memory RAG: same path as interactive chat.
     {
@@ -266,14 +255,9 @@ pub async fn run_scheduled_task(ctx: Arc<ServerContext>, job: ScheduledJob) -> R
                 job_id = %job.id,
                 profile = %profile_name,
                 error = %e,
-                "Tools policy computation failed for scheduled job; marking job failed"
+                "Tools policy computation failed for scheduled job"
             );
-            let now = chrono::Utc::now().timestamp();
-            let storage = ctx.storage.clone();
-            storage
-                .set_scheduled_job_completed(&job.id, now, true, Some(&e.to_string()))
-                .context("failed to mark job failed")?;
-            return Ok(());
+            return Ok(RunOutcome::Failed(e.to_string()));
         }
     };
 
@@ -307,89 +291,20 @@ pub async fn run_scheduled_task(ctx: Arc<ServerContext>, job: ScheduledJob) -> R
             conversation_id = %conversation_id,
             "Skipping scheduled job: agent already running for conversation"
         );
-        // Finalize the row so it doesn't stay stuck in 'running' forever:
-        // recurring jobs skip to their next run, one-off jobs are failed.
-        let now = chrono::Utc::now().timestamp();
-        let storage = ctx.storage.clone();
-        let recurring = job
-            .schedule
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("once"));
-        match recurring.map(|s| crate::services::next_run_from_cron(s, now)) {
-            Some(Ok(next_run)) => {
-                let _ = storage.set_scheduled_job_next_run(&job.id, next_run, now);
-            }
-            Some(Err(e)) => {
-                let _ = storage.set_scheduled_job_completed(
-                    &job.id,
-                    now,
-                    true,
-                    Some(&format!(
-                        "Skipped (agent already running) and failed to compute next run: {e}"
-                    )),
-                );
-            }
-            None => {
-                let _ = storage.set_scheduled_job_completed(
-                    &job.id,
-                    now,
-                    true,
-                    Some("Skipped: agent already running for conversation"),
-                );
-            }
-        }
-        return Ok(());
+        return Ok(RunOutcome::Skipped("Luna was already busy in that conversation".to_string()));
     }
     let handle = spawned.expect("handle is Some when there was no collision");
-    let agent_failed = match handle.await {
-        Ok(()) => None,
-        Err(join_err) => {
-            let msg = if join_err.is_panic() {
-                "Agent task panicked".to_string()
-            } else {
-                "Agent task was cancelled".to_string()
-            };
-            tracing::error!(job_id = %job.id, error = %join_err, "Scheduler: {}", msg);
-            Some(msg)
+    Ok(match handle.await {
+        Ok(Ok(())) => RunOutcome::Ok,
+        Ok(Err(e)) => RunOutcome::Failed(e),
+        Err(e) if e.is_cancelled() => RunOutcome::Stopped,
+        Err(e) => {
+            tracing::error!(job_id = %job.id, error = %e, "Scheduled task: agent panicked");
+            // The panic skipped the task's own cleanup.
+            ctx.active_agent_runs.write().await.remove(&conversation_id);
+            RunOutcome::Failed("Luna crashed while running this task".to_string())
         }
-    };
-
-    let now = chrono::Utc::now().timestamp();
-    let storage = ctx.storage.clone();
-    if let Some(reason) = agent_failed {
-        storage
-            .set_scheduled_job_completed(&job.id, now, true, Some(&reason))
-            .context("failed to mark job failed")?;
-        return Ok(());
-    }
-    if let Some(ref schedule) = job.schedule {
-        let s = schedule.trim();
-        if !s.is_empty() && !s.eq_ignore_ascii_case("once") {
-            match next_run_from_cron(s, now) {
-                Ok(next_run) => {
-                    storage
-                        .set_scheduled_job_next_run(&job.id, next_run, now)
-                        .context("failed to set next run")?;
-                }
-                Err(e) => {
-                    tracing::warn!(job_id = %job.id, error = %e, "Failed to compute next run, marking job completed");
-                    storage
-                        .set_scheduled_job_completed(&job.id, now, true, Some(&e.to_string()))
-                        .context("failed to mark job failed")?;
-                }
-            }
-        } else {
-            storage
-                .set_scheduled_job_completed(&job.id, now, false, None)
-                .context("failed to mark job completed")?;
-        }
-    } else {
-        storage
-            .set_scheduled_job_completed(&job.id, now, false, None)
-            .context("failed to mark job completed")?;
-    }
-    Ok(())
+    })
 }
 
 async fn process_agent_update(

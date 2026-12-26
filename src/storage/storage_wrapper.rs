@@ -677,27 +677,46 @@ impl Storage {
         self.sqlite.recover_stuck_running_jobs(now_utc_secs)
     }
 
-    /// Mark scheduled job completed or failed
-    pub fn set_scheduled_job_completed(
+    pub fn get_scheduled_job(&self, id: &str) -> SqliteResult<Option<ScheduledJob>> {
+        self.sqlite.get_scheduled_job(id)
+    }
+
+    /// Save an edited job; false when it is running (or gone).
+    pub fn update_scheduled_job(&self, job: &ScheduledJob) -> SqliteResult<bool> {
+        self.sqlite.update_scheduled_job(job)
+    }
+
+    pub fn set_scheduled_job_paused(&self, id: &str, paused: bool, now_utc_secs: i64) -> SqliteResult<bool> {
+        self.sqlite.set_scheduled_job_paused(id, paused, now_utc_secs)
+    }
+
+    /// Make a job due immediately; false when it is running (or gone).
+    pub fn request_scheduled_job_run(&self, id: &str, now_utc_secs: i64) -> SqliteResult<bool> {
+        self.sqlite.request_scheduled_job_run(id, now_utc_secs)
+    }
+
+    /// Remember the conversation a run uses.
+    pub fn set_scheduled_job_conversation(&self, id: &str, conversation_id: &str) -> SqliteResult<()> {
+        self.sqlite.set_scheduled_job_conversation(id, conversation_id)
+    }
+
+    /// Record the end of a run and what the job does next.
+    pub fn finish_scheduled_job(
         &self,
         id: &str,
         now_utc_secs: i64,
-        failed: bool,
+        status: &str,
+        run_at_utc_secs: i64,
+        last_run_status: &str,
         error_message: Option<&str>,
     ) -> SqliteResult<()> {
         self.sqlite
-            .set_scheduled_job_completed(id, now_utc_secs, failed, error_message)
+            .finish_scheduled_job(id, now_utc_secs, status, run_at_utc_secs, last_run_status, error_message)
     }
 
-    /// Set next run for recurring scheduled job
-    pub fn set_scheduled_job_next_run(
-        &self,
-        id: &str,
-        next_run_utc_secs: i64,
-        now_utc_secs: i64,
-    ) -> SqliteResult<()> {
-        self.sqlite
-            .set_scheduled_job_next_run(id, next_run_utc_secs, now_utc_secs)
+    /// Title of a conversation, `None` when it does not exist.
+    pub fn conversation_title(&self, id: &str) -> SqliteResult<Option<String>> {
+        self.sqlite.conversation_title(id)
     }
 
     /// Delete a scheduled job by id

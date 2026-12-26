@@ -17,5 +17,5 @@ pub mod vision;
 
 pub use message_converter::MessageConverter;
 pub use context_service::ContextService;
-pub use schedule_service::{ScheduleService, ScheduleTaskRequest, next_run_from_cron};
+pub use schedule_service::{RunOutcome, ScheduleService, ScheduleTaskRequest, TaskError, TaskInput};
 

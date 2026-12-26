@@ -548,6 +548,18 @@ pub fn create_http_router(ctx: Arc<ServerContext>) -> Router {
             "/api/mcp-servers/{name}",
             axum::routing::patch(super::mcp_manage::patch_handler).delete(super::mcp_manage::delete_handler),
         )
+        // Scheduled tasks.
+        .route(
+            "/api/scheduled-tasks",
+            get(super::scheduled_api::list_handler).post(super::scheduled_api::create_handler),
+        )
+        .route(
+            "/api/scheduled-tasks/{id}",
+            axum::routing::put(super::scheduled_api::update_handler).delete(super::scheduled_api::delete_handler),
+        )
+        .route("/api/scheduled-tasks/{id}/pause", post(super::scheduled_api::pause_handler))
+        .route("/api/scheduled-tasks/{id}/resume", post(super::scheduled_api::resume_handler))
+        .route("/api/scheduled-tasks/{id}/run", post(super::scheduled_api::run_handler))
         .route("/api/mcp-gallery", get(super::mcp_manage::gallery_handler))
         // Remote MCP OAuth (the client relays the authorization callback).
         .route("/api/mcp-servers/oauth/complete", post(super::mcp_api::oauth_complete_handler))
@@ -587,7 +599,7 @@ pub fn create_http_router(ctx: Arc<ServerContext>) -> Router {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::server) mod tests {
     use super::*;
 
     #[test]
@@ -763,7 +775,7 @@ mod tests {
     }
 
     /// Minimal ServerContext over a throwaway temp DB for router-level tests.
-    fn test_ctx(api_key: &str) -> Arc<ServerContext> {
+    pub(in crate::server) fn test_ctx(api_key: &str) -> Arc<ServerContext> {
         test_ctx_with(api_key, 30)
     }
 
@@ -813,7 +825,7 @@ mod tests {
             subscriptions: Arc::new(
                 crate::server::conversation_subscriptions::ConversationSubscriptions::new(),
             ),
-            schedule_service: Arc::new(ScheduleService::new(storage)),
+            schedule_service: Arc::new(ScheduleService::new(storage, "local")),
             embedding_provider: None,
             active_agent_runs: Arc::new(RwLock::new(std::collections::HashMap::new())),
         })

@@ -24,7 +24,7 @@ pub fn schedule_task_tool_definition() -> ToolDefinition {
             "properties": {
                 "run_at": {
                     "type": "string",
-                    "description": "When to run (first time): relative e.g. 'in 30 minutes', or ISO 8601 e.g. '2025-02-01T09:00:00Z'. For recurring, this is the first run."
+                    "description": "When to run (first time): relative e.g. 'in 30 minutes', or ISO 8601. Without an offset ('2025-02-01T09:00') it is the server's local time, which is the user's time. For recurring, this is the first run and must match the schedule."
                 },
                 "message": {
                     "type": "string",
@@ -32,7 +32,7 @@ pub fn schedule_task_tool_definition() -> ToolDefinition {
                 },
                 "schedule": {
                     "type": "string",
-                    "description": "Optional. 'once' or omit = run once at run_at. For recurring, use 5-field cron (min hr dom mon dow, UTC): e.g. '0 * * * *' (every hour), '0 9 * * *' (daily 9am), '0 9 * * 1' (Monday 9am)."
+                    "description": "Optional. 'once' or omit = run once at run_at. For recurring, use 5-field cron (min hr dom mon dow) in the server's local time; do not convert to UTC. E.g. '0 * * * *' (every hour), '0 9 * * *' (daily 9am), '0 9 * * mon' (Monday 9am)."
                 },
                 "new_conversation": {
                     "type": "boolean",

@@ -6,11 +6,12 @@ mod http;
 mod mcp_api;
 mod mcp_manage;
 mod mcp_url_guard;
+mod scheduled_api;
 mod upload_policy;
 mod websocket;
 
 use crate::server::handlers::{run_scheduled_task, ServerContext};
-use crate::services::ScheduleService;
+use crate::services::{RunOutcome, ScheduleService};
 use crate::storage::ScheduledJob;
 use crate::{
     config::AppConfig,
@@ -324,7 +325,7 @@ fn build_server_context(
         mcp_oauth,
         mcp_config_store,
         subscriptions: Arc::new(conversation_subscriptions::ConversationSubscriptions::new()),
-        schedule_service: Arc::new(ScheduleService::new(storage)),
+        schedule_service: Arc::new(ScheduleService::new(storage, &config.embedded_tools.time.local_timezone)),
         embedding_provider,
         active_agent_runs: Arc::new(RwLock::new(HashMap::new())),
     }))
@@ -474,98 +475,73 @@ const SCHEDULER_MAX_CONCURRENT_JOBS: usize = 2;
 
 fn spawn_scheduler_loop(ctx: Arc<ServerContext>) {
     tokio::spawn(async move {
+        match ctx.schedule_service.migrate_legacy() {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(count = n, "Scheduler: converted schedules to local time"),
+            Err(e) => tracing::warn!(error = %e, "Scheduler: failed to convert old schedules"),
+        }
         // Recover jobs left in 'running' by a previous crash/restart before
         // scheduling anything new, so they don't stay stuck forever.
-        {
-            let storage = ctx.storage.clone();
-            match storage.recover_stuck_running_jobs(Utc::now().timestamp()) {
-                Ok(0) => {}
-                Ok(n) => tracing::warn!(
-                    count = n,
-                    "Scheduler: recovered jobs stuck in 'running' after restart"
-                ),
-                Err(e) => tracing::warn!(error = %e, "Scheduler: failed to recover stuck jobs"),
-            }
+        match ctx.storage.recover_stuck_running_jobs(Utc::now().timestamp()) {
+            Ok(0) => {}
+            Ok(n) => tracing::warn!(
+                count = n,
+                "Scheduler: recovered jobs stuck in 'running' after restart"
+            ),
+            Err(e) => tracing::warn!(error = %e, "Scheduler: failed to recover stuck jobs"),
         }
 
         let permits = Arc::new(tokio::sync::Semaphore::new(SCHEDULER_MAX_CONCURRENT_JOBS));
-
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(SCHEDULER_INTERVAL_SECS));
         interval.tick().await;
         loop {
-            interval.tick().await;
+            // "Run now" and edits wake the loop early.
+            tokio::select! {
+                _ = interval.tick() => {}
+                () = ctx.schedule_service.woken() => {}
+            }
             let now = Utc::now().timestamp();
-            let jobs: Vec<ScheduledJob> = {
-                let storage = ctx.storage.clone();
-                match storage.get_due_scheduled_jobs(now, SCHEDULER_BATCH_LIMIT) {
-                    Ok(j) => j,
-                    Err(e) => {
-                        tracing::warn!("Scheduler: failed to get due jobs: {}", e);
-                        continue;
-                    }
-                }
-            };
-            let mut join_set = tokio::task::JoinSet::new();
-            for job in jobs {
-                let taken = {
-                    let storage = ctx.storage.clone();
-                    match storage.set_scheduled_job_running(&job.id, now) {
-                        Ok(t) => t,
-                        Err(e) => {
-                            tracing::warn!(job_id = %job.id, "Scheduler: failed to mark running: {}", e);
-                            continue;
-                        }
-                    }
-                };
-                if !taken {
+            let jobs = match ctx.storage.get_due_scheduled_jobs(now, SCHEDULER_BATCH_LIMIT) {
+                Ok(j) => j,
+                Err(e) => {
+                    tracing::warn!("Scheduler: failed to get due jobs: {}", e);
                     continue;
                 }
-                let job_id = job.id.clone();
-                let job_ctx = ctx.clone();
-                let permits = permits.clone();
-                join_set.spawn(async move {
-                    // Concurrency cap applies to execution, not to taking the
-                    // batch: a burst of due jobs runs N-at-a-time instead of
-                    // serializing the whole batch behind one slow agent run.
-                    let _permit = permits.acquire_owned().await;
-                    // Catch panics inside the job so a crash can neither kill
-                    // the scheduler nor leave the row stuck in 'running'.
-                    use futures::FutureExt;
-                    let outcome = std::panic::AssertUnwindSafe(run_scheduled_task(job_ctx, job))
-                        .catch_unwind()
-                        .await;
-                    match outcome {
-                        Ok(r) => (job_id, r.map_err(|e| e.to_string())),
-                        Err(_) => (job_id, Err("Job task panicked".to_string())),
+            };
+            for job in jobs {
+                match ctx.storage.set_scheduled_job_running(&job.id, now) {
+                    // Detached: a slow run must not delay the next tick. The
+                    // semaphore bounds how many execute at once.
+                    Ok(true) => {
+                        tokio::spawn(run_and_record(ctx.clone(), job, permits.clone()));
                     }
-                });
-            }
-            while let Some(joined) = join_set.join_next().await {
-                match joined {
-                    Ok((_job_id, Ok(()))) => {}
-                    Ok((job_id, Err(msg))) => {
-                        tracing::warn!(job_id = %job_id, "Scheduler: job failed: {}", msg);
-                        let storage = ctx.storage.clone();
-                        let _ = storage.set_scheduled_job_completed(
-                            &job_id,
-                            Utc::now().timestamp(),
-                            true,
-                            Some(&msg),
-                        );
-                    }
-                    Err(join_err) => {
-                        // Should not happen: tasks catch their own panics and
-                        // are never aborted. Any row left 'running' is
-                        // recovered at the next startup.
-                        tracing::error!(
-                            error = %join_err,
-                            "Scheduler: job task terminated abnormally"
-                        );
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(job_id = %job.id, "Scheduler: failed to mark running: {}", e);
                     }
                 }
             }
         }
     });
+}
+
+/// Run one job and record its outcome, whatever happens inside.
+async fn run_and_record(ctx: Arc<ServerContext>, job: ScheduledJob, permits: Arc<tokio::sync::Semaphore>) {
+    use futures::FutureExt;
+    let _permit = permits.acquire_owned().await;
+    let job_id = job.id.clone();
+    // Catch panics so the row can't stay stuck in 'running'.
+    let outcome = match std::panic::AssertUnwindSafe(run_scheduled_task(ctx.clone(), job)).catch_unwind().await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(e)) => RunOutcome::Failed(format!("{e:#}")),
+        Err(_) => RunOutcome::Failed("Luna crashed while running this task".to_string()),
+    };
+    if !matches!(outcome, RunOutcome::Ok) {
+        tracing::warn!(%job_id, ?outcome, "Scheduler: job did not complete");
+    }
+    if let Err(e) = ctx.schedule_service.finish(&job_id, outcome) {
+        tracing::error!(%job_id, error = %e, "Scheduler: failed to record the outcome");
+    }
 }
 
 /// How often the background loop retries failed MCP servers (failed at
