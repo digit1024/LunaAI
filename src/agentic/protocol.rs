@@ -85,4 +85,13 @@ pub enum AgentUpdate {
     ModelError {
         error: String,
     },
+    /// A tool call hit an MCP server that needs a sign-in (sent at most once
+    /// per server per run). No durable side effect.
+    McpAuthRequired {
+        server: String,
+        display_name: String,
+        tool: String,
+        /// `needs_auth` | `auth_expired`
+        status: String,
+    },
 }

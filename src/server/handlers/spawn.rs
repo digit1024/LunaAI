@@ -549,6 +549,25 @@ async fn process_agent_update(
                 .broadcast(conversation_id, ServerEvent::Error { message: error })
                 .await;
         }
+        AgentUpdate::McpAuthRequired {
+            server,
+            display_name,
+            tool,
+            status,
+        } => {
+            subscriptions
+                .broadcast(
+                    conversation_id,
+                    ServerEvent::McpAuthRequired {
+                        conversation_id: cid,
+                        server,
+                        display_name,
+                        tool,
+                        status,
+                    },
+                )
+                .await;
+        }
     }
     Ok(())
 }

@@ -246,6 +246,21 @@ pub struct AgenticLoop {
     pub app_config: Option<Arc<crate::config::AppConfig>>,
     pub embedded_tools: EmbeddedToolRegistry,
     pub tool_call_timeout_secs: u64,
+    /// MCP servers already reported as needing a sign-in during the current
+    /// run (one `McpAuthRequired` per server per run). Reset by
+    /// [`process_message`](Self::process_message).
+    auth_notified: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+/// Tool result given to the model when an MCP server needs a sign-in.
+pub(crate) fn auth_required_tool_result(display_name: &str) -> ToolResult {
+    ToolResult {
+        content: format!(
+            "Tool unavailable: the user must sign in to {display_name} first. Tell the user and stop \
+             using this server's tools until they confirm."
+        ),
+        is_error: true,
+    }
 }
 
 impl AgenticLoop {
@@ -265,6 +280,7 @@ impl AgenticLoop {
                 &crate::config::EmbeddedToolsConfig::default(),
             ),
             tool_call_timeout_secs,
+            auth_notified: std::sync::Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -389,6 +405,7 @@ impl AgenticLoop {
         // call-span observability layer can tag every record without
         // changing the LlmClient trait signature.
         let conv_id = run_context.as_ref().and_then(|c| c.conversation_id);
+        self.auth_notified.lock().unwrap_or_else(|p| p.into_inner()).clear();
         crate::llm::CONVERSATION_ID
             .scope(conv_id, self.process_message_inner(messages, agent_tx, run_context))
             .await
@@ -1623,11 +1640,67 @@ impl AgenticLoop {
         }
     }
 
+    /// Sign-in gate for an MCP tool call. Returns the "sign in first" tool
+    /// result when the server providing `tool_call` needs a sign-in
+    /// (`needs_auth` / `auth_expired` state), or, with `failed`, when the
+    /// call itself was rejected as unauthorized. Emits `McpAuthRequired`
+    /// once per server per run. `None`: not a sign-in problem (or the tool
+    /// no longer routes to a server).
+    async fn auth_gate(
+        &self,
+        tool_call: &ToolCall,
+        agent_tx: Option<&tokio::sync::mpsc::Sender<AgentUpdate>>,
+        failed: bool,
+    ) -> Option<ToolResult> {
+        use agentic_loop::mcp_servers_registry::model::AuthState;
+        let (server, display_name, state) = {
+            let reg = self.mcp_registry.read().await;
+            let (server, _) = reg.connection_for_tool(&tool_call.name)?;
+            let display_name = reg
+                .server_config(&server)
+                .and_then(|c| c.display_name.clone())
+                .filter(|d| !d.trim().is_empty())
+                .unwrap_or_else(|| server.clone());
+            let state = reg.auth_state(&server);
+            (server, display_name, state)
+        };
+        let status = match state {
+            Some(AuthState::NeedsAuth { .. }) => "needs_auth",
+            Some(AuthState::AuthExpired { .. }) => "auth_expired",
+            // A connected server that rejected the session.
+            _ if failed => "auth_expired",
+            _ => return None,
+        };
+        let first = self
+            .auth_notified
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(server.clone());
+        tracing::info!(server = %server, tool = %tool_call.name, status, notify = first, "MCP tool call needs a sign-in");
+        if first && let Some(tx) = agent_tx {
+            let _ = tx
+                .send(AgentUpdate::McpAuthRequired {
+                    server,
+                    display_name: display_name.clone(),
+                    tool: tool_call.name.clone(),
+                    status: status.to_string(),
+                })
+                .await;
+        }
+        Some(auth_required_tool_result(&display_name))
+    }
+
     async fn execute_tool_with_retry(
         &self,
         tool_call: ToolCall,
         agent_tx: Option<&tokio::sync::mpsc::Sender<AgentUpdate>>,
     ) -> ToolResult {
+        // A server waiting for a sign-in can't serve the call: tell the
+        // model (and the user, via the chat card) instead of calling,
+        // retrying or restarting it.
+        if let Some(r) = self.auth_gate(&tool_call, agent_tx, false).await {
+            return r;
+        }
         let mut attempt: u8 = 0;
         let max_retries: u8 = 2;
         let per_call_timeout = Duration::from_secs(self.tool_call_timeout_secs);
@@ -1692,6 +1765,19 @@ impl AgenticLoop {
                 }
             };
             match outcome {
+                CallOutcome::Failed(agentic_loop::error::AgenticLoopError::MCPAuthRequired(msg)) => {
+                    // Rejected as unauthorized: no retry, no restart.
+                    if let Some(r) = self.auth_gate(&tool_call, agent_tx, true).await {
+                        return r;
+                    }
+                    tracing::info!(tool = %tool_call.name, reason = %msg, "MCP tool call needs a sign-in (server no longer routed)");
+                    return ToolResult {
+                        content: "Tool unavailable: the user must sign in to this tool's server first. Tell the \
+                                  user and stop using this server's tools until they confirm."
+                            .to_string(),
+                        is_error: true,
+                    };
+                }
                 CallOutcome::Failed(e) => {
                     if let Some(tx) = agent_tx {
                         let _ = tx.send(AgentUpdate::ToolError {
@@ -2279,6 +2365,113 @@ impl AgenticLoop {
                 is_error: true,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod mcp_auth_tests {
+    use super::*;
+    use agentic_loop::mcp::Tool;
+    use agentic_loop::mcp_config::model::MCPServerConfig;
+    use agentic_loop::mcp_connection::MCPConnection;
+    use agentic_loop::mcp_servers_registry::model::AuthState;
+
+    /// A registered (never connected) remote server listing `tool`.
+    fn register(reg: &mut MCPServerRegistry, name: &str, display: Option<&str>, tool: &str) -> Arc<RwLock<MCPConnection>> {
+        let cfg = MCPServerConfig {
+            url: Some("http://127.0.0.1:1/mcp".into()),
+            display_name: display.map(str::to_string),
+            ..Default::default()
+        };
+        let conn = MCPConnection::new(name.into(), cfg.clone());
+        *conn.tools_handle().write().unwrap() = Arc::new(vec![Tool::new(tool.to_string(), "d", serde_json::Map::new())]);
+        let handle = reg.insert_connection(name.into(), conn);
+        reg.server_configs.insert(name.into(), cfg);
+        handle
+    }
+
+    fn call(name: &str) -> ToolCall {
+        ToolCall { id: format!("id-{name}"), name: name.into(), parameters: serde_json::json!({}) }
+    }
+
+    /// Auth-expired / needs-auth servers: friendly tool result, no call /
+    /// retry / restart, one `McpAuthRequired` per server per run; the
+    /// expired server's cached tools stay listed for the model.
+    #[tokio::test]
+    async fn sign_in_required_result_and_single_event_per_server() {
+        let mut reg = MCPServerRegistry::new();
+        let notion = register(&mut reg, "notion", Some("Notion"), "notion_search");
+        notion.read().await.auth_expired_handle().store(true, std::sync::atomic::Ordering::Relaxed);
+        register(&mut reg, "linear", None, "linear_issues");
+        reg.set_auth_state("linear", AuthState::NeedsAuth { challenge: None });
+        let registry = Arc::new(RwLock::new(reg));
+        let llm = crate::llm::build_llm_client(&crate::config::ModelPreset::default());
+        let lp = AgenticLoop::new(registry.clone(), llm, None, 5);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+
+        for _ in 0..3 {
+            let r = tokio::time::timeout(Duration::from_secs(2), lp.execute_tool_with_retry(call("notion_search"), Some(&tx)))
+                .await
+                .expect("no call / retry / timeout path");
+            assert!(r.is_error);
+            assert!(r.content.contains("must sign in to Notion first"), "{}", r.content);
+        }
+        let r = lp.execute_tool_with_retry(call("linear_issues"), Some(&tx)).await;
+        assert!(r.is_error && r.content.contains("sign in to linear first"), "{}", r.content);
+        drop(tx);
+
+        let mut events = Vec::new();
+        while let Some(u) = rx.recv().await {
+            events.push(u);
+        }
+        let auth: Vec<(String, String, String, String)> = events
+            .iter()
+            .filter_map(|u| match u {
+                AgentUpdate::McpAuthRequired { server, display_name, tool, status } => {
+                    Some((server.clone(), display_name.clone(), tool.clone(), status.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            auth,
+            vec![
+                ("notion".into(), "Notion".into(), "notion_search".into(), "auth_expired".into()),
+                ("linear".into(), "linear".into(), "linear_issues".into(), "needs_auth".into()),
+            ]
+        );
+        assert_eq!(events.len(), 2, "no ToolError / retries: {events:?}");
+
+        // Not restarted: same session, still registered.
+        let reg = registry.read().await;
+        assert!(Arc::ptr_eq(&reg.servers["notion"], &notion));
+        assert_eq!(notion.read().await.generation(), 0);
+        drop(reg);
+
+        // The expired server's cached tools are still offered to the model.
+        let defs = lp.build_available_tools(&None).await.unwrap();
+        assert!(defs.iter().any(|d| d.name == "notion_search"));
+
+        // A new run notifies again (the per-run set is reset by process_message).
+        lp.auth_notified.lock().unwrap().clear();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        lp.execute_tool_with_retry(call("notion_search"), Some(&tx)).await;
+        drop(tx);
+        assert!(matches!(rx.recv().await, Some(AgentUpdate::McpAuthRequired { .. })));
+    }
+
+    /// Healthy servers are not gated.
+    #[tokio::test]
+    async fn connected_server_is_not_gated() {
+        let mut reg = MCPServerRegistry::new();
+        register(&mut reg, "ok", None, "ok_tool");
+        let registry = Arc::new(RwLock::new(reg));
+        let llm = crate::llm::build_llm_client(&crate::config::ModelPreset::default());
+        let lp = AgenticLoop::new(registry, llm, None, 5);
+        assert!(lp.auth_gate(&call("ok_tool"), None, false).await.is_none());
+        // An unauthorized call on it is reported as a sign-in problem.
+        let r = lp.auth_gate(&call("ok_tool"), None, true).await.unwrap();
+        assert!(r.is_error && r.content.contains("sign in to ok first"));
     }
 }
 

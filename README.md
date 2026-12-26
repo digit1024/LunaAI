@@ -185,6 +185,8 @@ Other endpoints:
 - `POST /api/mcp-servers/{name}/oauth/disconnect`: forget the tokens, back to `needs_auth`
 - `POST /api/mcp-servers/{name}/restart`
 
+If the agent tries a tool whose server needs a sign-in (`needs_auth` / `auth_expired`), the call is not made. The model is told to ask the user to sign in, and the conversation gets an `mcp_auth_required` WebSocket event (`{conversation_id, server, display_name, tool, status}`, once per server per run). The apps show it as an "Authorize <server> to continue" card.
+
 `redirect_kind` is `loopback` for desktop (the client listens on the redirect
 port), `app` for mobile (`luna://oauth/callback`), or `paste`.
 

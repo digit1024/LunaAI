@@ -196,6 +196,17 @@ pub enum ServerEvent {
     McpServerRemoved {
         name: String,
     },
+    /// The agent tried a tool whose MCP server needs a sign-in: show an
+    /// "Authorize <display_name> to continue" card in that conversation.
+    /// Sent to the conversation's viewers, at most once per server per run.
+    McpAuthRequired {
+        conversation_id: String,
+        server: String,
+        display_name: String,
+        tool: String,
+        /// `needs_auth` | `auth_expired`
+        status: String,
+    },
 }
 
 /// MCP server status, flattened into `MCPServerInfo` as `"status": "..."`.
@@ -391,3 +402,25 @@ impl MessageView {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Wire contract of the chat sign-in card event (clients depend on it).
+    #[test]
+    fn mcp_auth_required_json_contract() {
+        let ev = ServerEvent::McpAuthRequired {
+            conversation_id: "c1".into(),
+            server: "notion".into(),
+            display_name: "Notion".into(),
+            tool: "notion_search".into(),
+            status: "auth_expired".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&ev).unwrap(),
+            serde_json::json!({"type": "mcp_auth_required", "conversation_id": "c1", "server": "notion",
+                               "display_name": "Notion", "tool": "notion_search", "status": "auth_expired"})
+        );
+    }
+}
