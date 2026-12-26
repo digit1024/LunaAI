@@ -165,16 +165,25 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
           SafeArea(
             child: Column(
               children: [
-                Align(
-                  alignment: Alignment.topRight,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 4, right: 8),
-                    child: IconButton(
-                      icon: const Icon(Icons.close, size: 30),
-                      color: Colors.white70,
-                      tooltip: 'Leave voice mode',
-                      onPressed: widget.onClose,
-                    ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+                  child: Row(
+                    children: [
+                      if (widget.inputMode == VoiceInputMode.handsFree)
+                        Flexible(
+                          child: InterruptionLockButton(
+                            locked: _voice.locked,
+                            onChanged: _voice.setLocked,
+                          ),
+                        ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 30),
+                        color: Colors.white70,
+                        tooltip: 'Leave voice mode',
+                        onPressed: widget.onClose,
+                      ),
+                    ],
                   ),
                 ),
                 _UserTranscript(listenable: _voice.userTranscript),
@@ -193,7 +202,11 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
                         )
                       : _buildCenter(),
                 ),
-                _Footer(hint: _footerHint()),
+                ValueListenableBuilder<bool>(
+                  valueListenable: _voice.locked,
+                  builder: (context, locked, _) =>
+                      _Footer(hint: _footerHint(locked)),
+                ),
               ],
             ),
           ),
@@ -286,16 +299,18 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
     }
   }
 
-  String _footerHint() {
+  String _footerHint(bool locked) {
     switch (widget.inputMode) {
       case VoiceInputMode.handsFree:
         return switch (widget.state) {
           VoiceModeState.listening =>
             'Pause to send · tap to send now · hold to keep talking',
           VoiceModeState.speaking || VoiceModeState.thinking =>
-            widget.bargeIn
+            widget.bargeIn && !locked
                 ? 'Just start talking to interrupt · or tap the orb'
                 : 'Tap the orb to interrupt',
+          VoiceModeState.idle when locked =>
+            'Locked: Luna only listens when you tap',
           _ => '',
         };
       case VoiceInputMode.tap:
@@ -311,6 +326,44 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
           _ => '',
         };
     }
+  }
+}
+
+/// Toggles the hands-free interruption lock.
+class InterruptionLockButton extends StatelessWidget {
+  const InterruptionLockButton({
+    super.key,
+    required this.locked,
+    required this.onChanged,
+  });
+
+  final ValueListenable<bool> locked;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: locked,
+      builder: (context, isLocked, _) => Semantics(
+        toggled: isLocked,
+        child: TextButton.icon(
+          onPressed: () => onChanged(!isLocked),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            foregroundColor: isLocked ? Colors.black : Colors.white70,
+            backgroundColor: isLocked ? Colors.white : Colors.white12,
+            shape: const StadiumBorder(),
+          ),
+          icon: Icon(isLocked ? Icons.lock : Icons.lock_open, size: 20),
+          label: Text(
+            isLocked ? 'Locked' : 'Lock',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+    );
   }
 }
 

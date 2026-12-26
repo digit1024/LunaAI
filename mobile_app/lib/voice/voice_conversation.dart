@@ -36,7 +36,8 @@ class VoiceConversation {
     required this.stopStreaming,
     required this.tts,
     required this.stt,
-  });
+    @visibleForTesting MicStream? mic,
+  }) : _mic = mic ?? MicStream();
 
   final AppState Function() readState;
   final VoicePreferences Function() readPrefs;
@@ -69,10 +70,15 @@ class VoiceConversation {
   /// True once speech was detected in the current listening turn.
   final ValueNotifier<bool> hearingSpeech = ValueNotifier(false);
 
+  /// Hands-free lock for loud places: nothing Luna hears can interrupt her,
+  /// and after a reply she waits for a tap instead of listening again.
+  /// Applies to the current voice session only.
+  final ValueNotifier<bool> locked = ValueNotifier(false);
+
   /// Seconds spent in the current listening turn.
   final ValueNotifier<int> elapsedSeconds = ValueNotifier(0);
 
-  final MicStream _mic = MicStream();
+  final MicStream _mic;
   final EarconPlayer _earcons = EarconPlayer();
   final SpokenReplyTracker _tracker = SpokenReplyTracker();
   TurnDetector _detector = TurnDetector();
@@ -128,6 +134,7 @@ class VoiceConversation {
     caption.value = null;
     activity.value = null;
     _pendingInterruption = null;
+    locked.value = false;
     await _prepareRoute();
     if (_handsFree) {
       await beginListening();
@@ -162,7 +169,7 @@ class VoiceConversation {
   Future<void> _prepareRoute() async {
     final prefs = readPrefs();
     _headset = await _route.isHeadsetConnected();
-    if (_handsFree && prefs.bargeIn && !_headset) {
+    if (_handsFree && prefs.bargeIn && !locked.value && !_headset) {
       await _route.enterCall();
     } else {
       await _route.exitCall();
@@ -179,6 +186,7 @@ class VoiceConversation {
     caption.dispose();
     holding.dispose();
     hearingSpeech.dispose();
+    locked.dispose();
     elapsedSeconds.dispose();
   }
 
@@ -273,6 +281,28 @@ class VoiceConversation {
     }
   }
 
+  /// Turns the interruption lock on or off, also in the middle of a reply.
+  Future<void> setLocked(bool value) async {
+    if (!_active || locked.value == value) return;
+    locked.value = value;
+    unawaited(HapticFeedback.selectionClick());
+    if (value) {
+      await _stopMonitoring();
+    } else if (_stream != null && _mode == VoiceModeState.speaking) {
+      await _startMonitoring();
+    }
+  }
+
+  /// Hands-free listens again by itself; the other modes, and hands-free
+  /// while locked, wait for the user.
+  Future<void> _listenOrWait() async {
+    if (_handsFree && !locked.value) {
+      await beginListening();
+    } else {
+      setMode(VoiceModeState.idle);
+    }
+  }
+
   // ── Barge-in ─────────────────────────────────────────────────────────────
 
   /// Opens the mic while Luna speaks so the user can cut in by talking.
@@ -280,6 +310,7 @@ class VoiceConversation {
   /// whatever echo is left after cancellation.
   Future<void> _startMonitoring() async {
     if (!_active || !_handsFree || !readPrefs().bargeIn) return;
+    if (locked.value) return;
     if (_monitoring || _listening || _starting || _committing) return;
     final remoteTts = tts() is DuckableTts;
     final config = _headset
@@ -432,11 +463,7 @@ class VoiceConversation {
       if (!detectedSpeech && (durationMs < 400 || _handsFree)) {
         // A stray tap, or hands-free with nothing said.
         _mic.clear();
-        if (_handsFree) {
-          await beginListening();
-        } else {
-          setMode(VoiceModeState.idle);
-        }
+        await _listenOrWait();
         return;
       }
 
@@ -465,7 +492,7 @@ class VoiceConversation {
       final trimmed = text.trim();
       if (trimmed.isEmpty) {
         if (_handsFree) {
-          await beginListening();
+          await _listenOrWait();
         } else {
           _fail('No speech detected. Try again.');
         }
@@ -493,7 +520,7 @@ class VoiceConversation {
     } on SttException catch (e) {
       if (!_active || session != _session) return;
       if (_handsFree && e.message == 'No speech detected') {
-        await beginListening();
+        await _listenOrWait();
         return;
       }
       _fail(e.message);
@@ -699,11 +726,9 @@ class VoiceConversation {
         mode == VoiceModeState.error) {
       return;
     }
-    if (_handsFree) {
-      unawaited(beginListening());
-    } else {
-      setMode(VoiceModeState.idle);
-    }
+    // Audible cue that the mic stays off until a tap.
+    if (_handsFree && locked.value) _playEarcon(Earcon.sleep);
+    unawaited(_listenOrWait());
   }
 
   void _workingTick() {
