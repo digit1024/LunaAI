@@ -4,6 +4,8 @@ pub mod dto;
 mod handlers;
 mod http;
 mod mcp_api;
+mod mcp_manage;
+mod mcp_url_guard;
 mod upload_policy;
 mod websocket;
 
@@ -45,8 +47,8 @@ async fn launch(options: ServerOptions) -> Result<()> {
     let storage = init_storage(sqlite_settings).await?;
     let llm_observer = init_llm_audit_writer(storage.clone());
     let mcp_registry = Arc::new(RwLock::new(MCPServerRegistry::new()));
-    let mcp_config = load_mcp_config(&config);
-    initialize_mcp_registry(&mcp_registry, &mcp_config, &config).await;
+    let mcp_config_store = Arc::new(load_mcp_config_store(&config));
+    initialize_mcp_registry(&mcp_registry, &mcp_config_store.snapshot(), &config).await;
 
     // Token used to stop background work that spawns child processes (the MCP
     // retry loop) as soon as shutdown begins, so we never launch a fresh child
@@ -58,6 +60,7 @@ async fn launch(options: ServerOptions) -> Result<()> {
         prompt_manager,
         storage,
         mcp_registry,
+        mcp_config_store,
         embedding_provider,
         llm_observer,
     )?;
@@ -76,9 +79,10 @@ async fn launch(options: ServerOptions) -> Result<()> {
             "Some MCP servers failed at startup; background retry loop will retry them"
         );
     }
+    // Reads the live config each tick, so servers added at runtime are retried.
     spawn_mcp_retry_loop(
         ctx.mcp_registry.clone(),
-        convert_mcp_config(&mcp_config),
+        ctx.mcp_config_store.clone(),
         mcp_shutdown.clone(),
     );
     // Drop expired OAuth sign-ins (servers go back to needs_auth; pushed).
@@ -279,6 +283,7 @@ fn build_server_context(
     prompt_manager: PromptManager,
     storage: Arc<Storage>,
     mcp_registry: Arc<RwLock<MCPServerRegistry>>,
+    mcp_config_store: Arc<crate::config::mcp_store::McpConfigStore>,
     embedding_provider: Option<Arc<dyn crate::embeddings::EmbeddingProvider>>,
     llm_observer: Arc<dyn crate::llm::LlmObserver>,
 ) -> Result<Arc<ServerContext>> {
@@ -317,6 +322,7 @@ fn build_server_context(
         storage: storage.clone(),
         mcp_registry,
         mcp_oauth,
+        mcp_config_store,
         subscriptions: Arc::new(conversation_subscriptions::ConversationSubscriptions::new()),
         schedule_service: Arc::new(ScheduleService::new(storage)),
         embedding_provider,
@@ -355,10 +361,15 @@ fn load_config(path: Option<&PathBuf>) -> Result<AppConfig, config::ConfigError>
     }
 }
 
-fn load_mcp_config(config: &AppConfig) -> crate::config::MCPConfig {
-    crate::config::MCPConfig::load_from_json().unwrap_or_else(|err| {
+/// `mcp_config.json` as a store. If it can't be loaded, the `[mcp]` table of
+/// config.toml is served instead and editing from the apps is disabled (the
+/// broken file is never overwritten).
+fn load_mcp_config_store(config: &AppConfig) -> crate::config::mcp_store::McpConfigStore {
+    use crate::config::mcp_store::McpConfigStore;
+    let path = crate::config::MCPConfig::mcp_config_path();
+    McpConfigStore::load(&path).unwrap_or_else(|err| {
         tracing::warn!("Failed to load external MCP config: {}", err);
-        config.mcp.clone()
+        McpConfigStore::read_only(path, config.mcp.clone(), format!("mcp_config.json failed to load at startup ({err})"))
     })
 }
 
@@ -367,6 +378,13 @@ fn convert_mcp_config(config: &crate::config::MCPConfig) -> agentic_loop::mcp_co
     // Since both configs have identical structure, convert via JSON
     let json = serde_json::to_value(config).unwrap_or_default();
     serde_json::from_value(json).unwrap_or_else(|_| agentic_loop::mcp_config::MCPConfig::new())
+}
+
+/// Convert one server entry to the agentic-loop type (identical structure).
+pub(crate) fn convert_mcp_server_config(
+    config: &crate::config::MCPServerConfig,
+) -> Option<agentic_loop::mcp_config::model::MCPServerConfig> {
+    serde_json::to_value(config).ok().and_then(|v| serde_json::from_value(v).ok())
 }
 
 /// Initialize MCP registry from config and log the connected servers (with
@@ -565,7 +583,7 @@ const MCP_RETRY_INTERVAL_SECS: u64 = 600; // 10 minutes
 /// calls or the status endpoint; only the result commit takes a short write lock.
 fn spawn_mcp_retry_loop(
     registry: Arc<RwLock<MCPServerRegistry>>,
-    mcp_config: agentic_loop::mcp_config::MCPConfig,
+    mcp_config_store: Arc<crate::config::mcp_store::McpConfigStore>,
     shutdown: CancellationToken,
 ) {
     tokio::spawn(async move {
@@ -582,6 +600,8 @@ fn spawn_mcp_retry_loop(
                 _ = interval.tick() => {}
             }
 
+            // The live config (servers added / edited from the apps included).
+            let mcp_config = convert_mcp_config(&mcp_config_store.snapshot());
             // Collect the failed-but-retryable servers under a short read lock.
             let entries = {
                 let guard = registry.read().await;
@@ -868,10 +888,14 @@ mod convert_mcp_config_tests {
         use agentic_loop::mcp_servers_registry::MCPServerRegistry;
         let registry = std::sync::Arc::new(tokio::sync::RwLock::new(MCPServerRegistry::new()));
         registry.write().await.failed_servers.insert("x".into(), "boom".into());
-        let cfg: agentic_loop::mcp_config::MCPConfig =
+        let cfg: crate::config::MCPConfig =
             serde_json::from_str(r#"{"mcpServers":{"x":{"command":"false"}}}"#).unwrap();
+        let store = std::sync::Arc::new(crate::config::mcp_store::McpConfigStore::with_config(
+            std::env::temp_dir().join("luna_retry_loop_test_unused.json"),
+            cfg,
+        ));
         let token = tokio_util::sync::CancellationToken::new();
-        super::spawn_mcp_retry_loop(registry.clone(), cfg, token.clone());
+        super::spawn_mcp_retry_loop(registry.clone(), store, token.clone());
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert_eq!(std::sync::Arc::strong_count(&registry), 2, "loop should hold the registry");
         let t = std::time::Instant::now();

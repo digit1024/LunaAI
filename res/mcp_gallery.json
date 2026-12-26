@@ -1,0 +1,100 @@
+[
+  {
+    "id": "deepwiki",
+    "display_name": "DeepWiki",
+    "url": "https://mcp.deepwiki.com/mcp",
+    "auth": "none",
+    "description": "Ask questions about public GitHub repositories and read their generated documentation.",
+    "docs_url": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+  },
+  {
+    "id": "context7",
+    "display_name": "Context7",
+    "url": "https://mcp.context7.com/mcp",
+    "auth": "none",
+    "description": "Up-to-date, version-specific documentation and code examples for libraries.",
+    "docs_url": "https://github.com/upstash/context7"
+  },
+  {
+    "id": "cloudflare_docs",
+    "display_name": "Cloudflare Docs",
+    "url": "https://docs.mcp.cloudflare.com/mcp",
+    "auth": "none",
+    "description": "Search the Cloudflare developer documentation.",
+    "docs_url": "https://github.com/cloudflare/mcp-server-cloudflare"
+  },
+  {
+    "id": "notion",
+    "display_name": "Notion",
+    "url": "https://mcp.notion.com/mcp",
+    "auth": "oauth",
+    "description": "Search, read and edit pages and databases in your Notion workspace.",
+    "docs_url": "https://developers.notion.com/docs/mcp"
+  },
+  {
+    "id": "linear",
+    "display_name": "Linear",
+    "url": "https://mcp.linear.app/mcp",
+    "auth": "oauth",
+    "description": "Find, create and update Linear issues, projects and comments.",
+    "docs_url": "https://linear.app/docs/mcp"
+  },
+  {
+    "id": "atlassian",
+    "display_name": "Atlassian",
+    "url": "https://mcp.atlassian.com/v1/mcp",
+    "auth": "oauth",
+    "description": "Work with Jira issues and Confluence pages.",
+    "docs_url": "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/"
+  },
+  {
+    "id": "sentry",
+    "display_name": "Sentry",
+    "url": "https://mcp.sentry.dev/mcp",
+    "auth": "oauth",
+    "description": "Look up Sentry issues, errors and releases.",
+    "docs_url": "https://docs.sentry.io/product/sentry-mcp/"
+  },
+  {
+    "id": "vercel",
+    "display_name": "Vercel",
+    "url": "https://mcp.vercel.com",
+    "auth": "oauth",
+    "description": "Inspect Vercel projects, deployments and logs.",
+    "docs_url": "https://vercel.com/docs/mcp/vercel-mcp"
+  },
+  {
+    "id": "figma",
+    "display_name": "Figma",
+    "url": "https://mcp.figma.com/mcp",
+    "auth": "oauth",
+    "description": "Read Figma designs, components and variables.",
+    "docs_url": "https://help.figma.com/hc/en-us/articles/32132100833559"
+  },
+  {
+    "id": "supabase",
+    "display_name": "Supabase",
+    "url": "https://mcp.supabase.com/mcp",
+    "auth": "oauth",
+    "description": "Manage Supabase projects, query databases and read logs.",
+    "docs_url": "https://supabase.com/docs/guides/getting-started/mcp"
+  },
+  {
+    "id": "stripe",
+    "display_name": "Stripe",
+    "url": "https://mcp.stripe.com",
+    "auth": "oauth",
+    "description": "Work with Stripe customers, payments and the Stripe docs.",
+    "docs_url": "https://docs.stripe.com/mcp"
+  },
+  {
+    "id": "github",
+    "display_name": "GitHub",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "auth": "oauth",
+    "description": "Repositories, issues, pull requests and code search on GitHub.",
+    "docs_url": "https://github.com/github/github-mcp-server",
+    "needs_client_id": true,
+    "client_id_hint": "GitHub has no dynamic client registration: create a GitHub OAuth app (callback http://127.0.0.1:33418/callback) and enter its client ID and secret under Advanced."
+  }
+]

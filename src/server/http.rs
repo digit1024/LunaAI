@@ -541,7 +541,14 @@ pub fn create_http_router(ctx: Arc<ServerContext>) -> Router {
     let authed_http = Router::new()
         .route("/api/attach-file/{file_id}", delete(remove_file_handler))
         .route("/api/attachment/{uid}", get(attachment_file_handler))
-        .route("/api/mcp-servers", get(list_mcp_servers_handler))
+        .route("/api/mcp-servers", get(list_mcp_servers_handler).post(super::mcp_manage::add_handler))
+        // Add / edit / remove servers from the apps, probe, gallery.
+        .route("/api/mcp-servers/probe", post(super::mcp_manage::probe_handler))
+        .route(
+            "/api/mcp-servers/{name}",
+            axum::routing::patch(super::mcp_manage::patch_handler).delete(super::mcp_manage::delete_handler),
+        )
+        .route("/api/mcp-gallery", get(super::mcp_manage::gallery_handler))
         // Remote MCP OAuth (the client relays the authorization callback).
         .route("/api/mcp-servers/oauth/complete", post(super::mcp_api::oauth_complete_handler))
         .route("/api/mcp-servers/{name}/oauth/start", post(super::mcp_api::oauth_start_handler))
@@ -798,6 +805,10 @@ mod tests {
                     std::env::temp_dir().join(format!("luna_http_test_tokens_{}.json", Uuid::new_v4())),
                 ),
                 Default::default(),
+            )),
+            mcp_config_store: Arc::new(crate::config::mcp_store::McpConfigStore::with_config(
+                std::env::temp_dir().join(format!("luna_http_test_mcp_{}.json", Uuid::new_v4())),
+                crate::config::MCPConfig::default(),
             )),
             subscriptions: Arc::new(
                 crate::server::conversation_subscriptions::ConversationSubscriptions::new(),

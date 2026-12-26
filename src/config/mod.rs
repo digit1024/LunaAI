@@ -1,3 +1,5 @@
+pub mod mcp_store;
+
 use config::{Config, ConfigError, File};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -290,6 +292,10 @@ pub struct MCPServerConfig {
     /// decision is taken, so the next call goes to the restarted server.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serialize_calls: bool,
+    /// Tools policies (by name) that also get this server in scope, in
+    /// addition to their `enabled_mcp` globs (see `tools_policy.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools_policies: Vec<String>,
 }
 
 /// OAuth client settings for a remote MCP server.
@@ -343,6 +349,7 @@ impl std::fmt::Debug for MCPServerConfig {
             .field("display_name", &self.display_name)
             .field("disabled", &self.disabled)
             .field("serialize_calls", &self.serialize_calls)
+            .field("tools_policies", &self.tools_policies)
             .finish()
     }
 }
@@ -875,6 +882,12 @@ pub struct McpOAuthConfig {
     /// (headless setups). Empty = disabled. Not used yet.
     #[serde(default)]
     pub public_base_url: String,
+    /// Allow adding / probing MCP server URLs that resolve to private,
+    /// link-local, CGNAT, unique-local or loopback addresses (SSRF guard of
+    /// the add / probe API). Plain `http://localhost` / `127.0.0.1` / `[::1]`
+    /// URLs are always allowed (local dev servers).
+    #[serde(default)]
+    pub allow_private_mcp_urls: bool,
 }
 
 fn default_mcp_oauth_loopback_port() -> u16 {
@@ -891,6 +904,7 @@ impl Default for McpOAuthConfig {
             loopback_port: default_mcp_oauth_loopback_port(),
             flow_ttl_secs: default_mcp_oauth_flow_ttl_secs(),
             public_base_url: String::new(),
+            allow_private_mcp_urls: false,
         }
     }
 }
@@ -1290,20 +1304,12 @@ impl AppConfig {
 
 impl MCPConfig {
     /// Load MCP configuration from separate mcp_config.json file (Claude Desktop format)
+    /// Environment variables (`${env:VAR}`) are expanded. Reads through
+    /// [`mcp_store::McpConfigStore`] (the server keeps the store to edit the
+    /// file at runtime). Library API; the server binary uses the store.
+    #[allow(dead_code)]
     pub fn load_from_json() -> Result<Self, Box<dyn std::error::Error>> {
-        let mcp_config_path = Self::mcp_config_path();
-
-        if !mcp_config_path.exists() {
-            return Ok(Self::default());
-        }
-
-        let content = std::fs::read_to_string(mcp_config_path)?;
-        let mut config: MCPConfig = serde_json::from_str(&content)?;
-
-        // Expand environment variables in all fields
-        config.expand_env_vars();
-
-        Ok(config)
+        Ok(mcp_store::McpConfigStore::load(Self::mcp_config_path())?.snapshot())
     }
 
     /// Get the path to mcp_config.json

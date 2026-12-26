@@ -46,6 +46,11 @@ pub struct MCPServerConfig {
     /// decision is taken, so the next call goes to the restarted server.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serialize_calls: bool,
+    /// Tools policies (by name) that also get this server in scope, in
+    /// addition to their `enabled_mcp` globs. Written when a server is added
+    /// from the apps with "enable for profiles"; the host applies it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools_policies: Vec<String>,
 }
 
 /// OAuth client settings for a remote MCP server.
@@ -91,6 +96,7 @@ impl std::fmt::Debug for MCPServerConfig {
             .field("display_name", &self.display_name)
             .field("disabled", &self.disabled)
             .field("serialize_calls", &self.serialize_calls)
+            .field("tools_policies", &self.tools_policies)
             .finish()
     }
 }

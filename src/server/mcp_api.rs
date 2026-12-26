@@ -166,7 +166,7 @@ struct ApiError {
     code: &'static str,
 }
 
-fn api_error(status: StatusCode, code: &'static str, error: impl Into<String>) -> Response {
+pub(super) fn api_error(status: StatusCode, code: &'static str, error: impl Into<String>) -> Response {
     (status, Json(ApiError { error: error.into(), code })).into_response()
 }
 

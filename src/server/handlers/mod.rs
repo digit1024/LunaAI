@@ -40,6 +40,9 @@ pub struct ServerContext {
     /// OAuth sign-in for remote MCP servers (start / complete / cancel /
     /// disconnect); shares `mcp_registry` and its token store.
     pub mcp_oauth: Arc<agentic_loop::mcp_oauth::McpOAuthService>,
+    /// `mcp_config.json` (live config; servers added / edited / removed from
+    /// the apps are written here).
+    pub mcp_config_store: Arc<crate::config::mcp_store::McpConfigStore>,
     pub subscriptions: Arc<crate::server::conversation_subscriptions::ConversationSubscriptions>,
     pub schedule_service: Arc<ScheduleService>,
     /// Embedding provider for memory vector search. None when embedding is disabled.

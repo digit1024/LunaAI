@@ -200,6 +200,10 @@ async fn env() -> Env {
         storage: storage.clone(),
         mcp_registry: registry,
         mcp_oauth: Arc::new(oauth),
+        mcp_config_store: Arc::new(crate::config::mcp_store::McpConfigStore::with_config(
+            std::env::temp_dir().join(format!("luna_mcp_api_test_cfg_{}.json", Uuid::new_v4())),
+            crate::config::MCPConfig::default(),
+        )),
         subscriptions: Arc::new(crate::server::conversation_subscriptions::ConversationSubscriptions::new()),
         schedule_service: Arc::new(ScheduleService::new(storage)),
         embedding_provider: None,

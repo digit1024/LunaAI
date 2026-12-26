@@ -1,7 +1,8 @@
 //! Tools policy application: resolve profile → policy, filter MCP servers and tools by glob patterns.
 //!
 //! Pattern matching uses the `globset` crate (glob syntax: `*`, `?`, `**`).
-//! Empty `enabled_mcp` => no MCP servers in scope; empty `enabled_tools` => no tools allowed.
+//! Empty `enabled_mcp` => no MCP servers in scope (except servers whose `mcp_config.json` entry
+//! grants the policy via `tools_policies`); empty `enabled_tools` => no tools allowed.
 //!
 //! Policy is **pure**: it never mutates the shared `MCPServerRegistry`. The resulting
 //! `allowed_tool_names` set is the single source of truth for filtering tools per run
@@ -60,20 +61,29 @@ fn name_matches_any(name: &str, patterns: &[String]) -> bool {
 /// Pure policy computation: given registry guard and policy, returns the full allowed tool name set
 /// (MCP tools + internal tools + enabled embedded tools, after enabled_mcp / enabled_tools /
 /// disabled_tools filtering).
+/// Whether MCP server `server_name` is in scope of tools policy
+/// `policy_name`: matched by its `enabled_mcp` globs, or granted by the
+/// server entry's `tools_policies` list (servers added from the apps with
+/// "enable for profiles", see `mcp_config.json`).
+pub fn server_in_policy_scope(server_name: &str, server_grants: &[String], policy_name: &str, policy: &ToolsPolicy) -> bool {
+    name_matches_any(server_name, &policy.enabled_mcp) || server_grants.iter().any(|p| p == policy_name)
+}
+
 async fn compute_policy_result(
     guard: &MCPServerRegistry,
+    policy_name: &str,
     policy: &ToolsPolicy,
     embedded_tool_names: &[String],
 ) -> Result<HashSet<String>> {
-    let server_names: Vec<String> = guard.servers.keys().cloned().collect();
-    let allowed_servers: Vec<String> = if policy.enabled_mcp.is_empty() {
-        Vec::new()
-    } else {
-        server_names
-            .into_iter()
-            .filter(|name| name_matches_any(name, &policy.enabled_mcp))
-            .collect()
-    };
+    let allowed_servers: Vec<String> = guard
+        .servers
+        .keys()
+        .filter(|name| {
+            let grants = guard.server_config(name).map(|c| c.tools_policies.as_slice()).unwrap_or_default();
+            server_in_policy_scope(name, grants, policy_name, policy)
+        })
+        .cloned()
+        .collect();
 
     // Tool snapshots only: nothing here waits on a connection lock, so the
     // registry read guard is held for map lookups alone. A server that is
@@ -135,7 +145,7 @@ pub async fn compute_allowed_tool_names(
         .unwrap_or_else(ToolsPolicy::default);
     let embedded_names = crate::tools::enabled_tool_names(&app_config.embedded_tools);
     let guard = registry.read().await;
-    compute_policy_result(&guard, &policy, &embedded_names).await
+    compute_policy_result(&guard, &profile.tools_policy, &policy, &embedded_names).await
 }
 
 #[cfg(test)]
@@ -213,6 +223,30 @@ mod tests {
             .await
             .unwrap();
         assert!(!allowed.contains("shell_execute"));
+    }
+
+    /// A server entry's `tools_policies` grant puts it in scope of that
+    /// policy only, even when `enabled_mcp` doesn't match it.
+    #[tokio::test]
+    async fn server_grant_adds_server_to_named_policy_only() {
+        use agentic_loop::mcp::Tool;
+        use agentic_loop::mcp_config::model::MCPServerConfig;
+        use agentic_loop::mcp_connection::MCPConnection;
+        let cfg = MCPServerConfig { url: Some("https://x.example/mcp".into()), tools_policies: vec!["p".into()], ..Default::default() };
+        let conn = MCPConnection::new("added".into(), cfg.clone());
+        *conn.tools_handle().write().unwrap() = std::sync::Arc::new(vec![Tool::new("added_tool", "t", serde_json::Map::new())]);
+        let mut reg = MCPServerRegistry::new();
+        reg.insert_connection("added".into(), conn);
+        reg.server_configs.insert("added".into(), cfg);
+        let registry = RwLock::new(reg);
+        let mut app_config = AppConfig::default();
+        let pol = ToolsPolicy { enabled_mcp: Vec::new(), enabled_tools: vec!["*".into()], disabled_tools: Vec::new() };
+        app_config.tools_policies.insert("p".into(), pol.clone());
+        app_config.tools_policies.insert("q".into(), pol);
+        let p = compute_allowed_tool_names(&registry, &app_config, &profile_with_policy("p")).await.unwrap();
+        let q = compute_allowed_tool_names(&registry, &app_config, &profile_with_policy("q")).await.unwrap();
+        assert!(p.contains("added_tool"));
+        assert!(!q.contains("added_tool"));
     }
 
     #[tokio::test]

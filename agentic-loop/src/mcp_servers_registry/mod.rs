@@ -406,6 +406,107 @@ impl MCPServerRegistry {
         Ok(self)
     }
 
+    /// Add or update one server in a shared registry (same semantics as
+    /// [`initialize_from_config`](Self::initialize_from_config) for that one
+    /// entry, other servers untouched):
+    /// - disabled → disconnected, status `disabled`;
+    /// - config changed (or not connected yet) → (re)connect: `connected`,
+    ///   `needs_auth` / `auth_expired`, or `failed`;
+    /// - unchanged and connected → kept as is (a change of `display_name`
+    ///   or `tools_policies` alone doesn't reconnect).
+    ///
+    /// The registry lock is held only for map updates; the connect and any
+    /// shutdown run outside it. If the entry changed again or was removed
+    /// while connecting, the stale result is discarded.
+    pub async fn upsert_server_shared(registry: &RwLock<Self>, name: &str, config: MCPServerConfig) {
+        config.validate(name);
+        // Fields that don't affect the connection (UI name, policy grants).
+        let conn_view = |c: &MCPServerConfig| MCPServerConfig {
+            display_name: None,
+            tools_policies: Vec::new(),
+            ..c.clone()
+        };
+        let (old, connect, store) = {
+            let mut reg = registry.write().await;
+            let changed = reg.server_configs.get(name).map(conn_view) != Some(conn_view(&config));
+            reg.server_configs.insert(name.to_string(), config.clone());
+            reg.failed_servers.remove(name);
+            reg.disabled_servers.remove(name);
+            if config.auth.is_some() {
+                reg.oauth_servers.insert(name.to_string());
+            }
+            let authorizing = reg.auth_states.get(name) == Some(&AuthState::Authorizing);
+            if (config.disabled || changed || !reg.servers.contains_key(name)) && (!authorizing || config.disabled) {
+                reg.auth_states.remove(name);
+            }
+            let old = if config.disabled || changed { reg.remove_connection(name) } else { None };
+            if config.disabled {
+                reg.disabled_servers.insert(name.to_string());
+            }
+            let connect = !config.disabled
+                && !reg.servers.contains_key(name)
+                && reg.auth_states.get(name) != Some(&AuthState::Authorizing);
+            reg.notify_changed(name);
+            (old, connect, reg.token_store())
+        };
+        if let Some(old) = old {
+            disconnect_shared_bounded(old).await;
+        }
+        if !connect {
+            return;
+        }
+        let result = init_server(name.to_string(), config.clone(), store).await;
+        let mut reg = registry.write().await;
+        let current = reg.server_configs.get(name) == Some(&config) && !reg.servers.contains_key(name);
+        match result {
+            ServerInitResult::Connected { name, connection } if current => {
+                reg.failed_servers.remove(&name);
+                reg.insert_connection(name, *connection);
+                reg.warn_duplicate_tools();
+            }
+            ServerInitResult::Connected { mut connection, .. } => {
+                drop(reg);
+                disconnect_bounded(&mut connection).await;
+            }
+            ServerInitResult::Failed { name, error } if current => {
+                reg.failed_servers.insert(name.clone(), error);
+                reg.notify_changed(&name);
+            }
+            ServerInitResult::NeedsAuth { name, state } if current => reg.set_auth_state(&name, state),
+            _ => {}
+        }
+    }
+
+    /// Remove one server from a shared registry: drop all its state and shut
+    /// its connection down (bounded, outside the registry lock). Subscribers
+    /// are notified (the server is gone, i.e. "removed"). Returns whether
+    /// the server was known. OAuth tokens are not touched (see the token
+    /// store).
+    pub async fn remove_server_shared(registry: &RwLock<Self>, name: &str) -> bool {
+        let (known, old) = {
+            let mut reg = registry.write().await;
+            let known = reg.server_configs.contains_key(name)
+                || reg.servers.contains_key(name)
+                || reg.failed_servers.contains_key(name)
+                || reg.disabled_servers.contains(name)
+                || reg.auth_states.contains_key(name);
+            let old = reg.remove_connection(name);
+            reg.failed_servers.remove(name);
+            reg.disabled_servers.remove(name);
+            reg.server_configs.remove(name);
+            reg.auth_states.remove(name);
+            reg.oauth_servers.remove(name);
+            if known {
+                reg.notify_changed(name);
+            }
+            (known, old)
+        };
+        if let Some(old) = old {
+            disconnect_shared_bounded(old).await;
+        }
+        known
+    }
+
     /// Register a connected server (and its tool snapshot), replacing any
     /// previous connection under that name. Returns the shared handle.
     pub fn insert_connection(&mut self, name: String, connection: MCPConnection) -> Arc<RwLock<MCPConnection>> {
@@ -1191,6 +1292,72 @@ mod tests {
         assert_eq!(oe.server_status, ServerStatus::NeedsAuth);
         assert!(registry.uses_oauth("oauth_empty"));
         assert!(registry.failed_servers["sse_upper"].contains("not supported"));
+    }
+
+    #[tokio::test]
+    async fn single_server_upsert_and_remove() {
+        let registry = RwLock::new(MCPServerRegistry::new());
+        let keep: MCPServerConfig =
+            serde_json::from_str(r#"{"command":"definitely-not-a-real-binary-luna-u0"}"#).unwrap();
+        let keep_conn = {
+            let mut reg = registry.write().await;
+            seed_connection(&mut reg, "keep", &keep)
+        };
+        let mut rx = registry.read().await.subscribe_changes();
+
+        // Add: connect attempt → failed (binary doesn't exist); others untouched.
+        let cfg: MCPServerConfig =
+            serde_json::from_str(r#"{"command":"definitely-not-a-real-binary-luna-u1"}"#).unwrap();
+        MCPServerRegistry::upsert_server_shared(&registry, "new", cfg.clone()).await;
+        {
+            let reg = registry.read().await;
+            assert!(reg.failed_servers.contains_key("new"));
+            assert!(Arc::ptr_eq(&reg.servers["keep"], &keep_conn), "other servers untouched");
+        }
+        assert_eq!(rx.recv().await.unwrap(), "new");
+
+        // OAuth server without a token: needs_auth, not failed.
+        let oauth: MCPServerConfig =
+            serde_json::from_str(r#"{"url":"https://h.invalid/mcp","auth":{}}"#).unwrap();
+        MCPServerRegistry::upsert_server_shared(&registry, "oauth", oauth).await;
+        assert_eq!(
+            registry.read().await.auth_states.get("oauth"),
+            Some(&AuthState::NeedsAuth { challenge: None })
+        );
+
+        // Disable → disabled; enable → reconnect attempted (failed again).
+        let mut off = cfg.clone();
+        off.disabled = true;
+        MCPServerRegistry::upsert_server_shared(&registry, "new", off).await;
+        {
+            let reg = registry.read().await;
+            assert!(reg.disabled_servers.contains("new") && !reg.failed_servers.contains_key("new"));
+        }
+        MCPServerRegistry::upsert_server_shared(&registry, "new", cfg).await;
+        assert!(registry.read().await.failed_servers.contains_key("new"));
+
+        // Unchanged connected server: connection kept.
+        MCPServerRegistry::upsert_server_shared(&registry, "keep", keep.clone()).await;
+        assert!(Arc::ptr_eq(&registry.read().await.servers["keep"], &keep_conn));
+        // A UI-only change (display name) neither reconnects nor loses it.
+        let renamed = MCPServerConfig { display_name: Some("Keep".into()), ..keep };
+        MCPServerRegistry::upsert_server_shared(&registry, "keep", renamed).await;
+        {
+            let reg = registry.read().await;
+            assert!(Arc::ptr_eq(&reg.servers["keep"], &keep_conn));
+            assert_eq!(reg.server_config("keep").unwrap().display_name.as_deref(), Some("Keep"));
+        }
+
+        // Remove: gone everywhere, notified; unknown → false.
+        while rx.try_recv().is_ok() {}
+        assert!(MCPServerRegistry::remove_server_shared(&registry, "keep").await);
+        assert_eq!(rx.recv().await.unwrap(), "keep");
+        assert!(!MCPServerRegistry::remove_server_shared(&registry, "keep").await);
+        let reg = registry.read().await;
+        assert!(!reg.servers.contains_key("keep") && reg.server_config("keep").is_none());
+        let names: Vec<String> =
+            reg.get_all_server_names_and_statuses().await.unwrap().into_iter().map(|s| s.server_name).collect();
+        assert!(!names.contains(&"keep".to_string()));
     }
 
     #[tokio::test]

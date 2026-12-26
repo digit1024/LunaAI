@@ -188,6 +188,30 @@ Other endpoints:
 `redirect_kind` is `loopback` for desktop (the client listens on the redirect
 port), `app` for mobile (`luna://oauth/callback`), or `paste`.
 
+#### Adding servers from the apps
+
+Remote MCP servers can also be added, edited and removed through the API
+(this is what the desktop and mobile apps use). Changes are written to
+`mcp_config.json`: unknown keys and `${env:VAR}` references are kept, saves are
+atomic, and a new file is created with mode 0600. Header values and client
+secrets are stored in that file but never returned. Each server connects right
+away (→ `connected`, `needs_auth` or `failed`). URLs must be `https` (plain
+`http` only for `localhost` / `127.0.0.1` / `[::1]`). URLs that resolve to
+private, link-local, CGNAT or unique-local addresses are rejected unless
+`[mcp_oauth] allow_private_mcp_urls = true`.
+
+- `POST /api/mcp-servers/probe {url, headers?}` → `{result: no_auth|oauth|needs_headers|not_mcp|unreachable, tools?, tool_count?, issuer?, scopes?, dcr_supported?, needs_client_id?, suggested_name, suggested_display_name, error?}`. Nothing is saved.
+- `POST /api/mcp-servers {name, url, display_name?, headers?, auth?: {client_id?, client_secret?, scope?}, enable_for_profiles?: [...]}` → `201` with the server entry plus `profiles_with_access` and `profiles_without_access`. `name` is `[a-z0-9_-]{1,48}`. `enable_for_profiles` grants each listed profile's tools policy access to the server. The grant is stored on the server entry as `"tools_policies": [...]` and works in addition to `enabled_mcp`. A policy shared by several profiles grants all of them.
+- `PATCH /api/mcp-servers/{name} {display_name?, disabled?, url?, headers?}` → the entry. `headers` is merged: a string value sets a header and `null` removes it. `url` and `headers` can only be changed on http servers.
+- `DELETE /api/mcp-servers/{name}` → `204`. This disconnects the server, cancels a pending sign-in, deletes its stored OAuth tokens, and removes it from the config.
+- `GET /api/mcp-gallery` → curated presets (`[{id, display_name, url, auth, description, docs_url, needs_client_id?, client_id_hint?, header_hint?, installed}]`).
+
+Errors are `{error, code}`. The codes are `invalid_name`, `name_taken`, `invalid_url`,
+`url_not_allowed`, `invalid_headers`, `env_reference_not_allowed` (`${env:...}` is only
+allowed in hand-written config entries), `unknown_profile`, `not_found`, `not_editable`
+(a server defined outside `mcp_config.json`, or url/headers on a stdio server) and
+`config_write_failed`.
+
 #### Thin desktop client (COSMIC)
 ```bash
 unset ARGV0 && cargo run -p luna_thin_ui

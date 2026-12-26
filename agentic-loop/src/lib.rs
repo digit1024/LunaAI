@@ -7,6 +7,7 @@ pub mod mcp_config;
 pub mod mcp_connection;
 pub mod mcp_servers_registry;
 pub mod mcp_oauth;
+pub mod mcp_probe;
 
 /// MCP protocol types used in this crate's public API, re-exported from the
 /// official `rmcp` SDK so dependents don't need a direct `rmcp` dependency.

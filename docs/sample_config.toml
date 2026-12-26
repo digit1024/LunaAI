@@ -210,6 +210,7 @@ api_key = "change-me-openssl-rand-hex-32-please-change-me"  # >= 32 chars, requi
 loopback_port = 33418        # desktop redirect http://127.0.0.1:<port>/callback (keep stable)
 flow_ttl_secs = 600          # a started sign-in expires after this
 public_base_url = ""         # reserved: server-owned callback for headless setups
+allow_private_mcp_urls = false  # let the add/probe API reach private/LAN/link-local addresses
 
 # ── Workspace file references (@file: / @folder:) ──
 # Expand typed references like `@file:src/main.rs:1-40` or `@folder:docs` inline.
