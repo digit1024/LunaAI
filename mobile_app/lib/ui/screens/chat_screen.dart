@@ -35,6 +35,7 @@ import '../widgets/mcp_auth_prompt_card.dart';
 import '../widgets/typing_bubble.dart';
 import '../widgets/full_screen_layer.dart';
 import '../widgets/voice_mode_overlay.dart';
+import 'scheduled_tasks_screen.dart';
 import 'settings_screen.dart';
 import 'voice_settings_screen.dart';
 
@@ -1172,10 +1173,18 @@ class _ChatDrawer extends ConsumerWidget {
           ),
           ListTile(
             leading: const Icon(Icons.hub_outlined),
-            title: const Text('MCP Servers'),
+            title: const Text('Plugins'),
             onTap: () {
               Navigator.pop(context);
               onMcpServers();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.event_repeat),
+            title: const Text('Scheduled tasks'),
+            onTap: () {
+              Navigator.pop(context);
+              openScheduledTasks(context);
             },
           ),
           const Divider(),

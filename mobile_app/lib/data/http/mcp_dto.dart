@@ -232,7 +232,7 @@ String mcpFriendlyError(
     case 'unknown_profile':
       return 'One of the selected profiles no longer exists';
     case 'config_write_failed':
-      return "Luna couldn't save the MCP server config";
+      return "Luna couldn't save the plugin";
     default:
       return message.isEmpty ? 'Something went wrong.' : message;
   }

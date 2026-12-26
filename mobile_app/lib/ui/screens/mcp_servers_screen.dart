@@ -60,7 +60,7 @@ class _McpServersScreenState extends ConsumerState<McpServersScreen> {
       (_, error) {
         if (error != null &&
             error.isNotEmpty &&
-            error.contains('MCP servers')) {
+            error.contains('Failed to load plugins')) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(error)),
           );
@@ -85,7 +85,7 @@ class _McpServersScreenState extends ConsumerState<McpServersScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('MCP Servers'),
+        title: const Text('Plugins'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: controller.openConversations,
@@ -105,7 +105,7 @@ class _McpServersScreenState extends ConsumerState<McpServersScreen> {
                 MaterialPageRoute<void>(builder: (_) => const McpAddScreen()),
               ),
               icon: const Icon(Icons.add),
-              label: const Text('Add connector'),
+              label: const Text('Add plugin'),
             )
           : null,
     );
@@ -127,7 +127,7 @@ class _McpServersBody extends StatelessWidget {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text('Connect to a server to view MCP servers'),
+          child: Text('Connect to a server to view plugins'),
         ),
       );
     }
@@ -136,7 +136,7 @@ class _McpServersBody extends StatelessWidget {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text('No MCP servers found'),
+          child: Text('No plugins yet'),
         ),
       );
     }
@@ -229,7 +229,7 @@ class _McpServerCard extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: Text('Remove ${server.label}?'),
         content: Text(
-          'Luna will delete ${server.label} from its MCP config'
+          'Luna will delete ${server.label} from its plugins'
           '${server.isOAuth ? ' and forget its sign-in' : ''}. '
           'You can add it again later.',
         ),

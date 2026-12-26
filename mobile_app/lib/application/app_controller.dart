@@ -336,8 +336,8 @@ class AppController extends Notifier<AppState> {
       final response = await client.listMcpServers();
       _mcp.setServers(response.servers);
     } catch (e) {
-      debugPrint('Failed to load MCP servers: $e');
-      state = state.copyWith(error: 'Failed to load MCP servers: $e');
+      debugPrint('Failed to load plugins: $e');
+      state = state.copyWith(error: 'Failed to load plugins: $e');
     }
   }
 

@@ -8,6 +8,7 @@ import '../../core/config/server_config.dart';
 import '../../data/ws/ws_dto.dart';
 import '../../voice/voice_preferences.dart';
 import '../widgets/conversation_card.dart';
+import 'scheduled_tasks_screen.dart';
 import 'settings_screen.dart';
 import '../widgets/rename_conversation_dialog.dart';
 
@@ -334,6 +335,7 @@ class _Header extends StatelessWidget {
             onSelected: (value) {
               if (value == 'memories') onMemories();
               if (value == 'mcp') onMcpServers();
+              if (value == 'tasks') openScheduledTasks(context);
             },
             itemBuilder: (context) => [
               const PopupMenuItem(
@@ -348,7 +350,15 @@ class _Header extends StatelessWidget {
                 value: 'mcp',
                 child: ListTile(
                   leading: Icon(Icons.hub_outlined),
-                  title: Text('MCP Servers'),
+                  title: Text('Plugins'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'tasks',
+                child: ListTile(
+                  leading: Icon(Icons.event_repeat),
+                  title: Text('Scheduled tasks'),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
@@ -572,10 +582,18 @@ class _ChatDrawer extends ConsumerWidget {
           ),
           ListTile(
             leading: const Icon(Icons.hub_outlined),
-            title: const Text('MCP Servers'),
+            title: const Text('Plugins'),
             onTap: () {
               Navigator.pop(context);
               onMcpServers();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.event_repeat),
+            title: const Text('Scheduled tasks'),
+            onTap: () {
+              Navigator.pop(context);
+              openScheduledTasks(context);
             },
           ),
           const Divider(),

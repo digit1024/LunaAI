@@ -113,8 +113,8 @@ class NotificationService {
     if (Platform.isAndroid) {
       const androidDetails = AndroidNotificationDetails(
         'luna_mcp',
-        'MCP servers',
-        channelDescription: 'Sign-in reminders for MCP servers.',
+        'Plugins',
+        channelDescription: 'Sign-in reminders for plugins.',
         importance: Importance.defaultImportance,
         priority: Priority.defaultPriority,
       );

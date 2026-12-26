@@ -5,7 +5,7 @@ import '../../application/app_controller.dart';
 import '../../application/mcp_add.dart';
 import '../../data/http/mcp_dto.dart';
 
-/// "Add connector": curated gallery or a custom URL with a live check.
+/// "Add plugin": curated gallery or a custom URL with a live check.
 class McpAddScreen extends ConsumerStatefulWidget {
   const McpAddScreen({super.key});
 
@@ -46,7 +46,7 @@ class _McpAddScreenState extends ConsumerState<McpAddScreen> {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Add connector'),
+          title: const Text('Add plugin'),
           bottom: const TabBar(
             tabs: [Tab(text: 'Gallery'), Tab(text: 'Custom URL')],
           ),

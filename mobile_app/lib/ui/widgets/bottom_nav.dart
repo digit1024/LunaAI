@@ -46,7 +46,7 @@ Expanded(
   child: IconButton(
     onPressed: onMcpServers,
     icon: const Icon(Icons.hub_outlined),
-    tooltip: 'MCP Servers',
+    tooltip: 'Plugins',
   ),
 ),
 Expanded(
