@@ -417,6 +417,95 @@ impl OAuthStart {
     }
 }
 
+/// One preset of `GET /api/mcp-gallery`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GalleryEntry {
+    pub id: String,
+    pub display_name: String,
+    pub url: String,
+    /// `"none"` | `"oauth"` | `"headers"`
+    #[serde(default)]
+    pub auth: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub docs_url: String,
+    #[serde(default)]
+    pub needs_client_id: Option<bool>,
+    #[serde(default)]
+    pub client_id_hint: Option<String>,
+    #[serde(default)]
+    pub header_hint: Option<String>,
+    /// A configured server already uses this URL.
+    #[serde(default)]
+    pub installed: bool,
+}
+
+impl GalleryEntry {
+    pub fn needs_client_id(&self) -> bool {
+        self.needs_client_id.unwrap_or(false)
+    }
+}
+
+/// Outcome of `POST /api/mcp-servers/probe`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeOutcome {
+    NoAuth,
+    Oauth,
+    NeedsHeaders,
+    NotMcp,
+    Unreachable,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Response of `POST /api/mcp-servers/probe`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ProbeResult {
+    pub result: ProbeOutcome,
+    #[serde(default)]
+    pub tool_count: Option<u32>,
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
+    #[serde(default)]
+    pub issuer: Option<String>,
+    #[serde(default)]
+    pub scopes: Option<Vec<String>>,
+    #[serde(default)]
+    pub dcr_supported: Option<bool>,
+    #[serde(default)]
+    pub needs_client_id: Option<bool>,
+    #[serde(default)]
+    pub suggested_name: String,
+    #[serde(default)]
+    pub suggested_display_name: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl ProbeResult {
+    /// Host of the issuer (`https://github.com/login/oauth` → `github.com`).
+    pub fn issuer_host(&self) -> Option<String> {
+        let issuer = self.issuer.as_deref()?;
+        url::Url::parse(issuer)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .or_else(|| Some(issuer.to_string()))
+    }
+}
+
+/// `201` response of `POST /api/mcp-servers`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AddServerResponse {
+    #[serde(flatten)]
+    pub server: MCPServerInfo,
+    #[serde(default)]
+    pub profiles_with_access: Vec<String>,
+    #[serde(default)]
+    pub profiles_without_access: Vec<String>,
+}
+
 /// Error body of the MCP endpoints: `{"error": "<message>", "code": "<code>"}`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ApiErrorBody {
@@ -561,5 +650,75 @@ mod mcp_dto_tests {
             serde_json::to_string(&OAuthRedirectKind::Loopback).unwrap(),
             r#""loopback""#
         );
+    }
+
+    #[test]
+    fn gallery_parses() {
+        let json = r#"[
+            {"id":"deepwiki","display_name":"DeepWiki","url":"https://mcp.deepwiki.com/mcp",
+             "auth":"none","description":"d","docs_url":"https://x","installed":true},
+            {"id":"github","display_name":"GitHub","url":"https://api.githubcopilot.com/mcp/",
+             "auth":"oauth","description":"d","docs_url":"https://x","needs_client_id":true,
+             "client_id_hint":"make an app"},
+            {"id":"k","display_name":"K","url":"https://k/mcp","auth":"headers",
+             "description":"","docs_url":"","header_hint":"Authorization: Bearer <key>"}
+        ]"#;
+        let g: Vec<GalleryEntry> = serde_json::from_str(json).unwrap();
+        assert!(g[0].installed && !g[0].needs_client_id());
+        assert!(g[1].needs_client_id() && !g[1].installed);
+        assert_eq!(g[1].client_id_hint.as_deref(), Some("make an app"));
+        assert_eq!(g[2].header_hint.as_deref(), Some("Authorization: Bearer <key>"));
+    }
+
+    #[test]
+    fn probe_parses_every_result() {
+        let oauth: ProbeResult = serde_json::from_str(
+            r#"{"result":"oauth","issuer":"https://github.com/login/oauth","scopes":["repo"],
+                "dcr_supported":false,"needs_client_id":true,
+                "suggested_name":"github","suggested_display_name":"Github"}"#,
+        )
+        .unwrap();
+        assert_eq!(oauth.result, ProbeOutcome::Oauth);
+        assert_eq!(oauth.issuer_host().as_deref(), Some("github.com"));
+        assert_eq!(oauth.needs_client_id, Some(true));
+
+        let ok: ProbeResult = serde_json::from_str(
+            r#"{"result":"no_auth","tool_count":2,"tools":["a","b"],
+                "suggested_name":"deepwiki","suggested_display_name":"Deepwiki"}"#,
+        )
+        .unwrap();
+        assert_eq!(ok.result, ProbeOutcome::NoAuth);
+        assert_eq!(ok.tool_count, Some(2));
+
+        for (wire, want) in [
+            ("needs_headers", ProbeOutcome::NeedsHeaders),
+            ("not_mcp", ProbeOutcome::NotMcp),
+            ("unreachable", ProbeOutcome::Unreachable),
+            ("something_new", ProbeOutcome::Unknown),
+        ] {
+            let json = format!(
+                r#"{{"result":"{wire}","error":"e","suggested_name":"n","suggested_display_name":"N"}}"#
+            );
+            let r: ProbeResult = serde_json::from_str(&json).unwrap();
+            assert_eq!(r.result, want);
+            assert_eq!(r.error.as_deref(), Some("e"));
+        }
+    }
+
+    #[test]
+    fn add_response_parses() {
+        let json = r#"{"name":"notion","display_name":"Notion","transport":"http","auth":"oauth",
+            "url":"https://mcp.notion.com/mcp","tool_count":0,"tools":[],"status":"needs_auth",
+            "profiles_with_access":["default"],"profiles_without_access":["kids"]}"#;
+        let r: AddServerResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(r.server.name, "notion");
+        assert!(matches!(r.server.status, MCPServerStatus::NeedsAuth));
+        assert_eq!(r.profiles_with_access, vec!["default"]);
+        assert_eq!(r.profiles_without_access, vec!["kids"]);
+
+        let failed = r#"{"name":"x","tool_count":0,"tools":[],"status":"failed","error":"boom"}"#;
+        let r: AddServerResponse = serde_json::from_str(failed).unwrap();
+        assert!(matches!(r.server.status, MCPServerStatus::Failed { ref error } if error == "boom"));
+        assert!(r.profiles_without_access.is_empty());
     }
 }

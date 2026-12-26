@@ -28,6 +28,7 @@ use crate::ui::handlers::{
     handle_chat_messages,
     handle_history_memories_messages,
     handle_mcp_messages,
+    handle_mcp_manage_messages,
     handle_navigation_messages,
     handle_settings_messages,
     handle_server_event_messages,
@@ -174,6 +175,8 @@ pub enum Message {
         result: Result<crate::server::dto::MCPServerInfo, crate::client::http_client::McpApiError>,
     },
     McpDismissError(String),
+    /// Add connector dialog and card management (remove, enable, rename).
+    McpManage(crate::ui::handlers::mcp_manage::McpManageMsg),
 
     // Tick for animations
     Tick(cosmic::iced::time::Instant),
@@ -516,6 +519,8 @@ pub struct LunaThinApp {
     pub mcp_expanded_servers: HashSet<String>,
     /// Sign-in flows, card errors and confirmations on the MCP page.
     pub mcp: crate::ui::handlers::mcp::McpUiState,
+    /// Open "Add connector" view (replaces the server list while open).
+    pub mcp_add: Option<crate::ui::handlers::mcp_manage::AddConnectorState>,
 
     // History page
     pub history_search: String,
@@ -641,6 +646,7 @@ impl LunaThinApp {
             mcp_servers: Vec::new(),
             mcp_expanded_servers: HashSet::new(),
             mcp: Default::default(),
+            mcp_add: None,
             history_search: String::new(),
             history_search_results: Vec::new(),
             renaming_conversation: None,
@@ -1931,6 +1937,9 @@ impl Application for LunaThinApp {
         
         // MCP sign-in / management
         if let Some(task) = handle_mcp_messages(self, message.clone()) {
+            return task;
+        }
+        if let Some(task) = handle_mcp_manage_messages(self, message.clone()) {
             return task;
         }
 

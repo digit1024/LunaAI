@@ -3,13 +3,15 @@
 
 use cosmic::{
     iced::{Color, Length},
-    widget::{self, button, container, text, Column, Row},
+    widget::{self, button, container, text, text_input, Column, Row},
     Element,
 };
 
 use crate::server::dto::{MCPServerInfo, MCPServerStatus};
 use crate::ui::app::{ConnectionStatus, LunaThinApp, Message};
 use crate::ui::handlers::mcp::{FlowPhase, McpFlow};
+use crate::ui::handlers::mcp_manage::McpManageMsg;
+use crate::ui::pages::mcp_add_dialog::add_connector_view;
 use crate::ui::pages::mcp_paste_dialog::paste_dialog;
 use crate::ui::widgets::page_header;
 
@@ -44,15 +46,35 @@ pub fn mcp_servers_page(app: &LunaThinApp) -> Element<'_, Message> {
 
     if app.connection_status != ConnectionStatus::Connected {
         content = content.push(empty_card("Connect to a server to view MCP servers", 12));
-    } else if app.mcp_servers.is_empty() {
+    } else if let Some(add) = &app.mcp_add {
+        content = content.push(add_connector_view(app, add));
+    } else {
+        content = content.push(
+            Row::new()
+                .push(cosmic::widget::Space::new().width(Length::Fill))
+                .push(
+                    button::suggested("Add connector")
+                        .on_press(Message::McpManage(McpManageMsg::OpenAdd)),
+                ),
+        );
+        content = push_server_list(app, content);
+    }
+
+    widget::scrollable(content).into()
+}
+
+fn push_server_list<'a>(
+    app: &'a LunaThinApp,
+    mut content: Column<'a, Message, cosmic::Theme>,
+) -> Column<'a, Message, cosmic::Theme> {
+    if app.mcp_servers.is_empty() {
         content = content.push(empty_card("No MCP servers found", 16));
     } else {
         for server in &app.mcp_servers {
             content = content.push(server_card(app, server));
         }
     }
-
-    widget::scrollable(content).into()
+    content
 }
 
 fn empty_card(msg: &'static str, padding: u16) -> Element<'static, Message> {
@@ -140,6 +162,12 @@ fn actions<'a>(app: &'a LunaThinApp, server: &'a MCPServerInfo, flow: Option<&Mc
         MCPServerStatus::Failed { .. } => {
             row = row.push(button::standard("Retry").on_press(Message::McpRestart(name)));
         }
+        MCPServerStatus::Disabled => {
+            row = row.push(
+                button::suggested("Enable")
+                    .on_press(Message::McpManage(McpManageMsg::SetDisabled(name, false))),
+            );
+        }
         MCPServerStatus::Connected if server.auth.as_deref() == Some("oauth") => {
             if app.mcp.confirm_disconnect.as_deref() == Some(server.name.as_str()) {
                 return None; // the confirmation row replaces the actions
@@ -149,6 +177,66 @@ fn actions<'a>(app: &'a LunaThinApp, server: &'a MCPServerInfo, flow: Option<&Mc
         _ => return None,
     }
     Some(row.into())
+}
+
+/// Rename / Disable / Remove, with the inline rename editor and the
+/// remove confirmation.
+fn manage_section<'a>(app: &'a LunaThinApp, server: &'a MCPServerInfo) -> Element<'a, Message> {
+    let name = &server.name;
+    if let Some((_, draft)) = app.mcp.renaming.as_ref().filter(|(n, _)| n == name) {
+        return Row::new()
+            .spacing(8)
+            .align_y(cosmic::iced::Alignment::Center)
+            .push(
+                text_input(server.name.as_str(), draft)
+                    .on_input(|v| Message::McpManage(McpManageMsg::RenameChanged(v)))
+                    .on_submit(|_| Message::McpManage(McpManageMsg::RenameSave))
+                    .width(Length::Fill),
+            )
+            .push(button::suggested("Save").on_press(Message::McpManage(McpManageMsg::RenameSave)))
+            .push(button::standard("Cancel").on_press(Message::McpManage(McpManageMsg::RenameCancel)))
+            .into();
+    }
+    if app.mcp.confirm_remove.as_deref() == Some(name.as_str()) {
+        return container(
+            Column::new()
+                .spacing(8)
+                .push(
+                    text(format!(
+                        "Remove {}? Luna disconnects it, forgets its sign-in and deletes it from mcp_config.json.",
+                        server.label()
+                    ))
+                    .size(13),
+                )
+                .push(
+                    Row::new()
+                        .spacing(8)
+                        .push(
+                            button::destructive("Remove")
+                                .on_press(Message::McpManage(McpManageMsg::RemoveConfirm)),
+                        )
+                        .push(
+                            button::standard("Keep")
+                                .on_press(Message::McpManage(McpManageMsg::RemoveDismiss)),
+                        ),
+                ),
+        )
+        .padding(12)
+        .width(Length::Fill)
+        .class(cosmic::style::Container::Secondary)
+        .into();
+    }
+    let mut row = Row::new()
+        .spacing(4)
+        .push(button::text("Rename").on_press(Message::McpManage(McpManageMsg::BeginRename(name.clone()))));
+    if !matches!(server.status, MCPServerStatus::Disabled) {
+        row = row.push(
+            button::text("Disable")
+                .on_press(Message::McpManage(McpManageMsg::SetDisabled(name.clone(), true))),
+        );
+    }
+    row.push(button::text("Remove").on_press(Message::McpManage(McpManageMsg::Remove(name.clone()))))
+        .into()
 }
 
 fn server_card<'a>(app: &'a LunaThinApp, server: &'a MCPServerInfo) -> Element<'a, Message> {
@@ -267,6 +355,8 @@ fn server_card<'a>(app: &'a LunaThinApp, server: &'a MCPServerInfo) -> Element<'
     if let Some(flow) = flow.filter(|f| f.paste_open) {
         column = column.push(paste_dialog(&server.name, flow));
     }
+
+    column = column.push(manage_section(app, server));
 
     if server.tool_count > 0 {
         let is_expanded = app.mcp_expanded_servers.contains(&server.name);

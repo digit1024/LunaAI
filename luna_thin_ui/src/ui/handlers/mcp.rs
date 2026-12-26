@@ -96,6 +96,10 @@ pub struct McpUiState {
     pub flows: HashMap<String, McpFlow>,
     pub errors: HashMap<String, McpCardError>,
     pub confirm_disconnect: Option<String>,
+    /// Server awaiting "Remove" confirmation.
+    pub confirm_remove: Option<String>,
+    /// Inline rename: (server name, draft display name).
+    pub renaming: Option<(String, String)>,
     next_flow_id: u64,
 }
 
@@ -110,7 +114,7 @@ impl McpUiState {
     }
 }
 
-fn ensure_file_client(app: &mut LunaThinApp) -> Option<FileClient> {
+pub(crate) fn ensure_file_client(app: &mut LunaThinApp) -> Option<FileClient> {
     if app.file_client.is_none() && app.connection_status == ConnectionStatus::Connected {
         let rest_base = app.rest_base.clone().unwrap_or_else(|| {
             app.server_config
@@ -155,12 +159,27 @@ pub fn friendly_error(code: &str, label: &str, host: &str, message: &str) -> Str
             "{label} doesn't allow automatic sign-up. Add a client_id to the server config."
         ),
         "connect_failed" => format!("Can't reach {host} — check the URL or your network."),
+        "invalid_name" => {
+            "Names can only use a–z, 0–9, '_' and '-' (up to 48 characters).".to_string()
+        }
+        "name_taken" => "A server with that name already exists".to_string(),
+        "invalid_url" => "That doesn't look like a valid URL.".to_string(),
+        "url_not_allowed" => {
+            "Luna only connects to https URLs on the public internet (local http allowed)".to_string()
+        }
+        "not_found" => format!("{label} no longer exists on the server."),
+        "not_editable" => format!(
+            "{label} is defined in the server's main config and can't be changed from the app."
+        ),
+        "invalid_headers" => format!("Check the header names and values: {message}"),
+        "unknown_profile" => "One of the selected profiles no longer exists.".to_string(),
+        "config_write_failed" => "Luna couldn't save mcp_config.json on the server.".to_string(),
         _ if message.is_empty() => "Something went wrong.".to_string(),
         _ => message.to_string(),
     }
 }
 
-fn card_error(app: &LunaThinApp, name: &str, e: &McpApiError) -> McpCardError {
+pub(crate) fn card_error(app: &LunaThinApp, name: &str, e: &McpApiError) -> McpCardError {
     let label = server_label(app, name);
     let host = server_host(app, name);
     McpCardError {
@@ -234,6 +253,12 @@ pub fn remove_server(app: &mut LunaThinApp, name: &str) {
     app.mcp_expanded_servers.remove(name);
     if app.mcp.confirm_disconnect.as_deref() == Some(name) {
         app.mcp.confirm_disconnect = None;
+    }
+    if app.mcp.confirm_remove.as_deref() == Some(name) {
+        app.mcp.confirm_remove = None;
+    }
+    if app.mcp.renaming.as_ref().is_some_and(|(n, _)| n == name) {
+        app.mcp.renaming = None;
     }
 }
 
@@ -620,5 +645,15 @@ mod tests {
             "Can't reach mcp.x.com — check the URL or your network."
         );
         assert_eq!(friendly_error("oauth_error", "N", "h", "raw"), "raw");
+        assert_eq!(friendly_error("name_taken", "N", "h", "x"), "A server with that name already exists");
+        assert_eq!(
+            friendly_error("url_not_allowed", "N", "h", "x"),
+            "Luna only connects to https URLs on the public internet (local http allowed)"
+        );
+        assert!(friendly_error("invalid_headers", "N", "h", "bad X").ends_with("bad X"));
+        assert!(friendly_error("not_editable", "Notion", "h", "x").starts_with("Notion is defined"));
+        for code in ["invalid_name", "invalid_url", "not_found", "unknown_profile", "config_write_failed"] {
+            assert_ne!(friendly_error(code, "N", "h", "raw"), "raw", "{code}");
+        }
     }
 }

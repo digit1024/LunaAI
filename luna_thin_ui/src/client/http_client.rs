@@ -1,6 +1,7 @@
 use crate::client::config::ServerConfig;
 use reqwest::multipart;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -311,39 +312,176 @@ impl OAuthCompleteBody {
     }
 }
 
-/// `{base}/api/mcp-servers/{segments…}` with each segment percent-encoded.
-fn mcp_url(base: &str, segments: &[&str]) -> Option<String> {
+/// `{base}/api/{segments…}` with each segment percent-encoded.
+fn api_url(base: &str, segments: &[&str]) -> Option<String> {
     let mut url = url::Url::parse(base.trim_end_matches('/')).ok()?;
     {
         let mut path = url.path_segments_mut().ok()?;
-        path.pop_if_empty().extend(["api", "mcp-servers"]).extend(segments);
+        path.pop_if_empty().push("api").extend(segments);
     }
     Some(url.to_string())
 }
 
+/// Client-side bound of a probe (the server needs up to ~25 s).
+const PROBE_TIMEOUT: Duration = Duration::from_secs(40);
+
+/// `auth` of `POST /api/mcp-servers`.
+#[derive(Clone, Default, Serialize, PartialEq, Eq)]
+pub struct AddAuthBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
+impl AddAuthBody {
+    /// From form fields; `None` when all are blank.
+    pub fn from_fields(client_id: &str, client_secret: &str, scope: &str) -> Option<Self> {
+        let f = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let a = Self {
+            client_id: f(client_id),
+            client_secret: f(client_secret),
+            scope: f(scope),
+        };
+        (a != Self::default()).then_some(a)
+    }
+}
+
+// Manual Debug: never print the client secret.
+impl std::fmt::Debug for AddAuthBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddAuthBody")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
+            .field("scope", &self.scope)
+            .finish()
+    }
+}
+
+/// Body of `POST /api/mcp-servers`.
+#[derive(Clone, Default, Serialize)]
+pub struct AddServerBody {
+    pub name: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth: Option<AddAuthBody>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enable_for_profiles: Vec<String>,
+}
+
+// Manual Debug: never print header values.
+impl std::fmt::Debug for AddServerBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddServerBody")
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("display_name", &self.display_name)
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .field("auth", &self.auth)
+            .field("enable_for_profiles", &self.enable_for_profiles)
+            .finish()
+    }
+}
+
+/// Header map from editable `(name, value)` rows: blank names are skipped,
+/// names and values trimmed, later rows win.
+pub fn headers_from_rows(rows: &[(String, String)]) -> BTreeMap<String, String> {
+    rows.iter()
+        .filter(|(k, _)| !k.trim().is_empty())
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect()
+}
+
+/// Body of `PATCH /api/mcp-servers/{name}`. Headers are merged server-side:
+/// a value sets the header, `null` removes it, unlisted ones are kept.
+#[derive(Clone, Default, Serialize)]
+pub struct PatchServerBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headers: Option<BTreeMap<String, Option<String>>>,
+}
+
+impl PatchServerBody {
+    pub fn disabled(disabled: bool) -> Self {
+        Self {
+            disabled: Some(disabled),
+            ..Self::default()
+        }
+    }
+
+    /// `""` clears the display name.
+    pub fn display_name(name: impl Into<String>) -> Self {
+        Self {
+            display_name: Some(name.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Set (`Some`) or remove (`None`) one header.
+    pub fn header(mut self, name: impl Into<String>, value: Option<String>) -> Self {
+        self.headers
+            .get_or_insert_with(BTreeMap::new)
+            .insert(name.into(), value);
+        self
+    }
+}
+
+// Manual Debug: never print header values.
+impl std::fmt::Debug for PatchServerBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PatchServerBody")
+            .field("display_name", &self.display_name)
+            .field("disabled", &self.disabled)
+            .field("url", &self.url)
+            .field(
+                "headers",
+                &self.headers.as_ref().map(|h| {
+                    h.iter()
+                        .map(|(k, v)| (k.as_str(), if v.is_some() { "<set>" } else { "<remove>" }))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .finish()
+    }
+}
+
 impl FileClient {
-    /// POST a JSON body to an MCP endpoint, decoding `T` or the API error.
-    async fn mcp_post<T: serde::de::DeserializeOwned>(
+    /// Send a request to an MCP endpoint (`{base}/api/{segments…}`) and
+    /// return the raw success body, or the API error.
+    async fn mcp_send(
         &self,
+        method: reqwest::Method,
         segments: &[&str],
-        body: &impl Serialize,
-    ) -> Result<T, McpApiError> {
+        body: Option<&serde_json::Value>,
+    ) -> Result<String, McpApiError> {
         let mut last_err = McpApiError::Transport("no reachable REST base".into());
         for base in self.request_bases() {
-            let Some(url) = mcp_url(&base, segments) else {
+            let Some(url) = api_url(&base, segments) else {
                 continue;
             };
-            let response = match self
-                .client
-                .post(&url)
-                .headers(self.headers())
-                .json(body)
-                .send()
-                .await
-            {
+            let mut req = self.client.request(method.clone(), &url).headers(self.headers());
+            if let Some(body) = body {
+                req = req.json(body);
+            }
+            if segments.last() == Some(&"probe") {
+                // A probe can take up to ~25 s server-side.
+                req = req.timeout(PROBE_TIMEOUT);
+            }
+            let response = match req.send().await {
                 Ok(resp) => resp,
                 Err(e) => {
-                    // Never log the body: it may carry an authorization code.
+                    // Never log the body: it may carry a code or header values.
                     tracing::warn!(url = %url, error = %e, "MCP request transport error");
                     last_err = McpApiError::Transport(e.to_string());
                     continue;
@@ -355,12 +493,78 @@ impl FileClient {
                 .await
                 .map_err(|e| McpApiError::Transport(e.to_string()))?;
             if status.is_success() {
-                return serde_json::from_str(&text)
-                    .map_err(|e| McpApiError::Transport(format!("invalid server response: {e}")));
+                return Ok(text);
             }
             return Err(McpApiError::from_response(status, &text));
         }
         Err(last_err)
+    }
+
+    async fn mcp_json<T: serde::de::DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        segments: &[&str],
+        body: &impl Serialize,
+    ) -> Result<T, McpApiError> {
+        let body = serde_json::to_value(body).map_err(|e| McpApiError::Transport(e.to_string()))?;
+        let text = self.mcp_send(method, segments, Some(&body)).await?;
+        serde_json::from_str(&text)
+            .map_err(|e| McpApiError::Transport(format!("invalid server response: {e}")))
+    }
+
+    /// POST a JSON body to `/api/mcp-servers/{segments…}`.
+    async fn mcp_post<T: serde::de::DeserializeOwned>(
+        &self,
+        segments: &[&str],
+        body: &impl Serialize,
+    ) -> Result<T, McpApiError> {
+        let mut full = vec!["mcp-servers"];
+        full.extend_from_slice(segments);
+        self.mcp_json(reqwest::Method::POST, &full, body).await
+    }
+
+    /// `GET /api/mcp-gallery`.
+    pub async fn mcp_gallery(&self) -> Result<Vec<crate::server::dto::GalleryEntry>, McpApiError> {
+        let text = self.mcp_send(reqwest::Method::GET, &["mcp-gallery"], None).await?;
+        serde_json::from_str(&text)
+            .map_err(|e| McpApiError::Transport(format!("invalid server response: {e}")))
+    }
+
+    /// `POST /api/mcp-servers/probe`: what is at this URL? Nothing is saved.
+    pub async fn probe_mcp(
+        &self,
+        url: &str,
+        headers: &BTreeMap<String, String>,
+    ) -> Result<crate::server::dto::ProbeResult, McpApiError> {
+        let mut body = serde_json::json!({ "url": url });
+        if !headers.is_empty() {
+            body["headers"] = serde_json::json!(headers);
+        }
+        self.mcp_post(&["probe"], &body).await
+    }
+
+    /// `POST /api/mcp-servers`: add a remote server.
+    pub async fn add_mcp(
+        &self,
+        body: &AddServerBody,
+    ) -> Result<crate::server::dto::AddServerResponse, McpApiError> {
+        self.mcp_json(reqwest::Method::POST, &["mcp-servers"], body).await
+    }
+
+    /// `PATCH /api/mcp-servers/{name}`.
+    pub async fn update_mcp(
+        &self,
+        name: &str,
+        body: &PatchServerBody,
+    ) -> Result<crate::server::dto::MCPServerInfo, McpApiError> {
+        self.mcp_json(reqwest::Method::PATCH, &["mcp-servers", name], body).await
+    }
+
+    /// `DELETE /api/mcp-servers/{name}` (204).
+    pub async fn delete_mcp(&self, name: &str) -> Result<(), McpApiError> {
+        self.mcp_send(reqwest::Method::DELETE, &["mcp-servers", name], None)
+            .await
+            .map(|_| ())
     }
 
     /// Start an OAuth sign-in for `name`.
@@ -444,13 +648,14 @@ mod mcp_client_tests {
     #[test]
     fn mcp_url_encodes_segments() {
         assert_eq!(
-            mcp_url("http://127.0.0.1:8080/", &["my server", "oauth", "start"]).unwrap(),
+            api_url("http://127.0.0.1:8080/", &["mcp-servers", "my server", "oauth", "start"]).unwrap(),
             "http://127.0.0.1:8080/api/mcp-servers/my%20server/oauth/start"
         );
         assert_eq!(
-            mcp_url("https://h:1", &["a/b", "restart"]).unwrap(),
+            api_url("https://h:1", &["mcp-servers", "a/b", "restart"]).unwrap(),
             "https://h:1/api/mcp-servers/a%2Fb/restart"
         );
+        assert_eq!(api_url("https://h:1", &["mcp-gallery"]).unwrap(), "https://h:1/api/mcp-gallery");
     }
 
     #[test]
@@ -486,5 +691,59 @@ mod mcp_client_tests {
         };
         let dbg = format!("{secret:?}");
         assert!(!dbg.contains("SECRETC") && !dbg.contains("SECRETS"), "{dbg}");
+    }
+
+    #[test]
+    fn add_body_builder() {
+        let rows = vec![
+            ("Authorization".to_string(), " Bearer k ".to_string()),
+            ("  ".to_string(), "ignored".to_string()),
+            (" X-Team ".to_string(), "a".to_string()),
+        ];
+        let body = AddServerBody {
+            name: "notion".into(),
+            url: "https://mcp.notion.com/mcp".into(),
+            display_name: Some("Notion".into()),
+            headers: headers_from_rows(&rows),
+            auth: AddAuthBody::from_fields(" cid ", "", ""),
+            enable_for_profiles: vec!["default".into()],
+        };
+        let v = serde_json::to_value(&body).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "name": "notion", "url": "https://mcp.notion.com/mcp", "display_name": "Notion",
+                "headers": {"Authorization": "Bearer k", "X-Team": "a"},
+                "auth": {"client_id": "cid"},
+                "enable_for_profiles": ["default"]
+            })
+        );
+        assert!(!format!("{body:?}").contains("Bearer k"));
+
+        let minimal = AddServerBody { name: "d".into(), url: "https://d/mcp".into(), ..Default::default() };
+        assert_eq!(serde_json::to_value(&minimal).unwrap(), serde_json::json!({"name": "d", "url": "https://d/mcp"}));
+        assert!(AddAuthBody::from_fields(" ", "", "").is_none());
+        let secret = AddAuthBody::from_fields("", "SECRET", "").unwrap();
+        assert!(!format!("{secret:?}").contains("SECRET"));
+    }
+
+    #[test]
+    fn patch_body_merges_headers_with_null() {
+        let body = PatchServerBody::default()
+            .header("Authorization", Some("Bearer new".into()))
+            .header("X-Old", None);
+        assert_eq!(
+            serde_json::to_value(&body).unwrap(),
+            serde_json::json!({"headers": {"Authorization": "Bearer new", "X-Old": null}})
+        );
+        assert!(!format!("{body:?}").contains("Bearer new"));
+        assert_eq!(
+            serde_json::to_value(PatchServerBody::disabled(true)).unwrap(),
+            serde_json::json!({"disabled": true})
+        );
+        assert_eq!(
+            serde_json::to_value(PatchServerBody::display_name("")).unwrap(),
+            serde_json::json!({"display_name": ""})
+        );
     }
 }
