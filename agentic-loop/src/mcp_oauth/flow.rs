@@ -138,6 +138,20 @@ pub enum OAuthFlowError {
     Internal(String),
 }
 
+/// Rejects URLs a browser shouldn't be sent to (anything but http/https).
+fn ensure_http_url(url: &str, what: &str) -> Result<(), OAuthFlowError> {
+    match url::Url::parse(url) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") => Ok(()),
+        Ok(u) => Err(OAuthFlowError::OAuth(format!(
+            "the authorization server's {what} uses the unsupported scheme '{}' (only http and https are allowed)",
+            u.scheme()
+        ))),
+        Err(e) => Err(OAuthFlowError::OAuth(format!(
+            "the authorization server's {what} is not a valid URL: {e}"
+        ))),
+    }
+}
+
 impl From<AuthError> for OAuthFlowError {
     fn from(e: AuthError) -> Self {
         match e {
@@ -395,6 +409,9 @@ impl McpOAuthService {
         let resolution = manager.resolve_metadata_from_challenge(challenge.as_deref()).await?;
         let mut metadata = resolution.metadata;
         let issuer = metadata.issuer.clone().unwrap_or_else(|| metadata.token_endpoint.clone());
+        // Clients open this URL in a browser: never hand out javascript:,
+        // file: or custom-scheme endpoints.
+        ensure_http_url(&metadata.authorization_endpoint, "authorization endpoint")?;
         debug!(server, issuer = %issuer, source = ?resolution.source, "MCP OAuth: metadata resolved");
 
         let registration = self.client_registration(server, &issuer, &cfg, &metadata, &redirect_uri).await?;
@@ -422,6 +439,7 @@ impl McpOAuthService {
         };
         let scope_refs: Vec<&str> = scopes.iter().map(String::as_str).collect();
         let authorization_url = manager.get_authorization_url(&scope_refs).await?;
+        ensure_http_url(&authorization_url, "authorization URL")?;
         let state = url::Url::parse(&authorization_url)
             .ok()
             .and_then(|u| u.query_pairs().find(|(k, _)| k == "state").map(|(_, v)| v.into_owned()))

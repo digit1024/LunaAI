@@ -33,6 +33,20 @@
             </intent-filter>
         </activity>
 
+        <!-- OAuth sign-in for remote MCP servers: catches luna://oauth/callback
+             (flutter_web_auth_2). -->
+        <activity
+            android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
+            android:exported="true"
+            android:taskAffinity="">
+            <intent-filter android:label="flutter_web_auth_2">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="luna" android:host="oauth" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name="com.pravera.flutter_foreground_task.ForegroundService"
             android:exported="false"
@@ -58,4 +72,12 @@
             android:value="2" />
 
     </application>
+
+    <!-- Lets url_launcher open the MCP sign-in page in a browser (API 30+). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
 </manifest>

@@ -88,6 +88,43 @@ class NotificationService {
       debugPrint('Failed to show notification: $e');
     }
   }
+
+  /// "Reconnect `server`" when an MCP sign-in expired in the background.
+  Future<void> showMcpReconnectNotification(String serverLabel) async {
+    if (!_initialized) {
+      await init();
+    }
+    if (!_initialized) return;
+
+    NotificationDetails notificationDetails;
+    if (Platform.isAndroid) {
+      const androidDetails = AndroidNotificationDetails(
+        'luna_mcp',
+        'MCP servers',
+        channelDescription: 'Sign-in reminders for MCP servers.',
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+      );
+      notificationDetails = NotificationDetails(android: androidDetails);
+    } else if (Platform.isIOS) {
+      notificationDetails =
+          const NotificationDetails(iOS: DarwinNotificationDetails());
+    } else {
+      notificationDetails = const NotificationDetails();
+    }
+
+    try {
+      await _plugin.show(
+        // Stable per server, so repeated expiries replace each other.
+        'mcp:$serverLabel'.hashCode & 0x7fffffff,
+        'Reconnect $serverLabel',
+        'Your $serverLabel session expired. Open Luna to sign in again.',
+        notificationDetails,
+      );
+    } catch (e) {
+      debugPrint('Failed to show notification: $e');
+    }
+  }
 }
 
 

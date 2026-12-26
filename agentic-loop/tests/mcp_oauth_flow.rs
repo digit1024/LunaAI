@@ -69,6 +69,8 @@ struct Mock {
     code_delay_ms: Arc<std::sync::atomic::AtomicU64>,
     /// Refresh requests get `invalid_grant`.
     reject_refresh: Arc<std::sync::atomic::AtomicBool>,
+    /// Overrides the advertised `authorization_endpoint`.
+    authorization_endpoint: Arc<Mutex<Option<String>>>,
     st: Arc<Mutex<AsState>>,
 }
 
@@ -100,7 +102,12 @@ async fn prm(State(m): State<Mock>) -> Json<Value> {
 async fn as_metadata(State(m): State<Mock>) -> Json<Value> {
     let mut md = json!({
         "issuer": m.base,
-        "authorization_endpoint": format!("{}/authorize", m.base),
+        "authorization_endpoint": m
+            .authorization_endpoint
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| format!("{}/authorize", m.base)),
         "token_endpoint": format!("{}/token", m.base),
         "registration_endpoint": format!("{}/register", m.base),
         "response_types_supported": ["code"],
@@ -299,6 +306,7 @@ async fn spawn(
         refresh_delay_ms: Default::default(),
         code_delay_ms: Default::default(),
         reject_refresh: Default::default(),
+        authorization_endpoint: Default::default(),
         st: Default::default(),
     };
     let app = Router::new()
@@ -665,6 +673,23 @@ async fn cancel_and_restart_flow() {
         let r = e.svc.complete_from_callback_url(&second).await;
         assert!(matches!(r, Err(OAuthFlowError::UnknownState)), "{r:?}");
         assert!(e.svc.pending_flows().await.is_empty());
+    })
+    .await;
+}
+
+/// A non-http(s) authorization endpoint is never handed to a client.
+#[tokio::test]
+async fn non_http_authorization_endpoint_is_rejected() {
+    bounded(async {
+        let e = env().await;
+        *e.mock.authorization_endpoint.lock().unwrap() = Some("javascript:alert(1)".into());
+        let r = e.svc.start_flow(SERVER, RedirectKind::Loopback).await;
+        assert!(
+            matches!(r, Err(OAuthFlowError::OAuth(ref m)) if m.contains("unsupported scheme 'javascript'")),
+            "{r:?}"
+        );
+        assert!(e.svc.pending_flows().await.is_empty());
+        assert_ne!(e.status().await, ServerStatus::Authorizing);
     })
     .await;
 }

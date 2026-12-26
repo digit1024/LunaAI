@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 
 import '../data/http/file_client.dart';
 import '../data/http/mcp_dto.dart';
+import 'mcp_oauth.dart';
 import '../data/ws/ws_dto.dart';
 
 enum ConnectionStatus { connecting, online, error }
@@ -193,6 +194,10 @@ class AppState extends Equatable {
   final int? editingMemoryId;
   final List<MCPServerInfo> mcpServers;
   final Set<String> expandedMcpServers;
+  /// OAuth sign-ins this app is driving, by server name.
+  final Map<String, McpFlow> mcpFlows;
+  /// Per-server error shown on the MCP card, by server name.
+  final Map<String, McpCardError> mcpErrors;
   /// When true, conversation list/search includes internal (transient) chats.
   final bool showInternal;
   /// Next new chat is created as internal/transient.
@@ -224,6 +229,8 @@ class AppState extends Equatable {
     required this.editingMemoryId,
     required this.mcpServers,
     required this.expandedMcpServers,
+    this.mcpFlows = const {},
+    this.mcpErrors = const {},
     required this.showInternal,
     required this.newChatInternal,
   });
@@ -284,6 +291,8 @@ class AppState extends Equatable {
     Object? editingMemoryId = _infoMessageUnset,
     List<MCPServerInfo>? mcpServers,
     Set<String>? expandedMcpServers,
+    Map<String, McpFlow>? mcpFlows,
+    Map<String, McpCardError>? mcpErrors,
     bool? showInternal,
     bool? newChatInternal,
   }) {
@@ -319,6 +328,8 @@ class AppState extends Equatable {
           : editingMemoryId as int?,
       mcpServers: mcpServers ?? this.mcpServers,
       expandedMcpServers: expandedMcpServers ?? this.expandedMcpServers,
+      mcpFlows: mcpFlows ?? this.mcpFlows,
+      mcpErrors: mcpErrors ?? this.mcpErrors,
       showInternal: showInternal ?? this.showInternal,
       newChatInternal: newChatInternal ?? this.newChatInternal,
     );
@@ -351,6 +362,8 @@ class AppState extends Equatable {
         editingMemoryId,
         mcpServers,
         expandedMcpServers,
+        mcpFlows,
+        mcpErrors,
         showInternal,
         newChatInternal,
       ];

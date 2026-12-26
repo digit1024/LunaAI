@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../http/mcp_dto.dart';
+
 sealed class ServerEvent {
   const ServerEvent();
 
@@ -120,6 +122,14 @@ sealed class ServerEvent {
         return MemoryDeletedEvent(json['id'] as int);
       case 'streaming_stopped':
         return StreamingStoppedEvent(json['conversation_id'] as String);
+      case 'mcp_server_updated':
+        final server = json['server'];
+        if (server is Map<String, dynamic>) {
+          return McpServerUpdatedEvent(MCPServerInfo.fromJson(server));
+        }
+        return UnknownEvent(jsonEncode(json));
+      case 'mcp_server_removed':
+        return McpServerRemovedEvent(json['name'] as String? ?? '');
       default:
         return UnknownEvent(jsonEncode(json));
     }
@@ -318,6 +328,20 @@ class MemoryDeletedEvent extends ServerEvent {
   final int id;
 
   const MemoryDeletedEvent(this.id);
+}
+
+/// An MCP server entry changed (status, tools, sign-in).
+class McpServerUpdatedEvent extends ServerEvent {
+  final MCPServerInfo server;
+
+  const McpServerUpdatedEvent(this.server);
+}
+
+/// An MCP server was removed from the config.
+class McpServerRemovedEvent extends ServerEvent {
+  final String name;
+
+  const McpServerRemovedEvent(this.name);
 }
 
 /// Emitted when the WebSocket connection is lost.

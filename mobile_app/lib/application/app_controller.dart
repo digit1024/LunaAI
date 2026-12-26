@@ -4,16 +4,19 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../core/config/server_config.dart';
 import '../data/http/file_client.dart'
     show FileAttachment, FileClient, mimeTypeFromExtension;
+import '../data/http/mcp_client.dart';
 import '../data/ws/luna_ws_client.dart';
 import '../data/ws/ws_dto.dart';
 import '../services/foreground_guard.dart';
 import '../services/notification_service.dart';
 import '../utils/platform_utils.dart';
 import 'app_state.dart';
+import 'mcp_oauth.dart';
 
 final notificationServiceProvider = Provider<NotificationService>((_) {
   throw UnimplementedError('notificationServiceProvider must be overridden');
@@ -22,6 +25,14 @@ final notificationServiceProvider = Provider<NotificationService>((_) {
 final foregroundGuardProvider = Provider<ForegroundGuard>((_) {
   throw UnimplementedError('foregroundGuardProvider must be overridden');
 });
+
+/// In-app browser for MCP OAuth sign-in (overridable in tests).
+final webAuthProvider =
+    Provider<WebAuth>((_) => const FlutterWebAuth2WebAuth());
+
+/// System browser for the MCP paste fallback (overridable in tests).
+final externalBrowserProvider =
+    Provider<ExternalBrowser>((_) => const UrlLauncherBrowser());
 
 /// Singleton WebSocket client - does NOT recreate on config changes!
 /// Config is read at connect time, not at provider creation.
@@ -39,6 +50,10 @@ class AppController extends Notifier<AppState> {
   late final LunaWsClient _wsClient;
   late final NotificationService _notifications;
   late final ForegroundGuard _guard;
+  late final McpOAuthCoordinator _mcp;
+
+  /// Shared connection pool for MCP management requests.
+  final http.Client _mcpHttp = http.Client();
 
   @override
   AppState build() {
@@ -46,6 +61,21 @@ class AppController extends Notifier<AppState> {
     _wsClient = ref.read(wsClientProvider);
     _notifications = ref.read(notificationServiceProvider);
     _guard = ref.read(foregroundGuardProvider);
+    _mcp = McpOAuthCoordinator(
+      api: () => McpClient(ref.read(serverConfigProvider), httpClient: _mcpHttp),
+      webAuth: ref.read(webAuthProvider),
+      browser: ref.read(externalBrowserProvider),
+      onChanged: (mcp) => state = state.copyWith(
+        mcpServers: mcp.servers,
+        mcpFlows: mcp.flows,
+        mcpErrors: mcp.errors,
+      ),
+      onInfo: (message) => state = state.copyWith(infoMessage: message),
+      isBackgrounded: () => state.backgrounded,
+      onExpiredInBackground: (server) => unawaited(
+        _notifications.showMcpReconnectNotification(server.label),
+      ),
+    );
     
     // Initialize and auto-connect
     Future.microtask(() async {
@@ -57,6 +87,7 @@ class AppController extends Notifier<AppState> {
       unawaited(_subscription?.cancel());
       unawaited(_guard.stopConnectionGuard());
       unawaited(_wsClient.dispose());
+      _mcpHttp.close();
     });
     
     return AppState.initial();
@@ -296,12 +327,34 @@ class AppController extends Notifier<AppState> {
     final client = FileClient(config);
     try {
       final response = await client.listMcpServers();
-      state = state.copyWith(mcpServers: response.servers, error: null);
+      _mcp.setServers(response.servers);
     } catch (e) {
       debugPrint('Failed to load MCP servers: $e');
       state = state.copyWith(error: 'Failed to load MCP servers: $e');
     }
   }
+
+  /// Authorize / Reconnect / Try again for an OAuth server.
+  Future<void> authorizeMcp(String name) => _mcp.authorize(name);
+
+  Future<void> cancelMcpAuth(String name) => _mcp.cancel(name);
+
+  /// Forget the sign-in; the UI confirms first.
+  Future<void> disconnectMcp(String name) => _mcp.disconnect(name);
+
+  Future<void> restartMcp(String name) => _mcp.restart(name);
+
+  void openMcpPaste(String name) => _mcp.openPaste(name);
+
+  void closeMcpPaste(String name) => _mcp.closePaste(name);
+
+  /// Returns a validation message, or null once the URL was sent.
+  Future<String?> submitMcpPaste(String name, String url) =>
+      _mcp.submitPaste(name, url);
+
+  Future<void> openMcpSignInPage(String name) => _mcp.openSignInPage(name);
+
+  void dismissMcpError(String name) => _mcp.dismissError(name);
 
   void toggleMcpServerExpand(String serverName) {
     final expanded = Set<String>.from(state.expandedMcpServers);
@@ -706,6 +759,10 @@ class AppController extends Notifier<AppState> {
           streaming: false,
         );
       }
+    } else if (event is McpServerUpdatedEvent) {
+      _mcp.applyServerUpdate(event.server);
+    } else if (event is McpServerRemovedEvent) {
+      _mcp.removeServer(event.name);
     } else if (event is InfoEvent) {
       // Informational (e.g. context truncation) – show as toast, stay on current screen
       state = state.copyWith(infoMessage: event.message);

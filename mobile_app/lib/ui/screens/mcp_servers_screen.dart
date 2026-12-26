@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/app_controller.dart';
 import '../../application/app_state.dart';
-import '../../core/theme/app_theme.dart';
+import '../../application/mcp_oauth.dart';
 import '../../data/http/mcp_dto.dart';
+import '../widgets/mcp_status_badge.dart';
+import '../widgets/swipe_list_tile.dart';
 
 class McpServersScreen extends ConsumerStatefulWidget {
   const McpServersScreen({super.key});
@@ -14,12 +16,37 @@ class McpServersScreen extends ConsumerStatefulWidget {
 }
 
 class _McpServersScreenState extends ConsumerState<McpServersScreen> {
+  /// Servers whose paste sheet is currently shown.
+  final Set<String> _pasteSheets = {};
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(appControllerProvider.notifier).loadMcpServers();
+      _syncPasteSheets(ref.read(appControllerProvider).mcpFlows);
     });
+  }
+
+  void _syncPasteSheets(Map<String, McpFlow> flows) {
+    for (final entry in flows.entries) {
+      if (entry.value.pasteOpen && !_pasteSheets.contains(entry.key)) {
+        _showPasteSheet(entry.key);
+      }
+    }
+  }
+
+  Future<void> _showPasteSheet(String name) async {
+    _pasteSheets.add(name);
+    final controller = ref.read(appControllerProvider.notifier);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _PasteSheet(name: name),
+    );
+    _pasteSheets.remove(name);
+    controller.closeMcpPaste(name);
   }
 
   @override
@@ -38,6 +65,21 @@ class _McpServersScreenState extends ConsumerState<McpServersScreen> {
           );
         }
       },
+    );
+    ref.listen<String?>(
+      appControllerProvider.select((s) => s.infoMessage),
+      (_, infoMessage) {
+        if (infoMessage != null && infoMessage.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(infoMessage)),
+          );
+          controller.clearInfoMessage();
+        }
+      },
+    );
+    ref.listen<Map<String, McpFlow>>(
+      appControllerProvider.select((s) => s.mcpFlows),
+      (_, flows) => _syncPasteSheets(flows),
     );
 
     return Scaffold(
@@ -89,148 +131,382 @@ class _McpServersBody extends StatelessWidget {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: state.mcpServers.length,
-      separatorBuilder: (_, __) => const Divider(height: 0),
-      itemBuilder: (context, index) {
-        final server = state.mcpServers[index];
-        return _McpServerTile(
-          server: server,
-          expanded: state.expandedMcpServers.contains(server.name),
-          onExpansionChanged: (expanded) {
-            if (expanded) {
-              if (!state.expandedMcpServers.contains(server.name)) {
+    return RefreshIndicator(
+      onRefresh: controller.loadMcpServers,
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        itemCount: state.mcpServers.length,
+        itemBuilder: (context, index) {
+          final server = state.mcpServers[index];
+          return _McpServerCard(
+            server: server,
+            flow: state.mcpFlows[server.name],
+            error: state.mcpErrors[server.name],
+            controller: controller,
+            expanded: state.expandedMcpServers.contains(server.name),
+            onExpansionChanged: (expanded) {
+              if (expanded != state.expandedMcpServers.contains(server.name)) {
                 controller.toggleMcpServerExpand(server.name);
               }
-            } else if (state.expandedMcpServers.contains(server.name)) {
-              controller.toggleMcpServerExpand(server.name);
-            }
-          },
-        );
-      },
+            },
+          );
+        },
+      ),
     );
   }
 }
 
-class _McpServerTile extends StatelessWidget {
-  const _McpServerTile({
+class _McpServerCard extends StatelessWidget {
+  const _McpServerCard({
     required this.server,
+    required this.flow,
+    required this.error,
+    required this.controller,
     required this.expanded,
     required this.onExpansionChanged,
   });
 
   final MCPServerInfo server;
+  final McpFlow? flow;
+  final McpCardError? error;
+  final AppController controller;
   final bool expanded;
   final ValueChanged<bool> onExpansionChanged;
+
+  bool get _authorizing =>
+      flow != null || server.status == MCPServerStatusEnum.authorizing;
+
+  bool get _canDisconnect =>
+      server.isOAuth &&
+      !_authorizing &&
+      (server.status == MCPServerStatusEnum.connected ||
+          server.status == MCPServerStatusEnum.authExpired);
+
+  Future<void> _confirmDisconnect(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Disconnect ${server.label}?'),
+        content: const Text(
+          'Luna will forget this sign-in and stop using its tools '
+          'until you authorize again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Disconnect'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.disconnectMcp(server.name);
+    }
+  }
+
+  void _showDetails(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(server.label),
+        content: SelectableText(server.error ?? 'Connection failed'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _actions(BuildContext context) {
+    final name = server.name;
+    if (_authorizing) {
+      return [
+        OutlinedButton(
+          onPressed: () => controller.cancelMcpAuth(name),
+          child: const Text('Cancel'),
+        ),
+        if (!(flow?.pasteOpen ?? false))
+          TextButton(
+            onPressed: () => controller.openMcpPaste(name),
+            child: const Text('Paste URL'),
+          ),
+        if (flow?.kind == OAuthRedirectKind.paste &&
+            flow?.authorizationUrl != null &&
+            flow?.phase == McpFlowPhase.waitingBrowser)
+          TextButton(
+            onPressed: () => controller.openMcpSignInPage(name),
+            child: const Text('Open sign-in page'),
+          ),
+      ];
+    }
+    return switch (server.status) {
+      MCPServerStatusEnum.needsAuth => [
+          FilledButton(
+            onPressed: () => controller.authorizeMcp(name),
+            child: Text(error?.code == 'denied' ? 'Try again' : 'Authorize'),
+          ),
+        ],
+      MCPServerStatusEnum.authExpired => [
+          FilledButton(
+            onPressed: () => controller.authorizeMcp(name),
+            child: const Text('Reconnect'),
+          ),
+        ],
+      MCPServerStatusEnum.failed => [
+          OutlinedButton(
+            onPressed: () => controller.restartMcp(name),
+            child: const Text('Retry'),
+          ),
+          if (server.error != null && server.error!.isNotEmpty)
+            TextButton(
+              onPressed: () => _showDetails(context),
+              child: const Text('Details'),
+            ),
+        ],
+      _ => const [],
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final (statusLabel, statusColor, statusSubtitle) = switch (server.status) {
-      MCPServerStatusEnum.connected => (
-          'Connected',
-          colorScheme.success,
-          '${server.toolCount} tools available',
-        ),
-      MCPServerStatusEnum.failed => (
-          'Failed',
-          colorScheme.error,
-          server.error ?? 'Connection failed',
-        ),
-      MCPServerStatusEnum.connecting => (
-          'Connecting…',
-          colorScheme.primary,
-          'Reaching server',
-        ),
-      MCPServerStatusEnum.needsAuth => (
-          'Sign-in required',
-          colorScheme.warning,
-          'This server needs your permission',
-        ),
-      MCPServerStatusEnum.authorizing => (
-          'Waiting for browser…',
-          colorScheme.warning,
-          'Finish signing in, then come back',
-        ),
-      MCPServerStatusEnum.authExpired => (
-          'Reconnect',
-          colorScheme.warning,
-          'Your session expired',
-        ),
-      MCPServerStatusEnum.disabled => (
-          'Off',
-          colorScheme.outline,
-          'Not used by Luna',
-        ),
-      MCPServerStatusEnum.unknown => (
-          'Unavailable',
-          colorScheme.outline,
-          'Status not supported by this app version',
-        ),
-    };
+    final view = McpStatusView.of(server, flow, colorScheme);
     final url = server.url;
     final subtitle = (server.isRemote && url != null && url.isNotEmpty)
-        ? '$statusSubtitle\n$url'
-        : statusSubtitle;
+        ? '${view.subtitle}\n$url'
+        : view.subtitle;
+    final toolsEnabled = server.status != MCPServerStatusEnum.authExpired;
+    final actions = _actions(context);
+    final notice = flow?.notice;
 
-    return ExpansionTile(
-      key: PageStorageKey<String>(server.name),
-      initiallyExpanded: expanded,
-      onExpansionChanged: onExpansionChanged,
-      title: Row(
+    final card = Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Text(
-              server.label,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-          if (server.transport != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Text(
-                server.isRemote ? 'HTTP' : 'stdio',
-                style: TextStyle(
-                  color: colorScheme.outline,
-                  fontSize: 11,
+          ExpansionTile(
+            key: PageStorageKey<String>(server.name),
+            initiallyExpanded: expanded,
+            onExpansionChanged: onExpansionChanged,
+            shape: const Border(),
+            collapsedShape: const Border(),
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    server.label,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
+                if (server.transport != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Text(
+                      server.isRemote ? 'HTTP' : 'stdio',
+                      style: TextStyle(color: colorScheme.outline, fontSize: 11),
+                    ),
+                  ),
+                McpStatusBadge(view: view),
+              ],
+            ),
+            subtitle: Text(subtitle),
+            children: server.tools.isEmpty
+                ? const [
+                    ListTile(dense: true, title: Text('No tools available')),
+                  ]
+                : server.tools
+                    .map(
+                      (toolName) => ListTile(
+                        dense: true,
+                        enabled: toolsEnabled,
+                        leading: const Icon(Icons.build_outlined, size: 18),
+                        title: Text(toolName),
+                      ),
+                    )
+                    .toList(),
+          ),
+          if (notice != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: SelectableText(
+                notice,
+                style: TextStyle(color: colorScheme.outline, fontSize: 12),
               ),
             ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              statusLabel,
-              style: TextStyle(
-                color: statusColor,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+          if (error != null)
+            Container(
+              margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              padding: const EdgeInsets.only(left: 12),
+              decoration: BoxDecoration(
+                color: colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      error!.message,
+                      style: TextStyle(color: colorScheme.onErrorContainer),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Dismiss',
+                    icon: Icon(
+                      Icons.close,
+                      size: 18,
+                      color: colorScheme.onErrorContainer,
+                    ),
+                    onPressed: () => controller.dismissMcpError(server.name),
+                  ),
+                ],
               ),
             ),
+          if (actions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Wrap(spacing: 8, runSpacing: 4, children: actions),
+            ),
+        ],
+      ),
+    );
+
+    return SwipeListTile(
+      slidableKey: ValueKey('mcp-${server.name}'),
+      endActions: _canDisconnect
+          ? [
+              SwipeAction(
+                icon: Icons.link_off,
+                label: 'Disconnect',
+                backgroundColor: colorScheme.error,
+                onPressed: () => _confirmDisconnect(context),
+              ),
+            ]
+          : const [],
+      child: card,
+    );
+  }
+}
+
+/// "Paste the URL you were redirected to" fallback.
+class _PasteSheet extends ConsumerStatefulWidget {
+  const _PasteSheet({required this.name});
+
+  final String name;
+
+  @override
+  ConsumerState<_PasteSheet> createState() => _PasteSheetState();
+}
+
+class _PasteSheetState extends ConsumerState<_PasteSheet> {
+  final TextEditingController _text = TextEditingController();
+  String? _validation;
+  bool _popped = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _pop() {
+    if (_popped || !mounted) return;
+    _popped = true;
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _submit() async {
+    final controller = ref.read(appControllerProvider.notifier);
+    final message = await controller.submitMcpPaste(widget.name, _text.text);
+    if (!mounted) return;
+    if (message != null) {
+      setState(() => _validation = message);
+    } else {
+      _pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = ref.read(appControllerProvider.notifier);
+    // Close when the flow ends elsewhere (connected, cancelled, submitted).
+    ref.listen<bool>(
+      appControllerProvider
+          .select((s) => s.mcpFlows[widget.name]?.pasteOpen ?? false),
+      (_, open) {
+        if (!open) _pop();
+      },
+    );
+    final label = ref.watch(appControllerProvider.select((s) {
+      for (final server in s.mcpServers) {
+        if (server.name == widget.name) return server.label;
+      }
+      return widget.name;
+    }));
+    final hasLink = ref.watch(appControllerProvider
+        .select((s) => s.mcpFlows[widget.name]?.authorizationUrl != null));
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        0,
+        16,
+        16 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Finish signing in to $label',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'After signing in, copy the address your browser ends up on '
+            'and paste it here.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _text,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: 'Redirect URL',
+              border: const OutlineInputBorder(),
+              errorText: _validation,
+            ),
+            onChanged: (_) {
+              if (_validation != null) setState(() => _validation = null);
+            },
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              if (hasLink)
+                TextButton(
+                  onPressed: () => controller.openMcpSignInPage(widget.name),
+                  child: const Text('Open sign-in page'),
+                ),
+              const Spacer(),
+              TextButton(onPressed: _pop, child: const Text('Close')),
+              const SizedBox(width: 8),
+              FilledButton(onPressed: _submit, child: const Text('Connect')),
+            ],
           ),
         ],
       ),
-      subtitle: Text(subtitle),
-      children: server.tools.isEmpty
-          ? const [
-              ListTile(
-                dense: true,
-                title: Text('No tools available'),
-              ),
-            ]
-          : server.tools
-              .map(
-                (toolName) => ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.build_outlined, size: 18),
-                  title: Text(toolName),
-                ),
-              )
-              .toList(),
     );
   }
 }
