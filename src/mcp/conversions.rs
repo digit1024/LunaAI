@@ -1,18 +1,18 @@
 
 
 use crate::llm::{ToolCall, ToolDefinition, ToolResult};
-use rust_mcp_sdk::schema::{CallToolRequestParams, CallToolResult, RequestMetaObject, Tool};
+use agentic_loop::mcp::{CallToolRequestParams, CallToolResult, Tool};
 
 
 impl From<&Tool> for ToolDefinition {
     fn from(tool: &Tool) -> Self {
-        // Convert ToolInputSchema to serde_json::Value by serializing
-        let parameters = serde_json::to_value(&tool.input_schema)
+        // Convert the input schema (a JSON object) to serde_json::Value
+        let parameters = serde_json::to_value(tool.input_schema.as_ref())
             .unwrap_or_else(|_| serde_json::json!({}));
 
         ToolDefinition {
-            name: tool.name.clone(),
-            description: tool.description.clone().unwrap_or_default(),
+            name: tool.name.to_string(),
+            description: tool.description.as_deref().unwrap_or_default().to_string(),
             parameters,
         }
     }
@@ -26,34 +26,21 @@ impl From<Tool> for ToolDefinition {
 
 impl From<&ToolDefinition> for Tool {
     fn from(def: &ToolDefinition) -> Self {
-        // Convert serde_json::Value to ToolInputSchema by deserializing
-        // If deserialization fails, create a minimal schema with empty object
-        let input_schema = serde_json::from_value(def.parameters.clone())
-            .unwrap_or_else(|_| {
-                // Create a minimal ToolInputSchema if conversion fails
-                // Use a default JSON schema structure
-                serde_json::from_value(serde_json::json!({
-                    "type": "object",
-                    "properties": {},
-                    "required": []
-                }))
-                .unwrap_or_else(|_| {
-                    // Last resort: try to deserialize an empty object
-                    serde_json::from_value(serde_json::json!({}))
-                        .expect("Failed to create minimal ToolInputSchema")
-                })
-            });
+        // The input schema must be a JSON object; fall back to a minimal
+        // empty-object schema if the definition's parameters are not one.
+        let input_schema = match &def.parameters {
+            serde_json::Value::Object(map) => map.clone(),
+            _ => serde_json::json!({
+                "type": "object",
+                "properties": {},
+                "required": []
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+        };
 
-        Tool {
-            name: def.name.clone(),
-            description: Some(def.description.clone()),
-            input_schema,
-            annotations: None,
-            icons: Vec::new(),
-            meta: None,
-            output_schema: None,
-            title: None,
-        }
+        Tool::new(def.name.clone(), def.description.clone(), input_schema)
     }
 }
 
@@ -74,7 +61,7 @@ impl From<&CallToolResult> for ToolResult {
             .iter()
             .find_map(|block| {
                 // Try to extract text from ContentBlock
-                block.as_text_content().ok().map(|text_content| text_content.text.clone())
+                block.as_text().map(|text_content| text_content.text.clone())
             })
             .unwrap_or_else(|| {
                 // Fallback: if no text content found, collect all content as JSON
@@ -118,12 +105,10 @@ pub fn tool_call_to_params(tool_call: &ToolCall) -> CallToolRequestParams {
         Some(map)
     };
 
-    CallToolRequestParams {
-        name: tool_call.name.clone(),
-        arguments,
-        meta: RequestMetaObject::default(),
-        input_responses: None,
-        request_state: None,
+    let params = CallToolRequestParams::new(tool_call.name.clone());
+    match arguments {
+        Some(arguments) => params.with_arguments(arguments),
+        None => params,
     }
 }
 

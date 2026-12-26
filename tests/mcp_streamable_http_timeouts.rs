@@ -5,10 +5,11 @@
 //! requests get a single-event SSE (or plain JSON) response, notifications
 //! get 202, GET/DELETE get 405.
 //!
-//! NOTE: rust-mcp-sdk 2.x is MCP 2026-07-28 (stateless) only: it sends no
-//! `initialize`, puts the protocol version in `_meta`, and requires
-//! `resultType` / `cacheScope` / `ttlMs` on `tools/list` results. The mock
-//! answers in that dialect unless `legacy` is set.
+//! The client (rmcp, `Auto` lifecycle) first probes with the MCP 2026-07-28
+//! `server/discover`. By default the mock answers it and speaks the
+//! 2026-07-28 dialect (`resultType` / `cacheScope` / `ttlMs` on results).
+//! With `legacy` set it behaves like a 2025-era server: `server/discover` is
+//! "method not found", so the client falls back to `initialize`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -37,18 +38,48 @@ struct Mock {
     sse: bool,
     /// Behave like a 2025-era server: no 2026-07-28 result fields.
     legacy: bool,
+    /// How a legacy server rejects `server/discover`: 0 = JSON-RPC -32601
+    /// (HTTP 200), 1 = HTTP 400 + `{"id": null, code -32000}` (TypeScript SDK
+    /// stateful servers: "Server not initialized"), 2 = HTTP 400 plain text.
+    legacy_reject: u8,
     calls: Arc<AtomicUsize>,
+    /// JSON-RPC methods received, in order.
+    methods: Arc<std::sync::Mutex<Vec<String>>>,
     /// Header names seen on tools/call (to verify static headers are sent).
     seen_headers: Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 async fn mcp_post(State(m): State<Mock>, headers: HeaderMap, Json(msg): Json<Value>) -> Response {
+    if let Some(method) = msg.get("method").and_then(Value::as_str) {
+        m.methods.lock().unwrap().push(method.to_string());
+    }
     let Some(id) = msg.get("id").cloned() else {
         // Notification (e.g. notifications/initialized).
         return StatusCode::ACCEPTED.into_response();
     };
     let method = msg["method"].as_str().unwrap_or_default();
+    if m.legacy && method == "server/discover" {
+        match m.legacy_reject {
+            1 => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"jsonrpc": "2.0", "id": null,
+                        "error": {"code": -32000, "message": "Bad Request: Server not initialized"}})),
+                )
+                    .into_response();
+            }
+            2 => return (StatusCode::BAD_REQUEST, "Bad Request").into_response(),
+            _ => {}
+        }
+    }
     let result = match method {
+        "server/discover" if !m.legacy => json!({
+            "resultType": "complete",
+            "supportedVersions": ["2026-07-28"],
+            "capabilities": {"tools": {}},
+            "ttlMs": 0,
+            "cacheScope": "public"
+        }),
         "initialize" => {
             // Behave like today's real servers (DeepWiki/Context7): negotiate
             // a 2025-era protocol version rather than echoing the client's.
@@ -131,7 +162,9 @@ fn mock(list_delay: Duration, call_delay: Duration) -> Mock {
         call_delay,
         sse: true,
         legacy: false,
+        legacy_reject: 0,
         calls: Arc::new(AtomicUsize::new(0)),
+        methods: Arc::new(std::sync::Mutex::new(Vec::new())),
         seen_headers: Arc::new(std::sync::Mutex::new(Vec::new())),
     }
 }
@@ -169,11 +202,15 @@ async fn mock_streamable_http_round_trip_fast() {
         .call_tool("slow".into(), serde_json::Map::new())
         .await
         .expect("call");
-    let text = r.content.first().unwrap().as_text_content().unwrap().text.clone();
+    let text = r.content.first().unwrap().as_text().unwrap().text.clone();
     assert_eq!(text, "slow-done");
     let seen = m.seen_headers.lock().unwrap().clone();
     assert!(seen.iter().any(|(k, v)| k == "authorization" && v == "Bearer MOCKSECRET"), "{seen:?}");
     assert!(seen.iter().any(|(k, v)| k == "x-plain" && v == "plain-value"), "{seen:?}");
+    // Modern server: discovered, no legacy handshake.
+    let methods = m.methods.lock().unwrap().clone();
+    assert_eq!(methods.first().map(String::as_str), Some("server/discover"), "{methods:?}");
+    assert!(!methods.iter().any(|x| x == "initialize"), "{methods:?}");
     conn.disconnect().await.ok();
 }
 
@@ -195,7 +232,7 @@ async fn slow_remote_tool_call_over_15s_succeeds() {
         .expect("17s tool call must succeed");
     let elapsed = started.elapsed();
     assert_ne!(r.is_error, Some(true), "{r:?}");
-    let text = r.content.first().unwrap().as_text_content().unwrap().text.clone();
+    let text = r.content.first().unwrap().as_text().unwrap().text.clone();
     assert_eq!(text, "slow-done");
     assert!(elapsed >= Duration::from_secs(17), "{elapsed:?}");
     assert_eq!(m.calls.load(Ordering::SeqCst), 1, "tool call must not be retried");
@@ -248,21 +285,30 @@ async fn slow_tools_list_via_registry_init_is_bounded() {
 }
 
 
-/// Interop probe: a 2025-era server (results without the 2026-07-28 fields,
-/// as most servers still send) against the SDK's stateless-only client.
-/// Ignored because it documents a known SDK limitation rather than PR1 logic;
-/// expected to FAIL with "Not a ListToolsResult" on rust-mcp-sdk 2.2.0.
+/// Interop: a 2025-era server (no `server/discover`, results without the
+/// 2026-07-28 fields, as most servers still send). The client must fall back
+/// to the legacy `initialize` handshake and accept its results.
 #[tokio::test]
-#[ignore = "interop probe (expected to fail on rust-mcp-sdk 2.2.0): 2025-era server results. \
-            Run with `cargo test --test mcp_streamable_http_timeouts -- --ignored legacy_2025`."]
 async fn legacy_2025_server_tools_list_interop() {
     let mut m = mock(Duration::ZERO, Duration::ZERO);
     m.legacy = true;
-    let addr = spawn_mock(m).await;
+    let addr = spawn_mock(m.clone()).await;
     let mut conn = MCPConnection::new("legacy".into(), http_cfg(addr));
     conn.connect().await.expect("connect");
     conn.update_tools().await.expect("2025-era tools/list result should be accepted");
     assert_eq!(conn.tools().len(), 1);
+    let r = conn
+        .call_tool("slow".into(), serde_json::Map::new())
+        .await
+        .expect("call");
+    assert_eq!(r.content.first().unwrap().as_text().unwrap().text, "slow-done");
+    let methods = m.methods.lock().unwrap().clone();
+    assert_eq!(
+        &methods[..3],
+        ["server/discover", "initialize", "notifications/initialized"],
+        "{methods:?}"
+    );
+    conn.disconnect().await.ok();
 }
 
 /// Re-init with a changed config reconnects (new connection to the new
@@ -323,4 +369,73 @@ async fn call_slow(conn: &Arc<tokio::sync::RwLock<MCPConnection>>) {
         .await
         .expect("call");
     assert_ne!(r.is_error, Some(true));
+}
+
+/// Legacy servers that reject the pre-initialize `server/discover` at the
+/// HTTP layer (400) instead of with a correlated JSON-RPC error must still
+/// fall back to `initialize`. Variant 1 mirrors the TypeScript SDK's stateful
+/// Streamable HTTP server (verified against server-everything 2025.11.25).
+#[tokio::test]
+async fn legacy_server_rejecting_discover_with_http_400_falls_back() {
+    for variant in [1u8, 2] {
+        let mut m = mock(Duration::ZERO, Duration::ZERO);
+        m.legacy = true;
+        m.legacy_reject = variant;
+        let addr = spawn_mock(m.clone()).await;
+        let mut conn = MCPConnection::new("legacy400".into(), http_cfg(addr));
+        let res = tokio::time::timeout(Duration::from_secs(20), async {
+            conn.connect().await?;
+            conn.update_tools().await.map(|_| ())
+        })
+        .await
+        .expect("must not hang");
+        let methods = m.methods.lock().unwrap().clone();
+        match res {
+            Ok(()) => {
+                assert_eq!(conn.tools().len(), 1);
+                assert_eq!(&methods[..2], ["server/discover", "initialize"], "variant {variant}: {methods:?}");
+            }
+            Err(e) => {
+                let e = e.to_string();
+                assert!(!e.contains("MOCKSECRET"), "{e}");
+                panic!("variant {variant}: legacy server with HTTP 400 on discover failed to connect: {e}; methods {methods:?}");
+            }
+        }
+        conn.disconnect().await.ok();
+    }
+}
+
+/// A remote server answering 401 + `WWW-Authenticate` surfaces as the typed
+/// `MCPAuthRequired` error (for a later OAuth flow), not a generic
+/// connection error, and the static bearer token is not echoed.
+#[tokio::test]
+async fn http_401_maps_to_auth_required() {
+    async fn unauthorized() -> Response {
+        (
+            StatusCode::UNAUTHORIZED,
+            [(
+                axum::http::header::WWW_AUTHENTICATE,
+                r#"Bearer resource_metadata="http://127.0.0.1/.well-known/oauth-protected-resource""#,
+            )],
+        )
+            .into_response()
+    }
+    let app = Router::new().route("/mcp", post(unauthorized).get(not_allowed).delete(not_allowed));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let mut conn = MCPConnection::new("needs-auth".into(), http_cfg(addr));
+    let err = tokio::time::timeout(Duration::from_secs(20), conn.connect())
+        .await
+        .expect("must not hang")
+        .err()
+        .expect("must fail");
+    assert!(
+        matches!(err, agentic_loop::error::AgenticLoopError::MCPAuthRequired(_)),
+        "{err:?}"
+    );
+    let msg = err.to_string();
+    assert!(msg.contains("resource_metadata"), "{msg}");
+    assert!(!msg.contains("MOCKSECRET"), "{msg}");
 }

@@ -7,6 +7,12 @@ pub mod mcp_config;
 pub mod mcp_connection;
 pub mod mcp_servers_registry;
 
+/// MCP protocol types used in this crate's public API, re-exported from the
+/// official `rmcp` SDK so dependents don't need a direct `rmcp` dependency.
+pub mod mcp {
+    pub use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, TextContent, Tool};
+}
+
 /// Module prelude for common imports
 pub mod prelude {
     pub use crate::error::{AgenticLoopError, Result};

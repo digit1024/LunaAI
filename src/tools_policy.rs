@@ -10,7 +10,7 @@
 
 use crate::config::{AppConfig, LlmProfile, ToolsPolicy};
 use agentic_loop::mcp_servers_registry::MCPServerRegistry;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::collections::HashSet;
 use tokio::sync::RwLock;
 
@@ -75,14 +75,16 @@ async fn compute_policy_result(
             .collect()
     };
 
+    // Tool snapshots only: nothing here waits on a connection lock, so the
+    // registry read guard is held for map lookups alone. Consequence: a
+    // server that is mid-restart (empty snapshot) or currently failed
+    // contributes no tools, and the resulting allow-set (snapshotted into a
+    // session / run) keeps excluding them until it is recomputed (profile
+    // change, new run / worker).
     let mut mcp_tool_names = Vec::new();
-    for server_name in &allowed_servers {
-        let tools = guard
-            .get_all_tools_by_server_name(server_name)
-            .await
-            .context("get tools by server")?;
-        for t in tools {
-            mcp_tool_names.push(t.name);
+    for (server_name, tools) in guard.tools_by_server() {
+        if allowed_servers.contains(&server_name) {
+            mcp_tool_names.extend(tools.iter().map(|t| t.name.to_string()));
         }
     }
 

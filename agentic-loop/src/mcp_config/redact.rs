@@ -137,10 +137,121 @@ pub fn is_sensitive_header(name: &str) -> bool {
             .any(|w| n.contains(w))
 }
 
-/// Flag names (`--api-key`, `--token`, …) whose value is a credential.
+/// Whether a name (env var key, CLI flag) denotes a credential: contains
+/// key / token / secret / auth / passw(ord) / passphrase / private / session /
+/// credential / cookie / bearer, or has a `pat` / `pwd` / `pass` / `dsn`
+/// segment (`GITHUB_PAT`, `DB_PASS`, `SENTRY_DSN`, `--pat`, but not `PATH`).
+/// Case-insensitive; segments split on `-`, `_` and `.`.
+fn is_sensitive_name(name: &str) -> bool {
+    is_strong_sensitive_name(name) || {
+        let n = name.trim().trim_start_matches('-').to_ascii_lowercase();
+        ["key", "auth", "private", "session"].iter().any(|w| n.contains(w))
+    }
+}
+
+/// Names that unambiguously denote a credential (contain passw(ord) /
+/// passphrase / secret / token / credential / cookie / bearer, or have a
+/// `pat` / `pwd` / `pass` / `dsn` segment): their values are always masked,
+/// whatever they look like (`DB_PASSWORD=84731925`). The remaining
+/// sensitive words (key / auth / private / session) are "weak": they also
+/// name settings (`KEY_FILE`, `AUTH_ENABLED`, `SESSION_TIMEOUT`).
+fn is_strong_sensitive_name(name: &str) -> bool {
+    let n = name.trim().trim_start_matches('-').to_ascii_lowercase();
+    ["token", "secret", "passw", "passphrase", "credential", "cookie", "bearer"]
+        .iter()
+        .any(|w| n.contains(w))
+        || n.split(['-', '_', '.']).any(|seg| matches!(seg, "pat" | "pwd" | "pass" | "dsn"))
+}
+
+/// Whether a value embeds credential pairs (`AccountKey=…`,
+/// `SharedAccessKey=…`, `password=…`, `Pwd=…`, `secret=…`, `token=…`,
+/// `sig=…`, …; case-insensitive), as in connection strings and SAS / query
+/// strings. `key=` / `password=` / `secret=` / `accountkey=` match anywhere
+/// (also inside longer names such as `SharedAccessKey=`, `ApiKey=`); the
+/// short names `pass=` / `pwd=` / `sig=` / `token=` / `access_token=` must
+/// start the value or follow a non-alphanumeric character (`;`, `&`, `?`,
+/// space, …), so `bypass=1` doesn't count as `pass=`.
+fn has_secret_pairs(v: &str) -> bool {
+    let v = v.to_ascii_lowercase();
+    ["key=", "password=", "secret=", "accountkey="].iter().any(|p| v.contains(p))
+        || ["pwd=", "pass=", "token=", "access_token=", "sig="].iter().any(|p| {
+            v.match_indices(p).any(|(i, _)| {
+                v[..i].chars().next_back().is_none_or(|c| !c.is_ascii_alphanumeric())
+            })
+        })
+}
+
+/// Boolean literals (`true` / `false` / `yes` / `no` / `on` / `off`, any
+/// case): never a credential, under any key (`TOKEN_REFRESH=false`).
+fn is_boolean_value(v: &str) -> bool {
+    matches!(
+        v.to_ascii_lowercase().as_str(),
+        "true" | "false" | "yes" | "no" | "on" | "off"
+    )
+}
+
+/// Values that are never credentials under a *weak* sensitive key
+/// (`AUTH_ENABLED=true`, `SESSION_TIMEOUT=3600`, `KEY_FILE=/etc/x`):
+/// booleans, short integers (≤ 6 digits; longer ones may be PINs / numeric
+/// keys), absolute paths.
+fn is_benign_value(v: &str) -> bool {
+    is_boolean_value(v)
+        || (!v.is_empty() && v.len() <= 6 && v.bytes().all(|b| b.is_ascii_digit()))
+        || (v.starts_with('/') && !v.contains(char::is_whitespace))
+}
+
+/// Flag names (`--api-key`, `--token`, `--auth`, `--pat`, …) whose value is a
+/// credential.
 fn is_sensitive_flag(flag: &str) -> bool {
-    let f = flag.trim_start_matches('-').to_ascii_lowercase();
-    ["key", "token", "secret", "password"].iter().any(|w| f.contains(w))
+    is_sensitive_name(flag)
+}
+
+/// Whether an env value must be masked: when the value itself looks like a
+/// credential (a long mixed token, a URL with userinfo, or a connection
+/// string with secret pairs, see [`has_secret_pairs`]), when its key is a
+/// strong credential name (see [`is_strong_sensitive_name`]; anything but a
+/// boolean literal, so numeric passwords are masked), or
+/// when its key is only weakly sensitive (key / auth / private / session)
+/// and the value is not a boolean, integer or absolute path (see
+/// [`is_benign_value`]). Benign values (`info`, `8080`, `/usr/local/bin`, …)
+/// under ordinary keys are left alone.
+fn is_secret_env_value(key: &str, value: &str) -> bool {
+    let v = value.trim();
+    if v.len() < 4 {
+        return false;
+    }
+    looks_like_token(v)
+        || url_has_userinfo(v)
+        || has_secret_pairs(v)
+        || (is_strong_sensitive_name(key) && !is_boolean_value(v))
+        || (is_sensitive_name(key) && !is_benign_value(v))
+}
+
+fn url_has_userinfo(v: &str) -> bool {
+    v.split_once("://")
+        .is_some_and(|(_, rest)| rest.split(['/', '?', '#']).next().is_some_and(|a| a.contains('@')))
+}
+
+/// Replace `needle` with [`MASK`] only where it is not part of a larger
+/// alphanumeric word (so `info` doesn't hit `information`).
+fn replace_bounded(haystack: &str, needle: &str) -> String {
+    if needle.is_empty() {
+        return haystack.to_string();
+    }
+    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric());
+    let mut out = String::with_capacity(haystack.len());
+    let mut rest = haystack;
+    while let Some(i) = rest.find(needle) {
+        let before = rest[..i].chars().next_back();
+        let after = rest[i + needle.len()..].chars().next();
+        let bounded = !(is_word(before) && is_word(needle.chars().next()))
+            && !(is_word(after) && is_word(needle.chars().next_back()));
+        out.push_str(&rest[..i]);
+        out.push_str(if bounded { MASK } else { needle });
+        rest = &rest[i + needle.len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Mask values of secret-looking command-line arguments for display:
@@ -171,9 +282,38 @@ pub fn mask_secret_args(args: &[String]) -> Vec<String> {
     out
 }
 
+/// Values of secret-looking command-line arguments (the parts
+/// [`mask_secret_args`] would mask): `X` in `--api-key=X` and in `--token X`.
+pub fn secret_arg_values(args: &[String]) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut take_next = false;
+    for arg in args {
+        if take_next && !arg.starts_with('-') {
+            out.push(arg.as_str());
+            take_next = false;
+            continue;
+        }
+        take_next = false;
+        if arg.starts_with('-') {
+            if let Some((flag, value)) = arg.split_once('=') {
+                if is_sensitive_flag(flag) {
+                    out.push(value);
+                }
+            } else if is_sensitive_flag(arg) {
+                take_next = true;
+            }
+        }
+    }
+    out
+}
+
 /// Scrub secrets belonging to `cfg` from a message: the configured URL (raw
 /// and with a trailing slash), any other URL in the text, values of
-/// sensitive headers (see [`is_sensitive_header`]) and the OAuth client secret.
+/// sensitive headers (see [`is_sensitive_header`]), the OAuth client secret
+/// and, for stdio servers, secret `env` values (see [`is_secret_env_value`])
+/// and the values of secret-looking args (see [`secret_arg_values`]). Env
+/// and arg values are matched on word boundaries; values shorter than 4
+/// characters are left alone (too likely to match unrelated text).
 pub fn redact_secrets(message: &str, cfg: &MCPServerConfig) -> String {
     let mut msg = message.to_string();
     if let Some(url) = cfg.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
@@ -199,6 +339,20 @@ pub fn redact_secrets(message: &str, cfg: &MCPServerConfig) -> String {
                 msg = msg.replace(candidate, MASK);
             }
         }
+    }
+    // Stdio: secret env values and secret-arg values, longest first so a
+    // value containing another one is masked whole.
+    let mut bounded: Vec<&str> = cfg
+        .env
+        .iter()
+        .filter(|(k, v)| is_secret_env_value(k, v))
+        .map(|(_, v)| v.trim())
+        .chain(secret_arg_values(&cfg.args).into_iter().map(str::trim))
+        .filter(|v| v.len() >= 4)
+        .collect();
+    bounded.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    for v in bounded {
+        msg = replace_bounded(&msg, v);
     }
     redact_urls_in_text(&msg)
 }
@@ -377,6 +531,235 @@ mod tests {
     }
 
     #[test]
+    fn redact_secrets_scrubs_stdio_env_and_secret_args() {
+        let cfg = MCPServerConfig {
+            command: Some("srv".into()),
+            args: ["--api-key=ARGKEY111", "--token", "ARGTOK222", "--port", "8080", "--x=no"]
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            env: [
+                ("GITHUB_TOKEN".to_string(), "ENVTOK333".to_string()),
+                ("SHORT".to_string(), "ab".to_string()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        assert_eq!(secret_arg_values(&cfg.args), vec!["ARGKEY111", "ARGTOK222"]);
+        let r = redact_secrets(
+            "stderr: using ARGKEY111 / ARGTOK222 / ENVTOK333 on port 8080 x=no ab",
+            &cfg,
+        );
+        for s in ["ARGKEY111", "ARGTOK222", "ENVTOK333"] {
+            assert!(!r.contains(s), "leaked {s}: {r}");
+        }
+        for keep in ["8080", "x=no", " ab"] {
+            assert!(r.contains(keep), "over-redacted {keep}: {r}");
+        }
+    }
+
+    #[test]
+    fn benign_env_values_are_not_masked() {
+        let cfg = MCPServerConfig {
+            command: Some("srv".into()),
+            env: [
+                ("LOG_LEVEL", "info"),
+                ("DEBUG", "true"),
+                ("PORT", "8080"),
+                ("EXTRA_PATH", "/usr/local/bin"),
+                ("HOME", "/home/someone"),
+                ("NODE_ENV", "production"),
+                ("PATH", "/usr/bin:/bin"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            ..Default::default()
+        };
+        let msg = "level info: information about production on port 8080 (true) \
+                   in /usr/local/bin and /home/someone with /usr/bin:/bin";
+        assert_eq!(redact_secrets(msg, &cfg), msg);
+    }
+
+    #[test]
+    fn env_values_masked_by_sensitive_key_or_token_shape() {
+        let cfg = MCPServerConfig {
+            command: Some("srv".into()),
+            env: [
+                ("GITHUB_PAT", "ghp_short1"),
+                ("DB_PASSWORD", "hunter22"),
+                ("SESSION_ID", "sess9999"),
+                ("UPSTREAM", "AbCdEf0123456789XyZw0011"),
+                ("PROXY", "http://user:pw9876@proxy.local:3128"),
+                ("MY_CREDENTIALS", "credval1"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            ..Default::default()
+        };
+        let msg = "pat=ghp_short1 pw=hunter22 s=sess9999 up=AbCdEf0123456789XyZw0011 \
+                   proxy=http://user:pw9876@proxy.local:3128 c=credval1 inside=xxhunter22xx";
+        let r = redact_secrets(msg, &cfg);
+        for s in ["ghp_short1", "=hunter22 ", "sess9999", "AbCdEf0123456789XyZw0011", "pw9876", "credval1"] {
+            assert!(!r.contains(s), "leaked {s}: {r}");
+        }
+        // Word-boundary matching: not masked inside a larger word.
+        assert!(r.contains("xxhunter22xx"), "{r}");
+    }
+
+    #[test]
+    fn sensitive_names() {
+        for n in ["API_KEY", "GITHUB_TOKEN", "GITHUB_PAT", "X_PWD", "AUTH", "BEARER", "DB_PASSWORD",
+                  "--auth", "--bearer", "--pat", "--credential", "--credentials", "session_id"] {
+            assert!(is_sensitive_name(n), "{n}");
+        }
+        for n in ["DB_PASS", "SMTP_PASS", "X_PASSPHRASE", "SENTRY_DSN", "DSN", "SSH_PRIVATE",
+                  "--pass", "--passphrase"] {
+            assert!(is_sensitive_name(n), "{n}");
+        }
+        for n in ["PATH", "LOG_LEVEL", "PORT", "HOME", "--path", "--port", "DEBUG", "NODE_ENV",
+                  "PASSTHROUGH", "BYPASS_CACHE"] {
+            assert!(!is_sensitive_name(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn numeric_secrets_under_strong_keys_are_masked() {
+        let cfg = MCPServerConfig {
+            command: Some("srv".into()),
+            env: [
+                ("DB_PASSWORD", "84731925"),
+                ("SMTP_PASS", "123456"),
+                ("GITHUB_TOKEN", "false"),
+                ("AUTH_ENABLED", "true"),
+                ("SESSION_TIMEOUT", "3600"),
+                ("KEY_FILE", "/etc/x"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            ..Default::default()
+        };
+        let r = redact_secrets("db=84731925 smtp=123456 auth true timeout 3600 file /etc/x gh false", &cfg);
+        for s in ["84731925", "123456"] {
+            assert!(!r.contains(s), "leaked {s}: {r}");
+        }
+        // Booleans are never masked (even under a strong key); short
+        // integers and paths only survive under weak keys.
+        for s in ["auth true", "timeout 3600", "file /etc/x", "gh false"] {
+            assert!(r.contains(s), "over-masked {s}: {r}");
+        }
+        assert!(is_secret_env_value("DB_PIN_PASS", "1234"), "short integer under strong key");
+        assert!(is_secret_env_value("TOKEN_PATH_SECRET", "/run/s"), "path under strong key");
+        assert!(is_strong_sensitive_name("DB_PASSWORD") && is_strong_sensitive_name("SMTP_PASS"));
+        // Weak key: short integers exempt, long ones (numeric keys) masked.
+        assert!(!is_secret_env_value("SESSION_TIMEOUT", "3600"));
+        assert!(is_secret_env_value("LICENSE_KEY", "1234567890"));
+        for weak in ["AUTH_ENABLED", "SESSION_TIMEOUT", "KEY_FILE", "SSH_PRIVATE"] {
+            assert!(is_sensitive_name(weak) && !is_strong_sensitive_name(weak), "{weak}");
+        }
+    }
+
+    #[test]
+    fn key_pairs_inside_longer_names_are_secret() {
+        let sb = "Endpoint=sb://x.servicebus.windows.net/;SharedAccessKeyName=n;SharedAccessKey=abc=";
+        assert!(has_secret_pairs(sb));
+        assert!(has_secret_pairs("ApiKey=xyz123"));
+        assert!(!has_secret_pairs("bypass=1"));
+        let cfg = MCPServerConfig {
+            command: Some("srv".into()),
+            env: [("SERVICEBUS_CONNECTION_STRING", sb), ("UPSTREAM_OPTS", "ApiKey=xyz123")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..Default::default()
+        };
+        let r = redact_secrets(&format!("conn={sb} opts=ApiKey=xyz123"), &cfg);
+        for s in ["SharedAccessKey=abc", "servicebus.windows.net", "xyz123"] {
+            assert!(!r.contains(s), "leaked {s}: {r}");
+        }
+    }
+
+    #[test]
+    fn sensitive_keys_with_benign_values_and_more_secret_pairs() {
+        let db = "Server=x;Uid=u;Pwd=secret;";
+        let sas = "sv=2020&sig=abc%3D";
+        let cfg = MCPServerConfig {
+            command: Some("srv".into()),
+            env: [
+                ("AUTH_ENABLED", "true"),
+                ("SESSION_TIMEOUT", "3600"),
+                ("KEY_FILE", "/etc/x"),
+                ("TOKEN_REFRESH", "Off"),
+                ("DATABASE_CONNECTION", db),
+                ("STORAGE_SAS", sas),
+                ("API_KEY", "realkey1"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            ..Default::default()
+        };
+        let msg = format!("auth true timeout 3600 file /etc/x refresh Off db={db} sas={sas} k=realkey1");
+        let r = redact_secrets(&msg, &cfg);
+        for s in ["auth true", "timeout 3600", "file /etc/x", "refresh Off"] {
+            assert!(r.contains(s), "over-masked {s}: {r}");
+        }
+        for s in ["Pwd=secret", "Uid=u", "sig=abc", "sv=2020", "realkey1"] {
+            assert!(!r.contains(s), "leaked {s}: {r}");
+        }
+        for v in ["a;Pwd=x", "pass=y", "TOKEN=z", "x?access_token=q", "sig=1"] {
+            assert!(has_secret_pairs(v), "{v}");
+        }
+        for v in ["bypass=1", "mode=fast", "/usr/bin", "info"] {
+            assert!(!has_secret_pairs(v), "{v}");
+        }
+    }
+
+    #[test]
+    fn env_values_masked_for_pass_keys_and_connection_strings() {
+        let conn = "DefaultEndpointsProtocol=https;AccountName=a;AccountKey=abc123==;";
+        let cfg = MCPServerConfig {
+            command: Some("srv".into()),
+            env: [
+                ("DB_PASS", "dbpass111"),
+                ("SMTP_PASS", "smtppass222"),
+                ("X_PASSPHRASE", "phrase333"),
+                ("AZURE_STORAGE_CONNECTION_STRING", conn),
+                ("LOG_LEVEL", "info"),
+                ("DEBUG", "true"),
+                ("PORT", "8080"),
+                ("PATH", "/usr/bin:/bin"),
+                ("EXTRA_PATH", "/usr/local/bin"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            ..Default::default()
+        };
+        let msg = format!(
+            "db=dbpass111 smtp=smtppass222 p=phrase333 conn={conn} level info port 8080 \
+             debug true in /usr/bin:/bin and /usr/local/bin"
+        );
+        let r = redact_secrets(&msg, &cfg);
+        for s in ["dbpass111", "smtppass222", "phrase333", "abc123", "AccountName", "DefaultEndpointsProtocol"] {
+            assert!(!r.contains(s), "leaked {s}: {r}");
+        }
+        for s in ["level info port 8080", "debug true", "/usr/bin:/bin", "/usr/local/bin"] {
+            assert!(r.contains(s), "over-masked {s}: {r}");
+        }
+        assert!(has_secret_pairs("Server=x;Password=y") && has_secret_pairs("SECRET=z"));
+        assert!(!has_secret_pairs("info") && !has_secret_pairs("/usr/bin:/bin"));
+    }
+
+    #[test]
+    fn replace_bounded_respects_word_boundaries() {
+        assert_eq!(replace_bounded("info information xinfo info.", "info"), "••• information xinfo •••.");
+        assert_eq!(replace_bounded("a=8080, b=180800", "8080"), "a=•••, b=180800");
+    }
+
+    #[test]
     fn secret_args_are_masked() {
         let args: Vec<String> = [
             "-y", "pkg", "--api-key=AK1", "--token", "TK2", "--verbose",
@@ -431,6 +814,8 @@ mod tests {
     fn tester_secret_args_variants() {
         let v = |a: &[&str]| mask_secret_args(&a.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
         assert_eq!(v(&["--api-key=AK", "x"]), vec!["--api-key=***", "x"]);
+        assert_eq!(v(&["--auth", "A", "--bearer=B", "--pat", "P", "--credentials", "C"]),
+                   vec!["--auth", "***", "--bearer=***", "--pat", "***", "--credentials", "***"]);
         assert_eq!(v(&["--token", "TK"]), vec!["--token", "***"]);
         assert_eq!(v(&["--TOKEN", "TK"]), vec!["--TOKEN", "***"]);
         assert_eq!(v(&["--github_token=GT"]), vec!["--github_token=***"]);

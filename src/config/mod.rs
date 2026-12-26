@@ -281,6 +281,15 @@ pub struct MCPServerConfig {
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disabled: bool,
+    /// Run tool calls to this server one at a time (for servers that can't
+    /// handle concurrent requests). Default: calls may run concurrently.
+    /// Queued time doesn't count toward the agent loop's per-call timeout
+    /// (the wait is bounded separately by the same timeout; a call that is
+    /// still queued then fails without restarting the server). A call that
+    /// times out after dispatch keeps the queue blocked until the restart
+    /// decision is taken, so the next call goes to the restarted server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub serialize_calls: bool,
 }
 
 /// OAuth client settings for a remote MCP server.
@@ -328,6 +337,7 @@ impl std::fmt::Debug for MCPServerConfig {
             .field("auth", &self.auth)
             .field("display_name", &self.display_name)
             .field("disabled", &self.disabled)
+            .field("serialize_calls", &self.serialize_calls)
             .finish()
     }
 }

@@ -513,19 +513,15 @@ pub async fn list_mcp_servers_handler(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    // Get tool names for connected servers
-    let mut tool_names_map: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
-    for (server_name, server_connection) in registry.servers.iter() {
-        let connection_guard = server_connection.read().await;
-        let names: Vec<String> = connection_guard
-            .tools()
-            .iter()
-            .map(|tool| tool.name.clone())
-            .collect();
-        drop(connection_guard);
-        tool_names_map.insert(server_name.clone(), names);
-    }
+    // Tool names for connected servers, from the tool snapshots (never waits
+    // for a connection that is busy restarting).
+    let tool_names_map: std::collections::HashMap<String, Vec<String>> = registry
+        .tools_by_server()
+        .into_iter()
+        .map(|(server_name, tools)| {
+            (server_name, tools.iter().map(|tool| tool.name.to_string()).collect())
+        })
+        .collect();
     let descriptors: std::collections::HashMap<String, _> = servers_with_status
         .iter()
         .map(|s| {
@@ -913,6 +909,89 @@ mod tests {
             embedding_provider: None,
             active_agent_runs: Arc::new(RwLock::new(std::collections::HashMap::new())),
         })
+    }
+
+    /// The MCP server list endpoint reads tool snapshots only: it answers
+    /// promptly while a connection's lock is held (as during a restart).
+    #[tokio::test]
+    async fn list_mcp_servers_does_not_wait_for_busy_connection() {
+        use agentic_loop::mcp_config::model::MCPServerConfig;
+        use agentic_loop::mcp_connection::MCPConnection;
+        use tower::ServiceExt;
+
+        let ctx = test_ctx("test-key-0123456789abcdef");
+        let cfg = MCPServerConfig { command: Some("true".into()), ..Default::default() };
+        let conn = ctx
+            .mcp_registry
+            .write()
+            .await
+            .insert_connection("busy".into(), MCPConnection::new("busy".into(), cfg));
+        let busy = tokio::spawn(async move {
+            let _g = conn.write().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let app = create_http_router(ctx);
+        let started = std::time::Instant::now();
+        let resp = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            app.oneshot(
+                Request::builder()
+                    .uri("/api/mcp-servers")
+                    .header("x-api-key", "test-key-0123456789abcdef")
+                    .body(Body::empty())
+                    .unwrap(),
+            ),
+        )
+        .await
+        .expect("/api/mcp-servers blocked by a busy connection")
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.to_string().contains("\"busy\""), "{v}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        busy.abort();
+    }
+
+    /// A failed restart (`restart_shared`) shows up as `Failed { error }` in
+    /// the MCP server list endpoint, with no tools.
+    #[tokio::test]
+    async fn list_mcp_servers_shows_failed_restart_as_failed() {
+        use agentic_loop::mcp_config::model::MCPServerConfig;
+        use agentic_loop::mcp_connection::MCPConnection;
+        use agentic_loop::mcp_servers_registry::MCPServerRegistry;
+        use tower::ServiceExt;
+
+        let ctx = test_ctx("test-key-0123456789abcdef");
+        let cfg = MCPServerConfig { command: Some("false".into()), ..Default::default() };
+        ctx.mcp_registry
+            .write()
+            .await
+            .insert_connection("broken".into(), MCPConnection::new("broken".into(), cfg));
+        let err = MCPServerRegistry::restart_shared(&ctx.mcp_registry, "broken", None)
+            .await
+            .expect_err("restart of `false` must fail");
+        let app = create_http_router(ctx.clone());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/mcp-servers")
+                    .header("x-api-key", "test-key-0123456789abcdef")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        eprintln!("restart error: {err}\nstatus body: {v}");
+        let servers = v["servers"].as_array().expect("servers array");
+        let s = servers.iter().find(|s| s["name"] == "broken").expect("broken listed");
+        assert_eq!(s["status"], "failed", "{s}");
+        assert!(!s["error"].as_str().unwrap_or("").is_empty(), "{s}");
+        assert_eq!(s["tool_count"], 0);
     }
 
     #[tokio::test]

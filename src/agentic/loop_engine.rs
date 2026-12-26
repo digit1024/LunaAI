@@ -300,8 +300,12 @@ impl AgenticLoop {
                 .map(|r| r.allowed_tool_names.contains(name))
                 .unwrap_or(true)
         };
-        let registry = self.mcp_registry.read().await;
-        let tools = registry
+        // Snapshot read only (no connection lock awaited); guard dropped
+        // right after.
+        let tools = self
+            .mcp_registry
+            .read()
+            .await
             .get_all_tools()
             .await
             .context("Failed to get MCP tools")?;
@@ -1628,19 +1632,67 @@ impl AgenticLoop {
         let max_retries: u8 = 2;
         let per_call_timeout = Duration::from_secs(self.tool_call_timeout_secs);
 
+        /// Result of one attempt that didn't succeed.
+        enum CallOutcome {
+            /// Routing / connection / tool error.
+            Failed(agentic_loop::error::AgenticLoopError),
+            /// Timed out before the call was sent (queued or waiting for
+            /// the connection): no restart.
+            NotDispatched,
+            /// Sent to `server_name`'s session `generation`, then timed out;
+            /// `permit` is still held for the restart decision.
+            TimedOut {
+                server_name: String,
+                generation: u64,
+                permit: agentic_loop::mcp_connection::CallPermit,
+            },
+        }
+
         loop {
             attempt += 1;
             let tool_name = tool_call.name.clone();
-            let call_future = async {
-                let mut registry = self.mcp_registry.write().await;
-                let params = tool_call_to_params(&tool_call);
-                registry.call_tool(tool_name, params.arguments.unwrap_or_default()).await
+            // Dispatch phase, bounded by `per_call_timeout` and never a
+            // reason to restart: route under a short registry read lock, wait
+            // for the server's call permit (the `serialize_calls` queue),
+            // then take a handle on the *current* session. No registry or
+            // connection lock is held while the call itself runs.
+            let dispatch = async {
+                let routed = self.mcp_registry.read().await.connection_for_tool(&tool_name);
+                let Some((server_name, conn)) = routed else {
+                    return Err(agentic_loop::error::AgenticLoopError::MCPConnectionError(format!(
+                        "Tool '{}' not found in any MCP server",
+                        tool_name
+                    )));
+                };
+                // Keep these as separate statements: the connection read
+                // guard must be released before waiting for the permit, or a
+                // queued call would block the restart's write lock.
+                let permit_source = conn.read().await.call_handle()?;
+                let permit = permit_source.acquire().await;
+                let handle = conn.read().await.call_handle()?;
+                Ok((server_name, permit, handle))
             };
-            match timeout(per_call_timeout, call_future).await {
-                Ok(Ok(sdk_result)) => {
-                    return ToolResult::from(&sdk_result);
+            let outcome = match timeout(per_call_timeout, dispatch).await {
+                Err(_) => CallOutcome::NotDispatched,
+                Ok(Err(e)) => CallOutcome::Failed(e),
+                Ok(Ok((server_name, permit, handle))) => {
+                    // Only the call itself is timed from here on.
+                    let params = tool_call_to_params(&tool_call);
+                    let call = handle.call_tool_permitted(&permit, tool_name, params.arguments.unwrap_or_default());
+                    let result = timeout(per_call_timeout, call).await;
+                    match result {
+                        Ok(Ok(sdk_result)) => return ToolResult::from(&sdk_result),
+                        Ok(Err(e)) => CallOutcome::Failed(e),
+                        Err(_) => CallOutcome::TimedOut {
+                            server_name,
+                            generation: handle.generation(),
+                            permit,
+                        },
+                    }
                 }
-                Ok(Err(e)) => {
+            };
+            match outcome {
+                CallOutcome::Failed(e) => {
                     if let Some(tx) = agent_tx {
                         let _ = tx.send(AgentUpdate::ToolError {
                             tool_call_id: tool_call.id.clone(),
@@ -1656,16 +1708,53 @@ impl AgenticLoop {
                         };
                     }
                 }
-                Err(_) => {
-                    // The tool call timed out. The MCP child process is very
-                    // likely wedged (mid-request, stdio buffers stale, etc.),
-                    // so restart the server hosting this tool before either
-                    // retrying or returning the timeout to the caller.
-                    let restart_note = {
-                        let registry = self.mcp_registry.read().await;
-                        match registry.find_server_for_tool(&tool_call.name).await {
-                            Some(server_name) => match registry.restart_server(&server_name).await {
-                                Ok(()) => {
+                CallOutcome::NotDispatched | CallOutcome::TimedOut { .. } => {
+                    // A dispatched call that timed out: the MCP child process
+                    // is very likely wedged (mid-request, stdio buffers stale,
+                    // etc.), so restart the session that handled it before
+                    // either retrying or returning the timeout. Skipped if the
+                    // session already changed (another caller's timeout
+                    // restarted it). The registry lock is only held for
+                    // lookups, never across the restart; a failed restart
+                    // marks the server failed (background retry picks it up).
+                    // The call permit is held until the decision is made, so
+                    // with `serialize_calls` the next queued call isn't sent
+                    // to a server that may still be busy with this one.
+                    let restart_note = match outcome {
+                        CallOutcome::TimedOut { server_name, generation, permit } => {
+                            // Detached task: if this agent run is aborted
+                            // mid-restart, the restart (and `mark_failed` on
+                            // failure) still completes instead of leaving the
+                            // server half-restarted. The permit moves with it,
+                            // so queued calls wait for the outcome either way.
+                            let registry = self.mcp_registry.clone();
+                            let name = server_name.clone();
+                            let restarted = tokio::spawn(async move {
+                                let r = agentic_loop::mcp_servers_registry::MCPServerRegistry::restart_shared(
+                                    &registry,
+                                    &name,
+                                    Some(generation),
+                                )
+                                .await;
+                                drop(permit);
+                                r
+                            })
+                            .await
+                            .unwrap_or_else(|e| {
+                                Err(agentic_loop::error::AgenticLoopError::MCPConnectionError(format!(
+                                    "MCP restart task failed: {e}"
+                                )))
+                            });
+                            match restarted {
+                                Ok(false) => {
+                                    tracing::info!(
+                                        server = %server_name,
+                                        tool = %tool_call.name,
+                                        "MCP tool call timed out; server already restarted by another call"
+                                    );
+                                    format!(" (MCP server '{}' was already restarted)", server_name)
+                                }
+                                Ok(true) => {
                                     tracing::warn!(
                                         server = %server_name,
                                         tool = %tool_call.name,
@@ -1683,14 +1772,19 @@ impl AgenticLoop {
                                     );
                                     format!(" (failed to restart MCP server '{}': {})", server_name, e)
                                 }
-                            },
-                            None => {
-                                tracing::warn!(
-                                    tool = %tool_call.name,
-                                    "Tool-call timeout: owning MCP server not found in registry"
-                                );
-                                String::new()
                             }
+                        }
+                        _ => {
+                            // Never dispatched: still queued behind other
+                            // calls (`serialize_calls`) or waiting for the
+                            // server's connection (e.g. mid-restart by another
+                            // caller), so there is no session of ours to
+                            // restart.
+                            tracing::warn!(
+                                tool = %tool_call.name,
+                                "Tool-call timeout before the call reached an MCP server; not restarting"
+                            );
+                            " (call not dispatched: MCP server busy; not restarted)".to_string()
                         }
                     };
 

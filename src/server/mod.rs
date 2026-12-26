@@ -66,21 +66,22 @@ async fn launch(options: ServerOptions) -> Result<()> {
     spawn_background_workers(ctx.clone());
 
     // If some MCP servers failed at startup the server still runs (see
-    // initialize_mcp_registry); schedule a background loop to retry those
-    // failed servers every MCP_RETRY_INTERVAL_SECS until they all come back.
+    // initialize_mcp_registry). The background retry loop retries failed
+    // servers every MCP_RETRY_INTERVAL_SECS; it always runs, because a server
+    // can also fail later (a failed restart after a tool-call timeout).
     let mcp_failed_count = { ctx.mcp_registry.read().await.failed_servers.len() };
     if mcp_failed_count > 0 {
         tracing::info!(
             count = mcp_failed_count,
             interval_secs = MCP_RETRY_INTERVAL_SECS,
-            "Some MCP servers failed at startup; background retry loop scheduled"
-        );
-        spawn_mcp_retry_loop(
-            ctx.mcp_registry.clone(),
-            convert_mcp_config(&mcp_config),
-            mcp_shutdown.clone(),
+            "Some MCP servers failed at startup; background retry loop will retry them"
         );
     }
+    spawn_mcp_retry_loop(
+        ctx.mcp_registry.clone(),
+        convert_mcp_config(&mcp_config),
+        mcp_shutdown.clone(),
+    );
 
     let bind_addr = format!("{}:{}", ctx.config.server.host, ctx.config.server.port);
     if ctx.config.server.host.trim() == "0.0.0.0" || ctx.config.server.host.trim() == "::" {
@@ -118,6 +119,25 @@ async fn launch(options: ServerOptions) -> Result<()> {
         for (conv_id, abort) in runs.drain() {
             tracing::info!(conversation_id = %conv_id, "Aborting active agent run for shutdown");
             abort.abort();
+        }
+    }
+    // Shut MCP servers down explicitly while the runtime is still alive, so
+    // rmcp's graceful stdio sequence (close stdin, 3s, SIGTERM, 3s, kill the
+    // process group) can complete. Bounded overall; anything left is
+    // SIGKILLed (whole process group) when the connections are dropped.
+    {
+        let registry = ctx.mcp_registry.clone();
+        let grace = agentic_loop::mcp_connection::GRACEFUL_SHUTDOWN_TIMEOUT;
+        let bound = grace + std::time::Duration::from_secs(2);
+        // Detach the connections under a brief write lock, then shut them down
+        // without holding the registry (in-flight calls keep their own handle
+        // alive; the last drop SIGKILLs the process group).
+        let conns = registry.write().await.take_connections();
+        if tokio::time::timeout(bound, MCPServerRegistry::shutdown_connections(conns, grace))
+            .await
+            .is_err()
+        {
+            tracing::warn!(timeout_secs = bound.as_secs(), "MCP server shutdown timed out");
         }
     }
     tracing::info!("Luna server stopped");
@@ -367,15 +387,12 @@ async fn initialize_mcp_registry(
         let failed_count = guard.failed_servers.len();
         if connected_count > 0 {
             tracing::info!(count = connected_count, "Connected MCP servers:");
-            for (server_name, server_connection) in guard.servers.iter() {
-                let connection_guard = server_connection.read().await;
-                let tools = connection_guard.tools();
-                let tool_names: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
+            for (server_name, tools) in guard.tools_by_server() {
+                let tool_names: Vec<String> = tools.iter().map(|tool| tool.name.to_string()).collect();
                 let enabled_count = tool_names
                     .iter()
                     .filter(|name| default_allowed.contains(name.as_str()))
                     .count();
-                drop(connection_guard);
                 tracing::info!(
                     server = %server_name,
                     tool_count = tool_names.len(),
@@ -509,13 +526,15 @@ fn spawn_scheduler_loop(ctx: Arc<ServerContext>) {
     });
 }
 
-/// How often the background loop retries MCP servers that failed at startup.
-/// Retries run until every retryable failed server connects (or shutdown).
+/// How often the background loop retries failed MCP servers (failed at
+/// startup, or after a failed restart). The loop runs until shutdown.
 const MCP_RETRY_INTERVAL_SECS: u64 = 600; // 10 minutes
 
-/// Background task that periodically reconnects MCP servers which failed during
-/// startup, until all of them are available again. Started only when at least
-/// one MCP server failed at init, so a healthy startup pays no cost here.
+/// Background task that periodically reconnects failed MCP servers: those that
+/// failed during startup and those moved to `failed_servers` later by a failed
+/// restart (`MCPServerRegistry::restart_shared`). Always running (until
+/// shutdown) so later failures are picked up too; with nothing to retry a tick
+/// is one short registry read lock every `MCP_RETRY_INTERVAL_SECS`.
 ///
 /// The (potentially slow) connect/handshake runs *outside* the registry lock via
 /// `MCPServerRegistry::probe_servers`, so a hanging server cannot block tool
@@ -545,10 +564,10 @@ fn spawn_mcp_retry_loop(
                 guard.retryable_failed(&mcp_config)
             };
             if entries.is_empty() {
-                tracing::info!(
-                    "MCP retry loop: no retryable failed MCP servers left; stopping retries"
-                );
-                return;
+                // Keep running: a server can fail later (failed restart after
+                // a tool-call timeout moves it to `failed_servers`).
+                tracing::debug!("MCP retry loop: no retryable failed MCP servers; idle");
+                continue;
             }
 
             let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
@@ -588,10 +607,7 @@ fn spawn_mcp_retry_loop(
                 guard.retryable_failed(&mcp_config).len()
             };
             if remaining == 0 {
-                tracing::info!(
-                    "MCP retry loop: all failed MCP servers recovered; stopping retries"
-                );
-                return;
+                tracing::info!("MCP retry loop: all failed MCP servers recovered");
             }
         }
     });
@@ -818,13 +834,36 @@ fn spawn_title_generation_thread(
 mod convert_mcp_config_tests {
     use super::convert_mcp_config;
 
+    /// Tester-added (round C): the always-running MCP retry loop stops
+    /// promptly when the shutdown token is cancelled (it releases its
+    /// registry handle), even with a failed server waiting to be retried.
+    #[tokio::test]
+    async fn mcp_retry_loop_stops_promptly_on_shutdown() {
+        use agentic_loop::mcp_servers_registry::MCPServerRegistry;
+        let registry = std::sync::Arc::new(tokio::sync::RwLock::new(MCPServerRegistry::new()));
+        registry.write().await.failed_servers.insert("x".into(), "boom".into());
+        let cfg: agentic_loop::mcp_config::MCPConfig =
+            serde_json::from_str(r#"{"mcpServers":{"x":{"command":"false"}}}"#).unwrap();
+        let token = tokio_util::sync::CancellationToken::new();
+        super::spawn_mcp_retry_loop(registry.clone(), cfg, token.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(std::sync::Arc::strong_count(&registry), 2, "loop should hold the registry");
+        let t = std::time::Instant::now();
+        token.cancel();
+        while std::sync::Arc::strong_count(&registry) > 1 {
+            assert!(t.elapsed() < std::time::Duration::from_secs(1), "retry loop did not stop");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        eprintln!("retry loop stopped {:?} after cancel", t.elapsed());
+    }
+
     /// Tester-added (PR1): `convert_mcp_config` silently returns an empty config
     /// on mismatch, so assert the real function keeps every new field.
     #[test]
     fn convert_preserves_remote_fields_and_does_not_fall_back_to_empty() {
         let user: crate::config::MCPConfig = serde_json::from_str(
             r#"{"mcpServers":{
-                "fs":{"command":"npx","args":["-y","pkg"]},
+                "fs":{"command":"npx","args":["-y","pkg"],"serialize_calls":true},
                 "c7":{"type":"streamable_http","url":"https://mcp.context7.com/mcp",
                       "headers":{"CONTEXT7_API_KEY":"k"},"display_name":"Context7"},
                 "o":{"url":"https://o.example/mcp","disabled":true,
@@ -848,5 +887,14 @@ mod convert_mcp_config_tests {
             (Some("id"), Some("s"), Some("r"), Some("https://m.example/c.json"))
         );
         assert_eq!(engine.servers["fs"].command.as_deref(), Some("npx"));
+        assert!(engine.servers["fs"].serialize_calls);
+        assert!(!c7.serialize_calls && !o.serialize_calls);
+        // Default `false` is omitted when serialized (same attrs on both sides).
+        let back = serde_json::to_value(&user).unwrap();
+        assert_eq!(back["mcpServers"]["fs"]["serialize_calls"], true);
+        assert!(back["mcpServers"]["c7"].get("serialize_calls").is_none());
+        let engine_back = serde_json::to_value(&engine).unwrap();
+        assert_eq!(engine_back["mcpServers"]["fs"]["serialize_calls"], true);
+        assert!(engine_back["mcpServers"]["c7"].get("serialize_calls").is_none());
     }
 }

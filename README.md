@@ -40,6 +40,7 @@ Luna ships a curated set of no-setup MCP servers out of the box:
 - **MarkItDown** – Convert PDFs, Word docs, and URLs to markdown
 - **Luna Memory** – Persistent conversation history + semantic recall
 - **Custom Tools**: Extend Luna's capabilities with your own MCP servers
+- **Concurrent tool calls**: tool calls may run concurrently across conversations, including calls to the same stdio server. For stateful servers that can't handle overlapping requests, set `"serialize_calls": true` on the entry so its calls run one at a time. Time spent waiting in that queue doesn't count toward the tool-call timeout, and a call that times out while still queued doesn't restart the server; a call that times out after being sent restarts it (once), and the next queued call goes to the restarted server. If a restart fails, the server is shown as failed and retried in the background.
 - **Remote MCP servers** (Streamable HTTP): add `"url"` (and optional `"headers"`, values support `${env:VAR}`) to an entry in `mcp_config.json` — see [docs/sample_mcp_config.json](docs/sample_mcp_config.json). Notes:
   - TLS for remote servers uses the bundled webpki root certificates; corporate / self-signed CAs are not supported yet.
   - Update the desktop and mobile clients together with the server so new server statuses display correctly.

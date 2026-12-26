@@ -1,15 +1,30 @@
+//! Registry of configured MCP servers and their connections.
+//!
+//! Concurrency: tool calls do not hold the registry or connection lock while
+//! they run (see [`crate::mcp_connection::CallHandle`]), so calls may run
+//! concurrently across conversations — including several calls to the same
+//! stdio server. For stateful servers that can't handle overlapping requests,
+//! set `"serialize_calls": true` on the server entry: its calls then run one
+//! at a time (per connection). On timeouts with `serialize_calls`: time spent
+//! queued doesn't count toward a call's timeout (the agent loop bounds the
+//! wait separately and never restarts a server for a call that was still
+//! queued); a dispatched call that times out holds the queue until its
+//! restart decision is made. A failed restart moves the server to
+//! `failed_servers` (see [`MCPServerRegistry::restart_shared`]).
+
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
-use rust_mcp_sdk::schema::CallToolResult;
+use crate::mcp::{CallToolResult, Tool};
+use crate::mcp_connection::ToolsSnapshot;
 use tokio::sync::RwLock;
 use tracing::{error, warn};
 
 use crate::{
     error::{AgenticLoopError, Result},
-    mcp_config::model::{MCPServerConfig, McpTransport},
+    mcp_config::model::MCPServerConfig,
     mcp_connection::MCPConnection,
     mcp_servers_registry::model::{ServerStatus, ServerWithStatus},
 };
@@ -41,10 +56,9 @@ pub enum ServerProbe {
     },
 }
 
-/// Upper bound for connecting to a remote (Streamable HTTP) server and
-/// listing its tools during init/retry, so an unreachable endpoint cannot
-/// stall startup.
-pub const HTTP_INIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+/// Startup bounds (connect + `tools/list`) applied by [`init_server`] via
+/// [`MCPConnection::connect_and_list`].
+pub use crate::mcp_connection::{HTTP_INIT_TIMEOUT, STDIO_INIT_TIMEOUT};
 /// Upper bound for the best-effort shutdown of a half-initialised connection.
 const DISCONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -82,27 +96,10 @@ async fn disconnect_all_bounded(conns: Vec<Arc<RwLock<MCPConnection>>>) {
 }
 
 async fn init_server(name: String, config: MCPServerConfig) -> ServerInitResult {
-    let is_http = matches!(config.transport(), Ok(McpTransport::StreamableHttp));
     let mut conn = MCPConnection::new(name.clone(), config);
-
-    let result = {
-        let fut = async {
-            conn.connect().await?;
-            conn.update_tools().await?;
-            Ok::<(), AgenticLoopError>(())
-        };
-        if is_http {
-            match tokio::time::timeout(HTTP_INIT_TIMEOUT, fut).await {
-                Ok(r) => r,
-                Err(_) => Err(AgenticLoopError::MCPConnectionError(format!(
-                    "Timed out after {}s connecting to remote MCP server",
-                    HTTP_INIT_TIMEOUT.as_secs()
-                ))),
-            }
-        } else {
-            fut.await
-        }
-    };
+    // Bounded per transport (HTTP_INIT_TIMEOUT / STDIO_INIT_TIMEOUT); a
+    // timed-out stdio server's process group is killed.
+    let result = conn.connect_and_list().await;
 
     match result {
         Ok(()) => ServerInitResult::Connected {
@@ -120,11 +117,25 @@ async fn init_server(name: String, config: MCPServerConfig) -> ServerInitResult 
         }
     }
 }
-//Registry of MCP servers with connections to the servers
+/// Registry of MCP servers with connections to the servers.
+///
+/// Locking contract for callers sharing it as `RwLock<MCPServerRegistry>`:
+/// hold the registry guard only for map lookups / short commits. Clone the
+/// connection `Arc` (or a [`CallHandle`](crate::mcp_connection::CallHandle))
+/// out, drop the guard, then await the tool call or restart. Tool lists are
+/// read from per-server snapshots, never by awaiting a connection lock.
 pub struct MCPServerRegistry {
-    pub servers: HashMap<String, Arc<RwLock<crate::mcp_connection::MCPConnection>>>,
-    
-    
+    /// Connected servers, ordered by name (tool routing picks the first
+    /// server, by name, that provides a tool). Insert through
+    /// [`insert_connection`](Self::insert_connection) so the tool snapshot
+    /// is registered too.
+    pub servers: BTreeMap<String, Arc<RwLock<crate::mcp_connection::MCPConnection>>>,
+    /// Per-server tool list snapshot (shared with the connection, which
+    /// republishes it on connect / `update_tools` / restart).
+    tool_snapshots: BTreeMap<String, ToolsSnapshot>,
+    /// Duplicate tool registrations already warned about
+    /// (`tool\0winner\0shadowed`).
+    warned_duplicates: std::sync::Mutex<HashSet<String>>,
     pub tools_white_list: Vec<String>, // tool_name -> enabled
     pub failed_servers: HashMap<String, String>, // server_name -> error_message
     /// Servers present in config with `disabled: true` (never connected).
@@ -144,8 +155,9 @@ impl Default for MCPServerRegistry {
 impl MCPServerRegistry {
     pub fn new() -> Self {
         Self {
-            servers: HashMap::new(),
-    
+            servers: BTreeMap::new(),
+            tool_snapshots: BTreeMap::new(),
+            warned_duplicates: std::sync::Mutex::new(HashSet::new()),
             tools_white_list: Vec::new(),
             failed_servers: HashMap::new(),
             disabled_servers: HashSet::new(),
@@ -176,7 +188,7 @@ impl MCPServerRegistry {
             .cloned()
             .collect();
         for stale in known.iter().filter(|n| !config.servers.contains_key(*n)) {
-            if let Some(conn) = self.servers.remove(stale) {
+            if let Some(conn) = self.remove_connection(stale) {
                 to_disconnect.push(conn);
             }
             self.failed_servers.remove(stale);
@@ -192,7 +204,7 @@ impl MCPServerRegistry {
             self.failed_servers.remove(server_name);
             self.disabled_servers.remove(server_name);
             if (server_config.disabled || changed)
-                && let Some(conn) = self.servers.remove(server_name)
+                && let Some(conn) = self.remove_connection(server_name)
             {
                 to_disconnect.push(conn);
             }
@@ -215,15 +227,83 @@ impl MCPServerRegistry {
         for result in results {
             match result {
                 ServerInitResult::Connected { name, connection } => {
-                    self.servers
-                        .insert(name, Arc::new(RwLock::new(connection)));
+                    self.insert_connection(name, connection);
                 }
                 ServerInitResult::Failed { name, error } => {
                     self.failed_servers.insert(name, error);
                 }
             }
         }
+        self.warn_duplicate_tools();
         Ok(self)
+    }
+
+    /// Register a connected server (and its tool snapshot), replacing any
+    /// previous connection under that name. Returns the shared handle.
+    pub fn insert_connection(&mut self, name: String, connection: MCPConnection) -> Arc<RwLock<MCPConnection>> {
+        self.tool_snapshots.insert(name.clone(), connection.tools_handle());
+        let conn = Arc::new(RwLock::new(connection));
+        self.servers.insert(name, conn.clone());
+        conn
+    }
+
+    /// Unregister a server; returns its connection (in-flight calls keep it
+    /// alive until they finish, then `Drop` kills its process group).
+    pub fn remove_connection(&mut self, name: &str) -> Option<Arc<RwLock<MCPConnection>>> {
+        self.tool_snapshots.remove(name);
+        self.servers.remove(name)
+    }
+
+    /// Shared handle of a connected server (clone it, drop the registry
+    /// guard, then lock the connection).
+    pub fn connection(&self, server_name: &str) -> Option<Arc<RwLock<MCPConnection>>> {
+        self.servers.get(server_name).cloned()
+    }
+
+    /// Current tool list of a server, read from its snapshot (no await).
+    fn snapshot_tools(&self, server_name: &str) -> Arc<Vec<Tool>> {
+        match self.tool_snapshots.get(server_name) {
+            Some(s) => match s.read() {
+                Ok(g) => g.clone(),
+                Err(poisoned) => poisoned.into_inner().clone(),
+            },
+            None => Arc::new(Vec::new()),
+        }
+    }
+
+    /// Tool lists of all connected servers, ordered by server name.
+    pub fn tools_by_server(&self) -> Vec<(String, Arc<Vec<Tool>>)> {
+        self.servers
+            .keys()
+            .map(|name| (name.clone(), self.snapshot_tools(name)))
+            .collect()
+    }
+
+    /// Warn (once per tool / server pair) about tool names provided by more
+    /// than one server: calls go to the first server by name.
+    fn warn_duplicate_tools(&self) {
+        let mut owner: HashMap<String, String> = HashMap::new();
+        let mut warned = match self.warned_duplicates.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        for (server, tools) in self.tools_by_server() {
+            for tool in tools.iter() {
+                match owner.get(tool.name.as_ref()) {
+                    None => {
+                        owner.insert(tool.name.to_string(), server.clone());
+                    }
+                    Some(winner) => {
+                        if warned.insert(format!("{}\0{winner}\0{server}", tool.name)) {
+                            warn!(
+                                tool = %tool.name, used = %winner, shadowed = %server,
+                                "MCP tool name provided by more than one server; calls go to '{winner}' (first by name)"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Servers recorded as failed during initialization that still have a
@@ -269,7 +349,7 @@ impl MCPServerRegistry {
             match probe {
                 ServerProbe::Connected { name, connection } => {
                     self.failed_servers.remove(&name);
-                    self.servers.insert(name.clone(), Arc::new(RwLock::new(connection)));
+                    self.insert_connection(name.clone(), connection);
                     recovered.push(name);
                 }
                 ServerProbe::Failed { name, error } => {
@@ -281,45 +361,42 @@ impl MCPServerRegistry {
                 }
             }
         }
+        self.warn_duplicate_tools();
         recovered
     }
 
-    /// Get the tools list from the MCP servers
-    pub async fn get_enabled_tools(&self) -> Result<Vec<rust_mcp_sdk::schema::Tool>> {
-        
-        //otherwise return only the tools in the tools_white_list
-        let mut tools = Vec::new();
-        for server_connection in self.servers.values() {
-            
-                let server_tools = server_connection.read().await.tools().iter().filter(|tool| self.tools_white_list.contains(&tool.name.clone())).cloned().collect::<Vec<rust_mcp_sdk::schema::Tool>>();
-                tools.extend(server_tools.clone());
-            }
-        Ok(tools)
+    /// Whitelisted tools of all connected servers (from the tool snapshots;
+    /// never waits for a connection lock).
+    pub async fn get_enabled_tools(&self) -> Result<Vec<Tool>> {
+        Ok(self
+            .tools_by_server()
+            .iter()
+            .flat_map(|(_, tools)| tools.iter())
+            .filter(|tool| self.tools_white_list.iter().any(|name| *name == tool.name))
+            .cloned()
+            .collect())
     }
 
-    pub async fn get_all_tools(&self) -> Result<Vec<rust_mcp_sdk::schema::Tool>> {
-        let mut tools = Vec::new();
-        for server_connection in self.servers.values() {
-            let server_tools = server_connection.read().await.tools().to_vec();
-            tools.extend(server_tools.clone());
-        }
-        Ok(tools)
+    /// All tools of all connected servers, ordered by server name (from the
+    /// tool snapshots; never waits for a connection lock).
+    pub async fn get_all_tools(&self) -> Result<Vec<Tool>> {
+        Ok(self
+            .tools_by_server()
+            .iter()
+            .flat_map(|(_, tools)| tools.iter().cloned())
+            .collect())
     }
-    pub async fn get_all_tools_by_server_name(&self, server_name: &str) -> Result<Vec<rust_mcp_sdk::schema::Tool>> {
-        if let Some(server_connection) = self.servers.get(server_name) {
-            let server_tools = server_connection.read().await.tools().to_vec();
-            Ok(server_tools)
-        } else {
-            Ok(Vec::new()) // Return empty vec if server not found
-        }
+    pub async fn get_all_tools_by_server_name(&self, server_name: &str) -> Result<Vec<Tool>> {
+        // Empty if the server isn't connected.
+        Ok(self.snapshot_tools(server_name).to_vec())
     }
-    pub async fn get_enabled_tools_by_server_name(&self, server_name: &str) -> Result<Vec<rust_mcp_sdk::schema::Tool>> {
-        if let Some(server_connection) = self.servers.get(server_name) {
-            let server_tools = server_connection.read().await.tools().iter().filter(|tool| self.tools_white_list.contains(&tool.name.clone())).cloned().collect::<Vec<rust_mcp_sdk::schema::Tool>>();
-            Ok(server_tools)
-        } else {
-            Ok(Vec::new()) // Return empty vec if server not found
-        }
+    pub async fn get_enabled_tools_by_server_name(&self, server_name: &str) -> Result<Vec<Tool>> {
+        Ok(self
+            .snapshot_tools(server_name)
+            .iter()
+            .filter(|tool| self.tools_white_list.iter().any(|name| *name == tool.name))
+            .cloned()
+            .collect())
     }
     
     /// Config entry for a server, if known.
@@ -351,12 +428,12 @@ impl MCPServerRegistry {
     }
     //enables all tools
     pub async fn  enable_all_tools(&mut self) {
-        let mut tools = Vec::new();
-        for server_connection in self.servers.values() {
-            let server_tools = server_connection.read().await.tools().to_vec();
-            tools.extend(server_tools.clone());
-        }
-        self.tools_white_list.extend(tools.iter().map(|tool| tool.name.clone()));
+        let names: Vec<String> = self
+            .tools_by_server()
+            .iter()
+            .flat_map(|(_, tools)| tools.iter().map(|tool| tool.name.to_string()))
+            .collect();
+        self.tools_white_list.extend(names);
     }
     //disables all tools
     pub async fn disable_all_tools(&mut self) {
@@ -364,8 +441,9 @@ impl MCPServerRegistry {
     }
     //disable  tool by server name 
     pub async fn disable_tool_by_server_name(&mut self, server_name: &str) {
-        if let Some(server_connection) = self.servers.get(server_name) {
-            let tool_names: Vec<String> = server_connection.read().await.tools().iter().map(|tool| tool.name.clone()).collect();
+        if self.servers.contains_key(server_name) {
+            let tool_names: Vec<String> =
+                self.snapshot_tools(server_name).iter().map(|tool| tool.name.to_string()).collect();
             for tool_name in tool_names {
                 self.disable_tool(&tool_name).await;
             }
@@ -375,8 +453,9 @@ impl MCPServerRegistry {
     }
     //enable tool by server name
     pub async fn enable_tools_by_server_name(&mut self, server_name: &str) {
-        if let Some(server_connection) = self.servers.get(server_name) {
-            let tool_names: Vec<String> = server_connection.read().await.tools().iter().map(|tool| tool.name.clone()).collect();
+        if self.servers.contains_key(server_name) {
+            let tool_names: Vec<String> =
+                self.snapshot_tools(server_name).iter().map(|tool| tool.name.to_string()).collect();
             for tool_name in tool_names {
                 self.enable_tool(&tool_name).await;
             }
@@ -397,55 +476,161 @@ impl MCPServerRegistry {
         }
     }
 
-    //call tool 
-    pub async fn call_tool(&mut self, tool_name: String, arguments: serde_json::Map<String, serde_json::Value>) -> Result<CallToolResult> {
-        //find the server connection for the tool
-        for server_connection in self.servers.values() {
-            let connection_guard = server_connection.read().await;
-            if connection_guard.tools().iter().any(|tool| tool.name == tool_name) {
-                // Found the server with this tool, drop the guard and call the tool
-                drop(connection_guard);
-                return server_connection.read().await.call_tool(tool_name, arguments).await;
+    /// Call a tool on the server that provides it (see
+    /// [`connection_for_tool`](Self::connection_for_tool)).
+    ///
+    /// Only a brief read lock on the owning connection is taken (to clone a
+    /// [`CallHandle`](crate::mcp_connection::CallHandle)); the call itself
+    /// holds no connection lock. Callers sharing the registry behind a lock
+    /// should not hold that lock across this call either: route with
+    /// `connection_for_tool` under a short guard instead.
+    pub async fn call_tool(&self, tool_name: String, arguments: serde_json::Map<String, serde_json::Value>) -> Result<CallToolResult> {
+        match self.connection_for_tool(&tool_name) {
+            Some((_, conn)) => {
+                let handle = conn.read().await.call_handle()?;
+                handle.call_tool(tool_name, arguments).await
             }
+            None => Err(AgenticLoopError::MCPConnectionError(format!(
+                "Tool '{}' not found in any MCP server",
+                tool_name
+            ))),
         }
-        Err(AgenticLoopError::MCPConnectionError(
-            format!("Tool '{}' not found in any MCP server", tool_name)
-        ))
+    }
+
+    /// The connection (and server name) providing `tool_name`: the first
+    /// connected server, by name, whose tool snapshot lists it. Pure map /
+    /// snapshot lookup, no await. A server mid-restart keeps its last-known
+    /// tool list, so its tools still route to it (the caller then waits on
+    /// the connection lock and reaches the new session); a failed restart
+    /// unregisters it (see [`restart_shared`](Self::restart_shared)).
+    pub fn connection_for_tool(
+        &self,
+        tool_name: &str,
+    ) -> Option<(String, Arc<RwLock<MCPConnection>>)> {
+        self.servers
+            .iter()
+            .find(|(name, _)| self.snapshot_tools(name).iter().any(|tool| tool.name == tool_name))
+            .map(|(name, conn)| (name.clone(), conn.clone()))
     }
 
     /// Find the name of the MCP server that owns a tool, if any.
     pub async fn find_server_for_tool(&self, tool_name: &str) -> Option<String> {
-        for (server_name, server_connection) in self.servers.iter() {
-            if server_connection
-                .read()
-                .await
-                .tools()
-                .iter()
-                .any(|tool| tool.name == tool_name)
-            {
-                return Some(server_name.clone());
+        self.connection_for_tool(tool_name).map(|(name, _)| name)
+    }
+
+    /// Detach every connection from the registry (and clear its tool
+    /// snapshots). Pair with [`shutdown_connections`](Self::shutdown_connections)
+    /// outside the registry lock.
+    pub fn take_connections(&mut self) -> Vec<Arc<RwLock<MCPConnection>>> {
+        self.tool_snapshots.clear();
+        std::mem::take(&mut self.servers).into_values().collect()
+    }
+
+    /// Shut connections down concurrently, giving each up to `graceful` for
+    /// a clean close (waiting at most `graceful + 1s` for in-flight calls to
+    /// release it). Whatever is left is SIGKILLed (whole process group) when
+    /// the last handle drops.
+    pub async fn shutdown_connections(conns: Vec<Arc<RwLock<MCPConnection>>>, graceful: std::time::Duration) {
+        futures::future::join_all(conns.into_iter().map(|conn| async move {
+            let bounded = tokio::time::timeout(graceful + std::time::Duration::from_secs(1), async {
+                let mut guard = conn.write().await;
+                if let Err(e) = guard.shutdown_within(graceful).await {
+                    warn!(server = %guard.server_name(), error = %e, "MCP shutdown failed");
+                }
+            })
+            .await;
+            if bounded.is_err() {
+                warn!("MCP shutdown timed out; dropping connection");
             }
-        }
-        None
+            // Dropping the last handle SIGKILLs anything left in the group.
+        }))
+        .await;
+    }
+
+    /// Shut every connected server down (concurrently) and clear the
+    /// registry (see [`shutdown_connections`](Self::shutdown_connections)).
+    /// Call before process exit: relying on `Drop` alone skips the graceful
+    /// close (it only SIGKILLs). Callers sharing the registry should prefer
+    /// `take_connections` under a short write lock, then
+    /// `shutdown_connections` without it.
+    pub async fn shutdown(&mut self, graceful: std::time::Duration) {
+        let conns = self.take_connections();
+        Self::shutdown_connections(conns, graceful).await;
     }
 
     /// Restart a registered MCP server by name.
     ///
     /// Best-effort shuts down the existing child process, re-spawns it, and
     /// re-discovers tools. Returns an error if the server is not registered
-    /// or if the reconnect/tool-discovery fails.
+    /// or if the reconnect/tool-discovery fails. Only the connection's write
+    /// lock is held while restarting. A failed restart leaves the server
+    /// registered with no tools; callers sharing the registry should use
+    /// [`restart_shared`](Self::restart_shared), which marks it failed.
     pub async fn restart_server(&self, server_name: &str) -> Result<()> {
-        let server_connection = self.servers.get(server_name).ok_or_else(|| {
+        let conn = self.require_connection(server_name)?;
+        conn.write().await.restart().await?;
+        Ok(())
+    }
+
+    /// Restart `server_name` only if its session is still `generation` (see
+    /// [`MCPConnection::restart_if_generation`]); returns whether it
+    /// restarted. Concurrent timeouts on one session thus restart it once.
+    pub async fn restart_server_if_generation(&self, server_name: &str, generation: u64) -> Result<bool> {
+        let conn = self.require_connection(server_name)?;
+        let mut guard = conn.write().await;
+        guard.restart_if_generation(generation).await
+    }
+
+    /// Restart a server in a shared registry without holding the registry
+    /// lock across the restart: look the connection up under a brief read
+    /// lock, restart it under its own write lock (only if its session is
+    /// still `generation`, when given), and on failure move the server to
+    /// `failed_servers` under a brief write lock (see
+    /// [`mark_failed`](Self::mark_failed)) so status views show it as failed
+    /// and the background retry loop picks it up. Returns whether a restart
+    /// happened.
+    pub async fn restart_shared(
+        registry: &RwLock<Self>,
+        server_name: &str,
+        generation: Option<u64>,
+    ) -> Result<bool> {
+        let conn = registry.read().await.require_connection(server_name)?;
+        let result = {
+            let mut guard = conn.write().await;
+            match generation {
+                Some(g) => guard.restart_if_generation(g).await,
+                None => guard.restart().await.map(|_| true),
+            }
+        };
+        if let Err(e) = &result {
+            registry.write().await.mark_failed(server_name, &conn, e.to_string());
+        }
+        result
+    }
+
+    /// Move a connected server to `failed_servers` with `error` (its config
+    /// is kept, so it can be retried), but only if `conn` is still the
+    /// registered connection (a re-init may have replaced it meanwhile).
+    /// Returns whether it was moved. The detached connection is dropped
+    /// once in-flight calls release it (`Drop` kills its process group).
+    pub fn mark_failed(&mut self, server_name: &str, conn: &Arc<RwLock<MCPConnection>>, error: String) -> bool {
+        if !self.servers.get(server_name).is_some_and(|c| Arc::ptr_eq(c, conn)) {
+            return false;
+        }
+        self.remove_connection(server_name);
+        warn!(server = %server_name, error = %error, "MCP server restart failed; marked as failed");
+        self.failed_servers.insert(server_name.to_string(), error);
+        true
+    }
+
+    fn require_connection(&self, server_name: &str) -> Result<Arc<RwLock<MCPConnection>>> {
+        self.connection(server_name).ok_or_else(|| {
             AgenticLoopError::MCPConnectionError(format!(
                 "Server '{}' not found in registry",
                 server_name
             ))
-        })?;
-        server_connection.write().await.restart().await?;
-        Ok(())
+        })
     }
-
-
 }
 #[cfg(test)]
 mod tests {
@@ -548,8 +733,7 @@ mod tests {
         name: &str,
         cfg: &MCPServerConfig,
     ) -> Arc<RwLock<MCPConnection>> {
-        let conn = Arc::new(RwLock::new(MCPConnection::new(name.into(), cfg.clone())));
-        registry.servers.insert(name.into(), conn.clone());
+        let conn = registry.insert_connection(name.into(), MCPConnection::new(name.into(), cfg.clone()));
         registry.server_configs.insert(name.into(), cfg.clone());
         conn
     }

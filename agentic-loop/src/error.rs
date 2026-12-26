@@ -18,6 +18,12 @@ pub enum AgenticLoopError {
 
     #[error("Failed to connect to MCP server: {0}")]
     MCPConnectionError(String),
+
+    /// A remote MCP server rejected the connection because authorization is
+    /// required (HTTP 401/403 with a `WWW-Authenticate` challenge). Distinct
+    /// from [`Self::MCPConnectionError`] so an OAuth flow can react to it.
+    #[error("MCP server requires authorization: {0}")]
+    MCPAuthRequired(String),
 }
 
 

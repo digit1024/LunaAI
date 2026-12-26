@@ -17,11 +17,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 # Error handling
-anyhow = "1.0"
 thiserror = "2.0"
-
-# Async traits
-async-trait = "0.1"
 
 # Logging
 tracing = "0.1"
@@ -29,14 +25,22 @@ tracing = "0.1"
 # Futures
 futures = "0.3"
 
-# UUIDs
-uuid = { version = "1.0", features = ["v4", "serde"] }
+# Official MCP SDK: stdio (child process) + Streamable HTTP clients, with
+# protocol auto-negotiation (2026-07-28 discover, falling back to 2025-era initialize).
+rmcp = { version = "3.17", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
+# HeaderName/HeaderValue for rmcp's Streamable HTTP custom headers.
+http = "1"
+# Named in the Streamable HTTP transport type (same reqwest as rmcp / root crate).
+reqwest = { version = "0.13", default-features = false }
 
-rust-mcp-sdk = { version = "2", default-features = false, features = ["client", "stdio", "streamable-http"] }
-tokio-stream = "0.1"
+[target.'cfg(unix)'.dependencies]
+# Process-group signals (kill a stdio server's whole group, liveness checks).
+libc = "0.2"
 
 [dev-dependencies]
 tokio-test = "0.4"
+# Capture log output in tests (stderr forwarding redaction).
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
 
 
 

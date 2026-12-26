@@ -34,7 +34,8 @@
       "args": [],
       "env": {
         "COSMIC_LLM_DB_PATH": "/home/youruser/.local/share/cosmic_llm/conversations.db"
-      }
+      },
+      "serialize_calls": true
     },
     "deepwiki": {
       "type": "http",
