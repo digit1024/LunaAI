@@ -803,7 +803,6 @@ mod tests {
                 crate::server::conversation_subscriptions::ConversationSubscriptions::new(),
             ),
             schedule_service: Arc::new(ScheduleService::new(storage)),
-            default_allowed_tool_names: std::collections::HashSet::new(),
             embedding_provider: None,
             active_agent_runs: Arc::new(RwLock::new(std::collections::HashMap::new())),
         })

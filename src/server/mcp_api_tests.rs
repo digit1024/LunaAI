@@ -202,7 +202,6 @@ async fn env() -> Env {
         mcp_oauth: Arc::new(oauth),
         subscriptions: Arc::new(crate::server::conversation_subscriptions::ConversationSubscriptions::new()),
         schedule_service: Arc::new(ScheduleService::new(storage)),
-        default_allowed_tool_names: HashSet::new(),
         embedding_provider: None,
         active_agent_runs: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
     });

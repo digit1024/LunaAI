@@ -81,9 +81,9 @@ async fn compute_policy_result(
     // a server whose OAuth session expired (`auth_expired`) also keeps its
     // cached snapshot (calls then fail with "authorization required"). Only
     // servers that are not connected (failed, needs_auth, disabled)
-    // contribute no tools, and the resulting allow-set (snapshotted into a
-    // session / run) keeps excluding them until it is recomputed (profile
-    // change, new run / worker).
+    // contribute no tools. The resulting allow-set is snapshotted into a run
+    // (computed fresh at the start of every agent run / worker / scheduled
+    // task), so a server that connects later is picked up by the next run.
     let mut mcp_tool_names = Vec::new();
     for (server_name, tools) in guard.tools_by_server() {
         if allowed_servers.contains(&server_name) {

@@ -162,7 +162,12 @@ impl ServerHandler {
         let ctx = self.ctx.clone();
         let profile_name = self.session.profile_name.clone();
         let llm_client = self.session.llm_client.clone();
-        let allowed_tool_names = self.session.allowed_tool_names.clone();
+        // Fresh per run (before taking the runs lock): tools of servers that
+        // connected since the session started must be allowed.
+        let allowed_tool_names = self
+            .session
+            .compute_allowed_tool_names(&self.ctx.config, &self.ctx.mcp_registry)
+            .await?;
 
         let mut map = runs.write().await;
         if map.contains_key(&conversation_uuid) {
@@ -272,12 +277,10 @@ impl ServerHandler {
         drop(storage);
 
         // Adopt the conversation's profile into this session if it differed
-        // (cannot run under the storage lock: update_profile awaits the MCP
-        // registry and recomputes the tools policy).
+        // (the run's tools policy is computed from it at spawn time).
         if let Some(profile) = pending_profile_switch {
             self.session
-                .update_profile(&profile, &self.ctx.config, &self.ctx.mcp_registry)
-                .await
+                .update_profile(&profile, &self.ctx.config)
                 .with_context(|| format!("switch to conversation profile '{profile}'"))?;
             self.send_event(ServerEvent::ProfileChanged { profile })?;
         }

@@ -42,8 +42,6 @@ pub struct ServerContext {
     pub mcp_oauth: Arc<agentic_loop::mcp_oauth::McpOAuthService>,
     pub subscriptions: Arc<crate::server::conversation_subscriptions::ConversationSubscriptions>,
     pub schedule_service: Arc<ScheduleService>,
-    /// Allowed tool names for the default profile (from tools policy); used when creating new sessions.
-    pub default_allowed_tool_names: HashSet<String>,
     /// Embedding provider for memory vector search. None when embedding is disabled.
     pub embedding_provider: Option<Arc<dyn EmbeddingProvider>>,
     /// Per-conversation agent runs (abort handles); prevents double-spawn across connections.
@@ -59,12 +57,10 @@ pub struct SessionState {
     pub profile_name: String,
     pub llm_client: Arc<dyn crate::llm::LlmClient>,
     pub active_conversation_id: Option<Uuid>,
-    /// Allowed tool names for this profile (from tools policy); internal tools are only added if in this set.
-    pub allowed_tool_names: HashSet<String>,
 }
 
 impl SessionState {
-    pub fn new(config: &AppConfig, default_allowed_tool_names: &HashSet<String>) -> Result<Self> {
+    pub fn new(config: &AppConfig) -> Result<Self> {
         let default_name = &config.default;
         let resolved = config.resolve_default_profile().ok_or_else(|| {
             let hint = if !config.profiles.contains_key(default_name) {
@@ -87,29 +83,32 @@ impl SessionState {
             profile_name: config.default.clone(),
             llm_client: llm::build_llm_client(resolved.preset()),
             active_conversation_id: None,
-            allowed_tool_names: default_allowed_tool_names.clone(),
         })
     }
 
-    pub async fn update_profile(
-        &mut self,
-        profile_name: &str,
-        config: &AppConfig,
-        mcp_registry: &Arc<RwLock<MCPServerRegistry>>,
-    ) -> Result<()> {
+    pub fn update_profile(&mut self, profile_name: &str, config: &AppConfig) -> Result<()> {
         let resolved = config
             .resolve_profile(profile_name)
             .context("Profile or its model preset not found")?;
         self.profile_name = profile_name.to_string();
         self.llm_client = llm::build_llm_client(resolved.preset());
-        self.allowed_tool_names = crate::tools_policy::compute_allowed_tool_names(
-            mcp_registry,
-            config,
-            resolved.profile(),
-        )
-        .await
-        .context("Compute tools policy for profile")?;
         Ok(())
+    }
+
+    /// Allow-set of tool names for the active profile, computed from the
+    /// registry's **current** tool snapshots (cheap: no connection locks).
+    /// Computed per agent run rather than cached on the session, so servers
+    /// that connect after the session was created (OAuth sign-in, background
+    /// retry, restart) are picked up by the next run.
+    pub async fn compute_allowed_tool_names(
+        &self,
+        config: &AppConfig,
+        mcp_registry: &RwLock<MCPServerRegistry>,
+    ) -> Result<HashSet<String>> {
+        let resolved = self.active_resolved(config)?;
+        crate::tools_policy::compute_allowed_tool_names(mcp_registry, config, resolved.profile())
+            .await
+            .context("Compute tools policy for profile")
     }
 
     /// Resolve current profile name to profile + preset. Use for building messages and token counts.
@@ -135,7 +134,7 @@ impl ServerHandler {
         outbound: Sender<ServerEvent>,
     ) -> Result<Self> {
         Ok(Self {
-            session: SessionState::new(&ctx.config, &ctx.default_allowed_tool_names)?,
+            session: SessionState::new(&ctx.config)?,
             ctx,
             connection_id,
             outbound,
@@ -235,5 +234,62 @@ impl ServerHandler {
             static_token: self.ctx.static_token.clone(),
         })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{LlmProfile, ModelPreset, ToolsPolicy};
+    use agentic_loop::mcp::Tool;
+    use agentic_loop::mcp_config::model::MCPServerConfig;
+    use agentic_loop::mcp_connection::MCPConnection;
+
+    /// A registered (not spawned) server whose tool snapshot lists `tools`.
+    fn connection_with_tools(name: &str, tools: &[&str]) -> MCPConnection {
+        let cfg = MCPServerConfig { command: Some("true".into()), ..Default::default() };
+        let conn = MCPConnection::new(name.into(), cfg);
+        let list: Vec<Tool> = tools
+            .iter()
+            .map(|t| Tool::new(t.to_string(), "test", serde_json::Map::new()))
+            .collect();
+        *conn.tools_handle().write().unwrap() = Arc::new(list);
+        conn
+    }
+
+    /// Regression: tools of a server that connects after the session was
+    /// created (OAuth sign-in, retry recovery) must be allowed on the next
+    /// run without a server restart; servers outside `enabled_mcp` stay out.
+    #[tokio::test]
+    async fn run_allow_set_includes_servers_connected_after_session_start() {
+        let mut config = AppConfig { default: "p".into(), ..Default::default() };
+        config.model_presets.insert("m".into(), ModelPreset::default());
+        config.profiles.insert(
+            "p".into(),
+            LlmProfile { model_preset: "m".into(), tools_policy: "pol".into(), ..LlmProfile::default() },
+        );
+        config.tools_policies.insert(
+            "pol".into(),
+            ToolsPolicy {
+                enabled_mcp: vec!["remote".into()],
+                enabled_tools: vec!["*".into()],
+                disabled_tools: Vec::new(),
+            },
+        );
+        let registry = RwLock::new(MCPServerRegistry::new());
+        let session = SessionState::new(&config).unwrap();
+
+        let before = session.compute_allowed_tool_names(&config, &registry).await.unwrap();
+        assert!(!before.contains("remote_search"));
+
+        {
+            let mut guard = registry.write().await;
+            guard.insert_connection("remote".into(), connection_with_tools("remote", &["remote_search"]));
+            guard.insert_connection("other".into(), connection_with_tools("other", &["other_tool"]));
+        }
+
+        let after = session.compute_allowed_tool_names(&config, &registry).await.unwrap();
+        assert!(after.contains("remote_search"), "late-connected server's tools must be allowed");
+        assert!(!after.contains("other_tool"), "server outside enabled_mcp must stay excluded");
     }
 }

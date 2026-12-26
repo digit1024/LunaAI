@@ -39,7 +39,7 @@ impl ServerHandler {
             if let Some(conv_profile) = &conv.profile_name {
                 if conv_profile != &self.session.profile_name {
                     // Restore the conversation's profile
-                    self.session.update_profile(conv_profile, &self.ctx.config, &self.ctx.mcp_registry).await?;
+                    self.session.update_profile(conv_profile, &self.ctx.config)?;
                     self.send_event(ServerEvent::ProfileChanged {
                         profile: conv_profile.clone(),
                     })?;

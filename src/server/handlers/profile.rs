@@ -4,7 +4,7 @@ use anyhow::Result;
 
 impl ServerHandler {
     pub(super) async fn handle_change_profile(&mut self, profile: String) -> Result<()> {
-        self.session.update_profile(&profile, &self.ctx.config, &self.ctx.mcp_registry).await?;
+        self.session.update_profile(&profile, &self.ctx.config)?;
         self.send_event(ServerEvent::ProfileChanged { profile: profile.clone() })?;
         
         // Update active conversation's profile in database if there is one

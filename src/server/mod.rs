@@ -46,8 +46,7 @@ async fn launch(options: ServerOptions) -> Result<()> {
     let llm_observer = init_llm_audit_writer(storage.clone());
     let mcp_registry = Arc::new(RwLock::new(MCPServerRegistry::new()));
     let mcp_config = load_mcp_config(&config);
-    let default_allowed_tool_names =
-        initialize_mcp_registry(&mcp_registry, &mcp_config, &config).await;
+    initialize_mcp_registry(&mcp_registry, &mcp_config, &config).await;
 
     // Token used to stop background work that spawns child processes (the MCP
     // retry loop) as soon as shutdown begins, so we never launch a fresh child
@@ -59,7 +58,6 @@ async fn launch(options: ServerOptions) -> Result<()> {
         prompt_manager,
         storage,
         mcp_registry,
-        default_allowed_tool_names,
         embedding_provider,
         llm_observer,
     )?;
@@ -281,7 +279,6 @@ fn build_server_context(
     prompt_manager: PromptManager,
     storage: Arc<Storage>,
     mcp_registry: Arc<RwLock<MCPServerRegistry>>,
-    default_allowed_tool_names: std::collections::HashSet<String>,
     embedding_provider: Option<Arc<dyn crate::embeddings::EmbeddingProvider>>,
     llm_observer: Arc<dyn crate::llm::LlmObserver>,
 ) -> Result<Arc<ServerContext>> {
@@ -322,7 +319,6 @@ fn build_server_context(
         mcp_oauth,
         subscriptions: Arc::new(conversation_subscriptions::ConversationSubscriptions::new()),
         schedule_service: Arc::new(ScheduleService::new(storage)),
-        default_allowed_tool_names,
         embedding_provider,
         active_agent_runs: Arc::new(RwLock::new(HashMap::new())),
     }))
@@ -373,13 +369,13 @@ fn convert_mcp_config(config: &crate::config::MCPConfig) -> agentic_loop::mcp_co
     serde_json::from_value(json).unwrap_or_else(|_| agentic_loop::mcp_config::MCPConfig::new())
 }
 
-/// Initialize MCP registry from config, then apply default profile's tools policy.
-/// Returns the allowed tool names set for the default profile (for SessionState).
+/// Initialize MCP registry from config and log the connected servers (with
+/// how many tools the default profile's tools policy enables).
 async fn initialize_mcp_registry(
     registry: &Arc<RwLock<MCPServerRegistry>>,
     config: &crate::config::MCPConfig,
     app_config: &AppConfig,
-) -> std::collections::HashSet<String> {
+) {
     // Convert to agentic-loop config type and connect servers
     let agentic_config = convert_mcp_config(config);
     {
@@ -393,9 +389,9 @@ async fn initialize_mcp_registry(
         }
     }
 
-    // Compute default profile's tools policy. This is just a snapshot of the allow-set for
-    // the initial SessionState; nothing is mutated on the registry. Per-session profile changes
-    // recompute their own allow-set independently — sessions can no longer trample each other.
+    // Default profile's allow-set, for the log below only. Agent runs compute
+    // their own allow-set from the registry at spawn time (so servers that
+    // connect later are included); nothing is mutated on the registry.
     let default_allowed = match app_config.resolve_default_profile() {
         Some(resolved) => {
             match crate::tools_policy::compute_allowed_tool_names(registry, app_config, resolved.profile()).await {
@@ -449,7 +445,6 @@ async fn initialize_mcp_registry(
             "MCP server initialization complete"
         );
     }
-    default_allowed
 }
 
 const SCHEDULER_INTERVAL_SECS: u64 = 45;
