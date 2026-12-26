@@ -771,11 +771,12 @@ impl LlmProvider for AnthropicOAuthProvider {
 
         let mut request = AnthropicRequest {
             stream: false,
-            thinking: if has_tools {
-                None
-            } else {
-                thinking_for_request(&model, max_tokens, req.temperature, false)
-            },
+            thinking: thinking_for_request(
+                &model,
+                max_tokens,
+                req.temperature,
+                tool_choice_forces_tool(&tool_choice),
+            ),
             model,
             messages,
             system: self.system_blocks(system),
@@ -834,11 +835,12 @@ impl LlmProvider for AnthropicOAuthProvider {
         let has_tools = !tools.is_empty();
         let request = AnthropicRequest {
             stream: true,
-            thinking: if has_tools {
-                None
-            } else {
-                thinking_for_request(&model, max_tokens, req.temperature, false)
-            },
+            thinking: thinking_for_request(
+                &model,
+                max_tokens,
+                req.temperature,
+                tool_choice_forces_tool(&tool_choice),
+            ),
             model,
             messages,
             system: self.system_blocks(system),
@@ -1286,10 +1288,16 @@ async fn ingest_anthropic_event(
 }
 
 fn update_anthropic_usage(usage: &mut AnthropicUsage, value: &serde_json::Value) {
-    if let Some(tokens) = value.get("input_tokens").and_then(serde_json::Value::as_u64) {
+    if let Some(tokens) = value
+        .get("input_tokens")
+        .and_then(serde_json::Value::as_u64)
+    {
         usage.input_tokens = tokens.min(u32::MAX as u64) as u32;
     }
-    if let Some(tokens) = value.get("output_tokens").and_then(serde_json::Value::as_u64) {
+    if let Some(tokens) = value
+        .get("output_tokens")
+        .and_then(serde_json::Value::as_u64)
+    {
         usage.output_tokens = tokens.min(u32::MAX as u64) as u32;
     }
     if let Some(tokens) = value
@@ -1358,13 +1366,13 @@ fn apply_cache_breakpoints(
     // convert_messages only ever produces the string form, but restore any
     // other value untouched rather than dropping it on the floor.
     request.system = match request.system.take() {
-        Some(AnthropicSystem::Text(text)) => Some(AnthropicSystem::Blocks(vec![
-            AnthropicSystemBlock {
+        Some(AnthropicSystem::Text(text)) => {
+            Some(AnthropicSystem::Blocks(vec![AnthropicSystemBlock {
                 block_type: "text",
                 text,
                 cache_control: Some(marker.clone()),
-            },
-        ])),
+            }]))
+        }
         // Blocks form (`system_blocks`): put the breakpoint on the last
         // block so the cached prefix covers the marker + caller prompt.
         Some(AnthropicSystem::Blocks(mut blocks)) => {
@@ -1436,6 +1444,19 @@ fn convert_anthropic_tool_choice(choice: Option<String>) -> Option<AnthropicTool
             name: Some(specific.to_string()),
         },
     })
+}
+
+/// True when `tool_choice` compels a tool call (`"any"`/`"tool"`), a
+/// combination Anthropic rejects together with thinking (verified live
+/// 2026-12-26). Tools with `"auto"`/absent choice ARE thinking-compatible:
+/// requests return 200 and thinking blocks arrive on reasoning-heavy turns.
+/// Replaces upstream's blanket "any tools present → no thinking" gate, which
+/// silenced reasoning for every agentic request.
+fn tool_choice_forces_tool(choice: &Option<AnthropicToolChoice>) -> bool {
+    matches!(
+        choice.as_ref().map(|c| c.choice_type.as_str()),
+        Some("any") | Some("tool")
+    )
 }
 
 /// Convert ChatMessage list to Anthropic format.

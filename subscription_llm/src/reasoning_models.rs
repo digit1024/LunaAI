@@ -84,8 +84,20 @@ pub fn supports_openai_reasoning(model: &str) -> bool {
 ///
 /// These models accept `{type: "adaptive"}` and do not require a
 /// fixed `budget_tokens` cap.
-const ANTHROPIC_ADAPTIVE_THINKING_PATTERNS: &[&str] =
-    &["claude-opus-4-6", "claude-sonnet-4-6", "claude-opus-4-7"];
+// Extended for the 2026-12 live catalog: /v1/models reports
+// capabilities.thinking.supported=true for the entire 5-series (sonnet/opus/
+// haiku/fable 5, 5-5, 5-6) and claude-opus-4-8; the real CLI sends
+// `{type:"adaptive"}` to 5-series models (captured 2026-12-25).
+const ANTHROPIC_ADAPTIVE_THINKING_PATTERNS: &[&str] = &[
+    "claude-opus-4-6",
+    "claude-sonnet-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-sonnet-5",
+    "claude-opus-5",
+    "claude-haiku-5",
+    "claude-fable-5",
+];
 
 /// Returns `true` if *model* qualifies for Anthropic's adaptive thinking mode.
 pub fn supports_anthropic_adaptive_thinking(model: &str) -> bool {

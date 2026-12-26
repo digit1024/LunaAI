@@ -24,7 +24,14 @@ pub(crate) fn thinking_for_request(
     temperature: Option<f32>,
     forces_tool_use: bool,
 ) -> Option<AnthropicThinking> {
-    if max_tokens <= THINKING_BUDGET_TOKENS || temperature.is_some() || forces_tool_use {
+    if max_tokens <= THINKING_BUDGET_TOKENS || forces_tool_use {
+        return None;
+    }
+    // Anthropic's rule (verified live 2026-12-26): "`temperature` may only be
+    // set to 1 when thinking is enabled". Upstream treated ANY set temperature
+    // as incompatible; that over-broad gate silently disabled reasoning for
+    // configs whose preset pins temperature = 1.0 (the API default).
+    if temperature.is_some_and(|t| (t - 1.0).abs() > f32::EPSILON) {
         return None;
     }
 
@@ -55,6 +62,17 @@ mod tests {
         assert!(thinking_for_request("claude-sonnet-4-20250514", 1024, None, false).is_none());
         assert!(thinking_for_request("claude-sonnet-4-20250514", 8192, Some(0.2), false).is_none());
         assert!(thinking_for_request("claude-sonnet-4-20250514", 8192, None, true).is_none());
+    }
+
+    /// Live-verified (2026-12-26, Pro account): `temperature: 1.0` is accepted
+    /// alongside adaptive thinking and thinking blocks come back; any other
+    /// explicit temperature must disable thinking (the API 400s otherwise).
+    #[test]
+    fn temperature_one_keeps_thinking_enabled() {
+        assert!(thinking_for_request("claude-sonnet-5-6", 8192, Some(1.0), false).is_some());
+        assert!(thinking_for_request("claude-sonnet-4-6", 8192, Some(1.0), false).is_some());
+        assert!(thinking_for_request("claude-sonnet-5-6", 8192, Some(0.3), false).is_none());
+        assert!(thinking_for_request("claude-sonnet-5-6", 8192, Some(1.0), true).is_none());
     }
 
     /// Regression: `claude-4-5-sonnet`, `claude-sonnet-4-5`, and `claude-haiku-4*\`

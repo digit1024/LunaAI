@@ -1867,10 +1867,16 @@ impl GeminiOauthProvider {
                 prompt_feedback = Some(pf.clone());
             }
             if let Some(usage) = resp.get("usageMetadata") {
-                if let Some(pt) = usage.get("promptTokenCount").and_then(serde_json::Value::as_i64) {
+                if let Some(pt) = usage
+                    .get("promptTokenCount")
+                    .and_then(serde_json::Value::as_i64)
+                {
                     prompt_tokens = pt;
                 }
-                if let Some(ct) = usage.get("candidatesTokenCount").and_then(serde_json::Value::as_i64) {
+                if let Some(ct) = usage
+                    .get("candidatesTokenCount")
+                    .and_then(serde_json::Value::as_i64)
+                {
                     candidates_tokens = ct;
                 }
                 if let Some(ct) = usage
@@ -1879,7 +1885,10 @@ impl GeminiOauthProvider {
                 {
                     cached_content_token_count = Some(ct as u32);
                 }
-                if let Some(tt) = usage.get("totalTokenCount").and_then(serde_json::Value::as_u64) {
+                if let Some(tt) = usage
+                    .get("totalTokenCount")
+                    .and_then(serde_json::Value::as_u64)
+                {
                     total_token_count = Some(tt as u32);
                 }
             }

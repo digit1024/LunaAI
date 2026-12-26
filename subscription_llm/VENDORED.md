@@ -82,11 +82,23 @@ This crate contains code **copied from IronClaw** — https://github.com/nearai/
     `credentials::{load, usable_access_token}`, and `factory.rs` resolves the
     credential (preset key → `ANTHROPIC_OAUTH_TOKEN` → login store → API key
     env/settings) instead of only looking for an OAuth token.
+12. `reasoning_models.rs` + `anthropic_thinking.rs` + `anthropic_oauth.rs`:
+    **reasoning actually requested for 5-series models (verified live
+    2026-12-26).** Three gates made `claude_pro` never send `thinking`: the
+    adaptive list stopped at 4-6/4-7; ANY set temperature disabled thinking
+    (the API rule is only `temperature != 1.0` → 400); and both tool paths
+    killed thinking whenever tools were present, though the API accepts
+    tools+thinking with `auto` tool_choice and rejects only forced
+    (`any`/`tool`). Patterns extended to `claude-{sonnet,opus,haiku,fable}-5`
+    and `claude-opus-4-8` (all `thinking.supported=true` on `/v1/models`; the
+    real CLI sends `type:"adaptive"`); the tools gate now keys off
+    `tool_choice_forces_tool()`. New tests pin `temperature:1.0` keeping
+    thinking and `0.3` dropping it.
 
 ## Test status
 
 Upstream unit tests vendored along with the code, plus the local suites above:
-**514 passing, 0 failing** (`cargo test -p subscription_llm`), 2026-12-26.
+**515 passing, 0 failing** (`cargo test -p subscription_llm`), 2026-12-26.
 
 ## Caveats (unchanged from upstream)
 
