@@ -213,26 +213,33 @@ impl AnthropicClient {
     }
 }
 
-/// Split messages into the single Anthropic `system` slot and the turn list.
+/// Split messages into the Anthropic `system` slot and the turn list.
 ///
-/// Anthropic exposes exactly one system prompt; every `System` message after
-/// the first is discarded (the provider has no per-message system role). This
-/// is why compaction summaries must never be stored as `system` — they would
-/// be silently dropped here.
-fn split_system_and_turns(messages: Vec<Message>) -> (Option<String>, Vec<Message>) {
-    let mut system_prompt: Option<String> = None;
+/// Anthropic has one system prompt and no per-message system role:
+/// - the leading run of `System` messages (base prompt, profile prompts,
+///   memory block, voice-mode guidance) becomes the system prompt, one text
+///   block per message;
+/// - a `System` message *inside* the transcript (e.g. the time-awareness note
+///   placed before the current user turn) is kept in place as a user-turn
+///   note, so its position — and the cached prefix before it — is unchanged.
+///
+/// Nothing is dropped. Compaction summaries are still stored as assistant
+/// turns, not `system`, so they never move into the system prompt.
+fn split_system_and_turns(messages: Vec<Message>) -> (Vec<String>, Vec<Message>) {
+    let mut system_parts: Vec<String> = Vec::new();
     let mut turns: Vec<Message> = Vec::new();
     for msg in messages {
         match msg.role {
-            Role::System => {
-                if system_prompt.is_none() {
-                    system_prompt = Some(msg.content);
-                }
-            }
+            Role::System if msg.content.trim().is_empty() => {}
+            Role::System if turns.is_empty() => system_parts.push(msg.content),
+            Role::System => turns.push(Message::new(
+                Role::User,
+                format!("<system-note>\n{}\n</system-note>", msg.content),
+            )),
             _ => turns.push(msg),
         }
     }
-    (system_prompt, turns)
+    (system_parts, turns)
 }
 
 /// Anthropic allows up to 4 cache breakpoints. "system_and_3": one on the system
@@ -251,12 +258,30 @@ fn apply_prompt_caching(messages: &mut [AnthropicMessage]) {
 }
 
 /// The system prompt as a single cached text block array.
-fn cached_system_prompt(text: String) -> serde_json::Value {
-    json!([{
-        "type": "text",
-        "text": text,
-        "cache_control": CacheControl::ephemeral(),
-    }])
+/// The system prompt as text blocks. The cache breakpoint sits on the first
+/// block — the stable base prompt — so later blocks that change per turn (the
+/// memory block) do not invalidate it; the rolling message breakpoints cover
+/// the full prefix whenever nothing changed.
+fn cached_system_prompt(parts: Vec<String>) -> Option<serde_json::Value> {
+    if parts.is_empty() {
+        return None;
+    }
+    let blocks: Vec<serde_json::Value> = parts
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            if i == 0 {
+                json!({
+                    "type": "text",
+                    "text": text,
+                    "cache_control": CacheControl::ephemeral(),
+                })
+            } else {
+                json!({"type": "text", "text": text})
+            }
+        })
+        .collect();
+    Some(serde_json::Value::Array(blocks))
 }
 
 #[async_trait]
@@ -394,7 +419,7 @@ impl LlmClient for AnthropicClient {
             messages: anthropic_messages,
             max_tokens: max_tokens.or(self.preset.max_tokens),
             temperature: temperature.or(self.preset.temperature),
-            system: system_prompt.map(cached_system_prompt),
+            system: cached_system_prompt(system_prompt),
             tools,
             tool_choice: if has_tools {
                 Some(json!({"type": "auto"}))
@@ -525,7 +550,7 @@ mod tests {
 
         let (system, turns) = split_system_and_turns(messages);
 
-        assert_eq!(system.as_deref(), Some("You are helpful."));
+        assert_eq!(system, vec!["You are helpful.".to_string()]);
         assert_eq!(turns.len(), 2, "summary + user must both survive");
         assert_eq!(turns[0].role, Role::Assistant);
         assert!(turns[0].content.contains(SUMMARY_MARKER));
@@ -533,20 +558,50 @@ mod tests {
     }
 
     #[test]
-    fn legacy_system_summary_after_prompt_would_be_dropped() {
-        // Documents the old failure mode: a SECOND system message is discarded.
-        // Compaction must therefore never store summaries as `system`.
+    fn every_leading_system_message_reaches_the_system_prompt() {
+        // Base prompt, profile prompt and memory block used to be dropped
+        // after the first one.
         let messages = vec![
             Message::new(Role::System, "You are helpful.".into()),
-            Message::new(Role::System, "[Previous conversation summary]: ...".into()),
+            Message::new(Role::System, "Profile prompt".into()),
+            Message::new(Role::System, "Memory block".into()),
             Message::new(Role::User, "continue".into()),
         ];
 
         let (system, turns) = split_system_and_turns(messages);
 
-        assert_eq!(system.as_deref(), Some("You are helpful."));
-        assert_eq!(turns.len(), 1, "the second system summary is dropped");
+        assert_eq!(system, vec!["You are helpful.", "Profile prompt", "Memory block"]);
+        assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].role, Role::User);
+    }
+
+    #[test]
+    fn mid_transcript_system_note_stays_in_place_as_user_note() {
+        let messages = vec![
+            Message::new(Role::System, "You are helpful.".into()),
+            Message::new(Role::User, "hi".into()),
+            Message::new(Role::Assistant, "hello".into()),
+            Message::new(Role::System, "3 hours since the last message".into()),
+            Message::new(Role::User, "back".into()),
+        ];
+
+        let (system, turns) = split_system_and_turns(messages);
+
+        assert_eq!(system, vec!["You are helpful."]);
+        assert_eq!(turns.len(), 4);
+        assert_eq!(turns[2].role, Role::User);
+        assert!(turns[2].content.contains("3 hours since the last message"));
+        assert!(turns[2].content.starts_with("<system-note>"));
+        assert_eq!(turns[3].content, "back");
+    }
+
+    #[test]
+    fn system_prompt_caches_only_the_first_block() {
+        let v = cached_system_prompt(vec!["base".into(), "memory".into()]).unwrap();
+        assert_eq!(v[0]["cache_control"]["type"], "ephemeral");
+        assert!(v[1].get("cache_control").is_none());
+        assert_eq!(v[1]["text"], "memory");
+        assert!(cached_system_prompt(Vec::new()).is_none());
     }
 
     #[test]
@@ -579,7 +634,7 @@ mod tests {
 
     #[test]
     fn cached_system_prompt_is_a_marked_text_block() {
-        let v = cached_system_prompt("system text".into());
+        let v = cached_system_prompt(vec!["system text".into()]).unwrap();
         assert_eq!(v[0]["type"], "text");
         assert_eq!(v[0]["text"], "system text");
         assert_eq!(v[0]["cache_control"]["type"], "ephemeral");

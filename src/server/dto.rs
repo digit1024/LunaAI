@@ -51,6 +51,14 @@ pub enum ClientCommand {
         attachment_ids: Option<Vec<String>>,
         #[serde(default)]
         internal: Option<bool>,
+        /// The message was spoken in a client's voice mode: the reply is read
+        /// aloud, so the model gets speech-friendly guidance for this run.
+        #[serde(default)]
+        voice_mode: Option<bool>,
+        /// Voice mode only: the user cut into the previous spoken reply. This
+        /// is the end of what they heard before interrupting.
+        #[serde(default)]
+        interrupted_reply: Option<String>,
     },
     RenameConversation {
         conversation_id: String,
@@ -406,6 +414,25 @@ impl MessageView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `voice_mode` is optional, so older clients keep working.
+    #[test]
+    fn send_message_voice_mode_is_optional() {
+        let with: ClientCommand = serde_json::from_str(
+            r#"{"type":"send_message","content":"hi","voice_mode":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            with,
+            ClientCommand::SendMessage { voice_mode: Some(true), .. }
+        ));
+        let without: ClientCommand =
+            serde_json::from_str(r#"{"type":"send_message","content":"hi"}"#).unwrap();
+        assert!(matches!(
+            without,
+            ClientCommand::SendMessage { voice_mode: None, .. }
+        ));
+    }
 
     /// Wire contract of the chat sign-in card event (clients depend on it).
     #[test]

@@ -54,6 +54,17 @@ pub struct ServerContext {
 pub(crate) struct RunAgentOptions {
     pub auto_summarize: bool,
     pub triggering_message_rowid: Option<i64>,
+    /// The triggering message was spoken in a client's voice mode.
+    pub voice_mode: bool,
+    /// What the user heard of the previous reply before cutting in.
+    pub interrupted_reply: Option<String>,
+}
+
+/// Voice-mode details of a sent message.
+#[derive(Default)]
+pub(crate) struct VoiceTurn {
+    pub voice_mode: bool,
+    pub interrupted_reply: Option<String>,
 }
 
 pub struct SessionState {
@@ -170,9 +181,20 @@ impl ServerHandler {
                 content,
                 attachment_ids,
                 internal,
+                voice_mode,
+                interrupted_reply,
             } => {
-                self.handle_send_message(conversation_id, content, attachment_ids, internal)
-                    .await
+                self.handle_send_message(
+                    conversation_id,
+                    content,
+                    attachment_ids,
+                    internal,
+                    VoiceTurn {
+                        voice_mode: voice_mode.unwrap_or(false),
+                        interrupted_reply,
+                    },
+                )
+                .await
             }
             ClientCommand::DeleteConversation { conversation_id } => {
                 self.handle_delete_conversation(conversation_id).await

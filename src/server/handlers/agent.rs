@@ -4,7 +4,7 @@ use super::{
         to_conversation_view, truncate_preview,
     },
     spawn::spawn_agent_task,
-    RunAgentOptions, ServerHandler,
+    RunAgentOptions, ServerHandler, VoiceTurn,
 };
 use crate::{
     llm::{Message as LlmMessage, Role},
@@ -102,6 +102,8 @@ impl ServerHandler {
             RunAgentOptions {
                 auto_summarize: true,
                 triggering_message_rowid: None,
+                voice_mode: false,
+                interrupted_reply: None,
             },
         )
             .await
@@ -206,6 +208,8 @@ impl ServerHandler {
                 &resolved,
                 PipelineOptions {
                     auto_summarize: options.auto_summarize,
+                    voice_mode: options.voice_mode,
+                    interrupted_reply: options.interrupted_reply,
                 },
                 || self.build_llm_messages(conversation_uuid),
             )
@@ -220,6 +224,7 @@ impl ServerHandler {
         content: String,
         attachment_ids: Option<Vec<String>>,
         internal: Option<bool>,
+        voice: VoiceTurn,
     ) -> Result<()> {
         let has_attachments = attachment_ids
             .as_ref()
@@ -444,6 +449,8 @@ impl ServerHandler {
             RunAgentOptions {
                 auto_summarize: true,
                 triggering_message_rowid: message_uuid_to_rowid(&message_id),
+                voice_mode: voice.voice_mode,
+                interrupted_reply: voice.interrupted_reply,
             },
         )
         .await

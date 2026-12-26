@@ -14,6 +14,10 @@ use uuid::Uuid;
 
 pub struct RunAgentOptions {
     pub auto_summarize: bool,
+    /// Add speech-friendly guidance: the reply will be read aloud.
+    pub voice_mode: bool,
+    /// The user cut into the previous spoken reply after hearing this.
+    pub interrupted_reply: Option<String>,
 }
 
 pub struct ContextPipeline<'a> {
@@ -74,6 +78,12 @@ impl<'a> ContextPipeline<'a> {
 
         let mut final_messages = self.enforce_token_budget(llm_messages, resolved);
         self.inject_time_context(&mut final_messages).await;
+        if options.voice_mode {
+            crate::services::voice_mode::apply_voice_mode(&mut final_messages);
+        }
+        if let Some(heard) = options.interrupted_reply.as_deref() {
+            crate::services::voice_mode::apply_interruption_note(&mut final_messages, heard);
+        }
         Ok(final_messages)
     }
 

@@ -12,6 +12,7 @@ pub mod memory_rag;
 pub mod attachment_rag;
 pub mod deep_sleep_service;
 pub mod time_awareness;
+pub mod voice_mode;
 pub mod vision;
 
 pub use message_converter::MessageConverter;
