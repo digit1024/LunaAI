@@ -130,6 +130,19 @@ sealed class ServerEvent {
         return UnknownEvent(jsonEncode(json));
       case 'mcp_server_removed':
         return McpServerRemovedEvent(json['name'] as String? ?? '');
+      case 'mcp_auth_required':
+        final conversationId = json['conversation_id'] as String?;
+        final server = json['server'] as String?;
+        if (conversationId == null || server == null) {
+          return UnknownEvent(jsonEncode(json));
+        }
+        return McpAuthRequiredEvent(
+          conversationId: conversationId,
+          server: server,
+          displayName: json['display_name'] as String?,
+          tool: json['tool'] as String?,
+          expired: json['status'] == 'auth_expired',
+        );
       default:
         return UnknownEvent(jsonEncode(json));
     }
@@ -342,6 +355,28 @@ class McpServerRemovedEvent extends ServerEvent {
   final String name;
 
   const McpServerRemovedEvent(this.name);
+}
+
+/// A tool call in [conversationId] needs the user to sign in to [server].
+class McpAuthRequiredEvent extends ServerEvent {
+  final String conversationId;
+  final String server;
+  final String? displayName;
+  final String? tool;
+
+  /// `status: auth_expired` (otherwise `needs_auth`).
+  final bool expired;
+
+  const McpAuthRequiredEvent({
+    required this.conversationId,
+    required this.server,
+    this.displayName,
+    this.tool,
+    this.expired = false,
+  });
+
+  String get label =>
+      (displayName != null && displayName!.isNotEmpty) ? displayName! : server;
 }
 
 /// Emitted when the WebSocket connection is lost.

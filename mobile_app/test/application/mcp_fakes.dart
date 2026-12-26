@@ -177,6 +177,7 @@ class Harness {
   final browser = FakeBrowser();
   final infos = <String>[];
   final expired = <String>[];
+  final continued = <String>[];
   bool backgrounded = false;
   late final McpOAuthCoordinator mcp;
   McpUiState last = const McpUiState();
@@ -190,6 +191,7 @@ class Harness {
       onInfo: infos.add,
       isBackgrounded: () => backgrounded,
       onExpiredInBackground: (s) => expired.add(s.label),
+      onContinue: (conversationId) async => continued.add(conversationId),
     );
   }
 

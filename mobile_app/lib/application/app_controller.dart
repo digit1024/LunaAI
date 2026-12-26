@@ -70,9 +70,15 @@ class AppController extends Notifier<AppState> {
         mcpServers: mcp.servers,
         mcpFlows: mcp.flows,
         mcpErrors: mcp.errors,
+        mcpAuthPrompts: mcp.prompts,
       ),
       onInfo: (message) => state = state.copyWith(infoMessage: message),
       isBackgrounded: () => state.backgrounded,
+      onContinue: (conversationId) async {
+        // Only the chat on screen can be resumed through the send path.
+        if (state.activeConversation?.id != conversationId) return;
+        await sendTextMessage('Continue');
+      },
       onExpiredInBackground: (server) => unawaited(
         _notifications.showMcpReconnectNotification(server.label),
       ),
@@ -357,6 +363,13 @@ class AppController extends Notifier<AppState> {
 
   void dismissMcpError(String name) => _mcp.dismissError(name);
 
+  void dismissMcpAuthPrompt(String conversationId, String server) =>
+      _mcp.dismissAuthPrompt(conversationId, server);
+
+  /// [Continue] on a connected chat card: resume the turn with "Continue".
+  Future<void> continueAfterMcpAuth(String conversationId, String server) =>
+      _mcp.continueAfterAuth(conversationId, server);
+
   /// Client for the MCP management API (current server config).
   McpApi mcpApi() =>
       McpClient(ref.read(serverConfigProvider), httpClient: _mcpHttp);
@@ -498,6 +511,22 @@ class AppController extends Notifier<AppState> {
 
   Future<void> changeProfile(String profile) async {
     wsClient.send(ClientCommand.changeProfile(profile));
+  }
+
+  /// Sends [text] to the active conversation without touching the
+  /// composer: staged attachments stay staged (e.g. Continue after an MCP
+  /// sign-in).
+  Future<void> sendTextMessage(String text) async {
+    final trimmed = text.trim();
+    final conversationId = state.activeConversation?.id;
+    if (trimmed.isEmpty || conversationId == null) return;
+    _appendUserMessage(trimmed);
+    await guard.ensureStarted('Streaming reply');
+    _waitingForResponse = true;
+    wsClient.send(ClientCommand.sendMessage(
+      conversationId: conversationId,
+      content: trimmed,
+    ));
   }
 
   Future<void> sendPrompt(String text) async {
@@ -795,6 +824,17 @@ class AppController extends Notifier<AppState> {
       _mcp.applyServerUpdate(event.server);
     } else if (event is McpServerRemovedEvent) {
       _mcp.removeServer(event.name);
+    } else if (event is McpAuthRequiredEvent) {
+      _mcp.showAuthPrompt(
+        conversationId: event.conversationId,
+        server: event.server,
+        label: event.label,
+        tool: event.tool,
+        expired: event.expired,
+      );
+      if (state.backgrounded && (state.isVoiceModeActive || guard.isRunning)) {
+        unawaited(notifications.showMcpAccessNotification(event.label));
+      }
     } else if (event is InfoEvent) {
       // Informational (e.g. context truncation) – show as toast, stay on current screen
       state = state.copyWith(infoMessage: event.message);

@@ -134,15 +134,68 @@ class McpCardError extends Equatable {
   List<Object?> get props => [code, message];
 }
 
+/// Inline chat card: a tool call needs sign-in to [server] (ephemeral,
+/// one per conversation and server).
+class McpAuthPrompt extends Equatable {
+  final String conversationId;
+  final String server;
+  final String label;
+  final String? tool;
+  final bool expired;
+
+  /// The server became connected after the prompt appeared: offer Continue.
+  final bool connected;
+
+  const McpAuthPrompt({
+    required this.conversationId,
+    required this.server,
+    required this.label,
+    this.tool,
+    this.expired = false,
+    this.connected = false,
+  });
+
+  String get key => mcpPromptKey(conversationId, server);
+
+  McpAuthPrompt copyWith({String? label, bool? connected}) => McpAuthPrompt(
+        conversationId: conversationId,
+        server: server,
+        label: label ?? this.label,
+        tool: tool,
+        expired: expired,
+        connected: connected ?? this.connected,
+      );
+
+  @override
+  List<Object?> get props =>
+      [conversationId, server, label, tool, expired, connected];
+}
+
+/// Cards to show in the chat of [conversationId] (none without a chat).
+List<McpAuthPrompt> mcpPromptsFor(
+  List<McpAuthPrompt> prompts,
+  String? conversationId,
+) =>
+    conversationId == null
+        ? const []
+        : prompts.where((p) => p.conversationId == conversationId).toList();
+
+String mcpPromptKey(String conversationId, String server) =>
+    '$conversationId\u0000$server';
+
 class McpUiState {
   final List<MCPServerInfo> servers;
   final Map<String, McpFlow> flows;
   final Map<String, McpCardError> errors;
 
+  /// Inline sign-in cards in chats, in arrival order.
+  final List<McpAuthPrompt> prompts;
+
   const McpUiState({
     this.servers = const [],
     this.flows = const {},
     this.errors = const {},
+    this.prompts = const [],
   });
 }
 
@@ -158,6 +211,7 @@ class McpOAuthCoordinator {
     required this.onInfo,
     bool Function()? isBackgrounded,
     this.onExpiredInBackground,
+    this.onContinue,
   }) : isBackgrounded = isBackgrounded ?? (() => false);
 
   /// Resolved per call so a changed server config is picked up.
@@ -173,13 +227,65 @@ class McpOAuthCoordinator {
   /// A server went `auth_expired` while the app was in the background.
   final void Function(MCPServerInfo)? onExpiredInBackground;
 
+  /// [Continue] on a connected chat card: resume that conversation.
+  final Future<void> Function(String conversationId)? onContinue;
+
   List<MCPServerInfo> _servers = const [];
   Map<String, McpFlow> _flows = const {};
   Map<String, McpCardError> _errors = const {};
+  List<McpAuthPrompt> _prompts = const [];
   int _nextId = 0;
 
-  McpUiState get state =>
-      McpUiState(servers: _servers, flows: _flows, errors: _errors);
+  McpUiState get state => McpUiState(
+        servers: _servers,
+        flows: _flows,
+        errors: _errors,
+        prompts: _prompts,
+      );
+
+  /// WebSocket `mcp_auth_required`: show (or replace) the chat card.
+  void showAuthPrompt({
+    required String conversationId,
+    required String server,
+    required String label,
+    String? tool,
+    bool expired = false,
+  }) {
+    final prompt = McpAuthPrompt(
+      conversationId: conversationId,
+      server: server,
+      label: label,
+      tool: tool,
+      expired: expired,
+    );
+    _prompts = List.unmodifiable([
+      ..._prompts.where((p) => p.key != prompt.key),
+      prompt,
+    ]);
+    _emit();
+  }
+
+  void dismissAuthPrompt(String conversationId, String server) {
+    final key = mcpPromptKey(conversationId, server);
+    if (!_prompts.any((p) => p.key == key)) return;
+    _prompts = List.unmodifiable(_prompts.where((p) => p.key != key));
+    _emit();
+  }
+
+  /// [Continue]: closes the card and resumes the conversation.
+  Future<void> continueAfterAuth(String conversationId, String server) async {
+    dismissAuthPrompt(conversationId, server);
+    await onContinue?.call(conversationId);
+  }
+
+  /// Track connection changes of servers with an open prompt.
+  void _updatePrompts(MCPServerInfo info) {
+    if (!_prompts.any((p) => p.server == info.name)) return;
+    final connected = info.status == MCPServerStatusEnum.connected;
+    _prompts = List.unmodifiable(_prompts.map((p) => p.server == info.name
+        ? p.copyWith(connected: connected, label: info.label)
+        : p));
+  }
 
   void _emit() => onChanged(state);
 
@@ -249,6 +355,7 @@ class McpOAuthCoordinator {
     _servers = List.unmodifiable(_servers.where((s) => s.name != name));
     _setFlow(name, null);
     _setError(name, null);
+    _prompts = List.unmodifiable(_prompts.where((p) => p.server != name));
     _emit();
   }
 
@@ -281,6 +388,8 @@ class McpOAuthCoordinator {
       // elsewhere, failed…). The server already knows, so no cancel is sent.
       _setFlow(info.name, null);
     }
+
+    _updatePrompts(info);
 
     final next = List<MCPServerInfo>.from(_servers);
     final index = next.indexWhere((s) => s.name == info.name);

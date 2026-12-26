@@ -198,6 +198,8 @@ class AppState extends Equatable {
   final Map<String, McpFlow> mcpFlows;
   /// Per-server error shown on the MCP card, by server name.
   final Map<String, McpCardError> mcpErrors;
+  /// Inline "authorize to continue" cards in chats.
+  final List<McpAuthPrompt> mcpAuthPrompts;
   /// When true, conversation list/search includes internal (transient) chats.
   final bool showInternal;
   /// Next new chat is created as internal/transient.
@@ -231,6 +233,7 @@ class AppState extends Equatable {
     required this.expandedMcpServers,
     this.mcpFlows = const {},
     this.mcpErrors = const {},
+    this.mcpAuthPrompts = const [],
     required this.showInternal,
     required this.newChatInternal,
   });
@@ -293,6 +296,7 @@ class AppState extends Equatable {
     Set<String>? expandedMcpServers,
     Map<String, McpFlow>? mcpFlows,
     Map<String, McpCardError>? mcpErrors,
+    List<McpAuthPrompt>? mcpAuthPrompts,
     bool? showInternal,
     bool? newChatInternal,
   }) {
@@ -330,6 +334,7 @@ class AppState extends Equatable {
       expandedMcpServers: expandedMcpServers ?? this.expandedMcpServers,
       mcpFlows: mcpFlows ?? this.mcpFlows,
       mcpErrors: mcpErrors ?? this.mcpErrors,
+      mcpAuthPrompts: mcpAuthPrompts ?? this.mcpAuthPrompts,
       showInternal: showInternal ?? this.showInternal,
       newChatInternal: newChatInternal ?? this.newChatInternal,
     );
@@ -364,6 +369,7 @@ class AppState extends Equatable {
         expandedMcpServers,
         mcpFlows,
         mcpErrors,
+        mcpAuthPrompts,
         showInternal,
         newChatInternal,
       ];

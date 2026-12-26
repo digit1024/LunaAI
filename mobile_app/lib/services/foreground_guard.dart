@@ -7,6 +7,9 @@ class ForegroundGuard {
   bool _running = false;
   bool _connectionGuardActive = false;
 
+  /// The foreground service is up (streaming or connection guard).
+  bool get isRunning => _running || _connectionGuardActive;
+
   Future<void> init() async {
     if (_initialized) return;
     

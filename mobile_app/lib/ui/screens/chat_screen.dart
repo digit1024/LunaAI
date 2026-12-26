@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../application/app_controller.dart';
 import '../../application/app_state.dart';
+import '../../application/mcp_oauth.dart';
 import '../../core/config/server_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/http/file_client.dart'
@@ -28,7 +29,9 @@ import '../../voice/voice_catalog.dart';
 import '../../voice/voice_preferences.dart';
 import '../../voice/voice_conversation.dart';
 import '../../voice/voice_models.dart';
+import '../../data/http/mcp_dto.dart';
 import '../widgets/chat_bubble.dart';
+import '../widgets/mcp_auth_prompt_card.dart';
 import '../widgets/typing_bubble.dart';
 import '../widgets/voice_mode_overlay.dart';
 import 'settings_screen.dart';
@@ -659,7 +662,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // Auto-scroll only when the message list actually grows (new bubble or
     // streaming delta arriving). Previously this ran on every rebuild, which
     // animated against a moving extent on huge histories.
-    final messageCount = state.chatMessages.length;
+    final authPrompts = mcpPromptsFor(
+        state.mcpAuthPrompts, state.activeConversation?.id);
+    // Prompt cards count too, so a new card scrolls into view.
+    final messageCount = state.chatMessages.length + authPrompts.length;
     final shouldScroll = _pendingJumpToBottom || messageCount > _lastObservedMessageCount;
     final shouldJump = _pendingJumpToBottom;
     _pendingJumpToBottom = false;
@@ -731,6 +737,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   padding: const EdgeInsets.symmetric(
                       horizontal: 16, vertical: 12),
                   itemCount: state.chatMessages.length +
+                      authPrompts.length +
                       (state.streaming ? 1 : 0),
                   itemBuilder: (context, index) {
                     if (index < state.chatMessages.length) {
@@ -750,6 +757,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         onRetry: message.bubbleType == BubbleType.user
                             ? () => controller.retryMessage(message.id)
                             : null,
+                      );
+                    }
+                    final promptIndex = index - state.chatMessages.length;
+                    if (promptIndex < authPrompts.length) {
+                      final prompt = authPrompts[promptIndex];
+                      final server = state.mcpServers
+                          .where((s) => s.name == prompt.server)
+                          .firstOrNull;
+                      return McpAuthPromptCard(
+                        key: ValueKey('mcp-prompt-${prompt.key}'),
+                        prompt: prompt,
+                        waiting: state.mcpFlows.containsKey(prompt.server) ||
+                            server?.status == MCPServerStatusEnum.authorizing,
+                        error: state.mcpErrors[prompt.server],
+                        onAuthorize: () =>
+                            controller.authorizeMcp(prompt.server),
+                        onCancel: () =>
+                            controller.cancelMcpAuth(prompt.server),
+                        onContinue: () => controller.continueAfterMcpAuth(
+                            prompt.conversationId, prompt.server),
+                        onDismiss: () => controller.dismissMcpAuthPrompt(
+                            prompt.conversationId, prompt.server),
                       );
                     }
                     return const Padding(

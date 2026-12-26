@@ -90,7 +90,20 @@ class NotificationService {
   }
 
   /// "Reconnect `server`" when an MCP sign-in expired in the background.
-  Future<void> showMcpReconnectNotification(String serverLabel) async {
+  Future<void> showMcpReconnectNotification(String serverLabel) => _showMcp(
+        serverLabel,
+        'Reconnect $serverLabel',
+        'Your $serverLabel session expired. Open Luna to sign in again.',
+      );
+
+  /// A chat turn is waiting for sign-in to an MCP server.
+  Future<void> showMcpAccessNotification(String serverLabel) => _showMcp(
+        serverLabel,
+        'Luna needs access to $serverLabel',
+        'Open Luna to authorize $serverLabel and continue.',
+      );
+
+  Future<void> _showMcp(String serverLabel, String title, String body) async {
     if (!_initialized) {
       await init();
     }
@@ -117,8 +130,8 @@ class NotificationService {
       await _plugin.show(
         // Stable per server, so repeated expiries replace each other.
         'mcp:$serverLabel'.hashCode & 0x7fffffff,
-        'Reconnect $serverLabel',
-        'Your $serverLabel session expired. Open Luna to sign in again.',
+        title,
+        body,
         notificationDetails,
       );
     } catch (e) {
