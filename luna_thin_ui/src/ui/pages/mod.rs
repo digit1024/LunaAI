@@ -5,6 +5,7 @@
 pub mod chat;
 pub mod history;
 pub mod memories;
+pub mod mcp_paste_dialog;
 pub mod mcp_servers;
 pub mod settings;
 

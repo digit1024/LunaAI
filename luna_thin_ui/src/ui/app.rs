@@ -27,6 +27,7 @@ use crate::ui::handlers::{
     handle_connection_messages,
     handle_chat_messages,
     handle_history_memories_messages,
+    handle_mcp_messages,
     handle_navigation_messages,
     handle_settings_messages,
     handle_server_event_messages,
@@ -138,6 +139,41 @@ pub enum Message {
     MCPServersLoaded(Vec<crate::server::dto::MCPServerInfo>),
     MCPServersLoadError(String),
     ToggleMCPServerExpand(String),
+    /// Start (or restart) the OAuth sign-in for a server.
+    McpAuthorize(String),
+    McpOAuthStarted {
+        name: String,
+        flow_id: u64,
+        result: Result<crate::server::dto::OAuthStart, crate::client::http_client::McpApiError>,
+    },
+    McpOAuthCallback {
+        name: String,
+        flow_id: u64,
+        result: Result<
+            crate::client::oauth_loopback::CallbackParams,
+            crate::ui::handlers::mcp::LoopbackFailure,
+        >,
+    },
+    McpOAuthDone {
+        name: String,
+        flow_id: u64,
+        result: Result<crate::server::dto::MCPServerInfo, crate::client::http_client::McpApiError>,
+    },
+    McpOAuthCancel(String),
+    McpOpenSignInPage(String),
+    McpPasteOpen(String),
+    McpPasteChanged(String, String),
+    McpPasteSubmit(String),
+    McpRestart(String),
+    /// Ask to confirm disconnecting (forgetting the sign-in of) a server.
+    McpDisconnect(String),
+    McpDisconnectConfirm,
+    McpDisconnectDismiss,
+    McpEntryResult {
+        name: String,
+        result: Result<crate::server::dto::MCPServerInfo, crate::client::http_client::McpApiError>,
+    },
+    McpDismissError(String),
 
     // Tick for animations
     Tick(cosmic::iced::time::Instant),
@@ -478,6 +514,8 @@ pub struct LunaThinApp {
     pub static_token: Option<String>,
     pub mcp_servers: Vec<crate::server::dto::MCPServerInfo>,
     pub mcp_expanded_servers: HashSet<String>,
+    /// Sign-in flows, card errors and confirmations on the MCP page.
+    pub mcp: crate::ui::handlers::mcp::McpUiState,
 
     // History page
     pub history_search: String,
@@ -602,6 +640,7 @@ impl LunaThinApp {
             static_token: None,
             mcp_servers: Vec::new(),
             mcp_expanded_servers: HashSet::new(),
+            mcp: Default::default(),
             history_search: String::new(),
             history_search_results: Vec::new(),
             renaming_conversation: None,
@@ -1417,6 +1456,12 @@ impl LunaThinApp {
                 }
                 self.inline_error = Some(message);
             }
+            ServerEvent::McpServerUpdated { server } => {
+                crate::ui::handlers::mcp::upsert_server(self, server, false);
+            }
+            ServerEvent::McpServerRemoved { name } => {
+                crate::ui::handlers::mcp::remove_server(self, &name);
+            }
             ServerEvent::Info { message } => {
                 self.inline_info = Some(message);
             }
@@ -1884,6 +1929,11 @@ impl Application for LunaThinApp {
             return task;
         }
         
+        // MCP sign-in / management
+        if let Some(task) = handle_mcp_messages(self, message.clone()) {
+            return task;
+        }
+
         // Try server event handlers (ServerEvent variants)
         if let Some(task) = handle_server_event_messages(self, message.clone()) {
             return task;
