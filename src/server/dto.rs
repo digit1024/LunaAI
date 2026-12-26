@@ -187,6 +187,61 @@ pub enum ServerEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         memory_ids: Vec<i64>,
     },
+    /// An MCP server's status, tools or sign-in state changed (global: sent
+    /// to every connection). Same JSON as an entry of `GET /api/mcp-servers`.
+    McpServerUpdated {
+        server: MCPServerInfo,
+    },
+    /// An MCP server is gone (removed from the config).
+    McpServerRemoved {
+        name: String,
+    },
+}
+
+/// MCP server status, flattened into `MCPServerInfo` as `"status": "..."`.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum MCPServerStatus {
+    Connected,
+    Failed { error: String },
+    Disabled,
+    /// OAuth sign-in required (no usable token). Not retried.
+    NeedsAuth,
+    /// An OAuth sign-in is in progress.
+    Authorizing,
+    /// The OAuth session was rejected; cached tools are still listed.
+    AuthExpired,
+}
+
+/// One MCP server as shown by `GET /api/mcp-servers`, the OAuth endpoints and
+/// the `mcp_server_updated` event. Never carries tokens, codes, secrets or
+/// header values.
+#[derive(Debug, Serialize, Clone)]
+pub struct MCPServerInfo {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// `"stdio"` | `"http"`
+    pub transport: &'static str,
+    /// `"none"` | `"headers"` | `"oauth"` (header values are never returned)
+    pub auth: &'static str,
+    /// Remote endpoint (http transport only), redacted: no userinfo, query or
+    /// fragment, token-like path segments masked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub tool_count: u32,
+    pub tools: Vec<String>,
+    /// OAuth only: account label, when the provider reported one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
+    /// OAuth only: granted scopes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// OAuth only: access-token expiry (unix seconds), if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    #[serde(flatten)]
+    pub status: MCPServerStatus,
 }
 
 #[derive(Debug, Serialize, Clone)]

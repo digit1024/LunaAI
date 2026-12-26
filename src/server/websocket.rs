@@ -41,6 +41,8 @@ pub async fn handle_ws_upgraded(socket: WebSocket, ctx: Arc<ServerContext>) -> R
     let mut handler = ServerHandler::new(ctx.clone(), connection_id, out_tx.clone())?;
 
     handler.handle_command(ClientCommand::HealthCheck).await;
+    // Global MCP server status pushes (not conversation-scoped).
+    let mcp_events = super::mcp_api::spawn_mcp_event_forwarder(ctx.clone(), out_tx.clone()).await;
 
     let writer = tokio::spawn(async move {
         while let Some(event) = out_rx.recv().await {
@@ -116,6 +118,8 @@ pub async fn handle_ws_upgraded(socket: WebSocket, ctx: Arc<ServerContext>) -> R
         }
     }
 
+    // The forwarder holds an `out_tx` clone: stop it so the writer can end.
+    mcp_events.abort();
     drop(out_tx);
     let _ = writer.await;
     ctx.subscriptions.on_connection_closed(connection_id).await;

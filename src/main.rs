@@ -63,6 +63,24 @@ pub struct LoggingGuard {
     _file_guard: tracing_appender::non_blocking::WorkerGuard,
 }
 
+/// rmcp logs the OAuth authorization code at debug level
+/// (`rmcp::transport::auth`). Cap that target at info unless `RUST_LOG`
+/// names it explicitly (a deliberate opt-in).
+const RMCP_AUTH_LOG_CAP: &str = "rmcp::transport::auth=info";
+
+fn cap_rmcp_auth_logging(
+    filter: tracing_subscriber::EnvFilter,
+    rust_log: Option<&str>,
+) -> tracing_subscriber::EnvFilter {
+    if rust_log.is_some_and(|v| v.contains("rmcp::transport::auth")) {
+        return filter;
+    }
+    match RMCP_AUTH_LOG_CAP.parse() {
+        Ok(directive) => filter.add_directive(directive),
+        Err(_) => filter,
+    }
+}
+
 pub fn tracing() -> Option<LoggingGuard> {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
@@ -75,8 +93,10 @@ pub fn tracing() -> Option<LoggingGuard> {
     // - hyper_util/h2/reqwest/mcp_stderr clamped down
     // RUST_LOG overrides everything when set.
     let default_directives = "info,llm_call=debug,llm.body=off,hyper_util=info,h2=info,reqwest=info,mcp_stderr=error";
+    let rust_log = std::env::var("RUST_LOG").ok();
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(default_directives));
+    let env_filter = cap_rmcp_auth_logging(env_filter, rust_log.as_deref());
 
     // Stderr layer (pretty, what we used to have).
     let stderr_layer = tracing_subscriber::fmt::layer()
@@ -246,5 +266,22 @@ async fn run_reorganize_memories(config_path: Option<PathBuf>) {
             tracing::error!(error = %e, "Reorganize failed");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod logging_tests {
+    use super::cap_rmcp_auth_logging;
+    use tracing_subscriber::EnvFilter;
+
+    #[test]
+    fn rmcp_auth_capped_unless_explicit() {
+        for rust_log in [Some("debug"), Some("rmcp=trace"), None] {
+            let f = cap_rmcp_auth_logging(EnvFilter::new(rust_log.unwrap_or("info")), rust_log);
+            assert!(f.to_string().contains("rmcp::transport::auth=info"), "{rust_log:?}: {f}");
+        }
+        let explicit = "debug,rmcp::transport::auth=trace";
+        let f = cap_rmcp_auth_logging(EnvFilter::new(explicit), Some(explicit));
+        assert!(!f.to_string().contains("rmcp::transport::auth=info"), "{f}");
     }
 }

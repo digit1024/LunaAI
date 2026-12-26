@@ -27,7 +27,14 @@ futures = "0.3"
 
 # Official MCP SDK: stdio (child process) + Streamable HTTP clients, with
 # protocol auto-negotiation (2026-07-28 discover, falling back to 2025-era initialize).
-rmcp = { version = "3.17", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
+rmcp = { version = "3.17", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "auth"] }
+# OAuth (mcp_oauth): URL handling, random flow ids, rmcp's async-trait
+# based CredentialStore. All already in the lockfile via rmcp / root crate.
+url = "2"
+rand = "0.10"
+async-trait = "0.1"
+# Token types named by rmcp's auth API (same version rmcp uses).
+oauth2 = { version = "5.0", default-features = false }
 # HeaderName/HeaderValue for rmcp's Streamable HTTP custom headers.
 http = "1"
 # Named in the Streamable HTTP transport type (same reqwest as rmcp / root crate).
@@ -41,6 +48,9 @@ libc = "0.2"
 tokio-test = "0.4"
 # Capture log output in tests (stderr forwarding redaction).
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
+# Local mock OAuth AS / protected MCP resource for the OAuth tests.
+axum = "0.8"
+tempfile = "3"
 
 
 

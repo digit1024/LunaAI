@@ -37,6 +37,9 @@ pub struct ServerContext {
     pub prompt_manager: PromptManager,
     pub storage: Arc<Storage>,
     pub mcp_registry: Arc<RwLock<MCPServerRegistry>>,
+    /// OAuth sign-in for remote MCP servers (start / complete / cancel /
+    /// disconnect); shares `mcp_registry` and its token store.
+    pub mcp_oauth: Arc<agentic_loop::mcp_oauth::McpOAuthService>,
     pub subscriptions: Arc<crate::server::conversation_subscriptions::ConversationSubscriptions>,
     pub schedule_service: Arc<ScheduleService>,
     /// Allowed tool names for the default profile (from tools policy); used when creating new sessions.

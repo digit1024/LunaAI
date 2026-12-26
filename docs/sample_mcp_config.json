@@ -1,5 +1,5 @@
 {
-  "_comment": "Remote entries use Streamable HTTP. TLS uses bundled webpki roots (corporate/self-signed CAs unsupported for now). Update desktop/mobile clients alongside the server.",
+  "_comment": "Remote entries use Streamable HTTP. TLS uses bundled webpki roots (corporate/self-signed CAs unsupported for now). Update desktop/mobile clients alongside the server. OAuth entries (\"auth\": {}, see linear) sign in via POST /api/mcp-servers/{name}/oauth/start; optional auth fields: client_id, client_secret (use ${env:VAR}), scope, redirect_uris.",
   "mcpServers": {
     "filesystem": {
       "command": "npx",
@@ -49,6 +49,13 @@
       "headers": {
         "Authorization": "Bearer ${env:STRIPE_SECRET_KEY}"
       },
+      "disabled": true
+    },
+    "linear": {
+      "type": "http",
+      "url": "https://mcp.linear.app/mcp",
+      "display_name": "Linear",
+      "auth": {},
       "disabled": true
     }
   }

@@ -3,6 +3,7 @@ pub mod context_pipeline;
 pub mod dto;
 mod handlers;
 mod http;
+mod mcp_api;
 mod upload_policy;
 mod websocket;
 
@@ -82,6 +83,8 @@ async fn launch(options: ServerOptions) -> Result<()> {
         convert_mcp_config(&mcp_config),
         mcp_shutdown.clone(),
     );
+    // Drop expired OAuth sign-ins (servers go back to needs_auth; pushed).
+    mcp_api::spawn_oauth_prune_loop(ctx.clone(), mcp_shutdown.clone());
 
     let bind_addr = format!("{}:{}", ctx.config.server.host, ctx.config.server.port);
     if ctx.config.server.host.trim() == "0.0.0.0" || ctx.config.server.host.trim() == "::" {
@@ -284,6 +287,27 @@ fn build_server_context(
 ) -> Result<Arc<ServerContext>> {
     crate::llm::set_llm_observer(llm_observer.clone());
 
+    let oauth_cfg = &config.mcp_oauth;
+    let mcp_oauth = Arc::new(agentic_loop::mcp_oauth::McpOAuthService::new(
+        mcp_registry.clone(),
+        // Share the registry's store (set in initialize_mcp_registry): one
+        // instance means one mutex serializing writes to the file.
+        mcp_registry
+            .try_read()
+            .ok()
+            .and_then(|r| r.token_store())
+            .unwrap_or_else(|| {
+                agentic_loop::mcp_oauth::store::FileTokenStore::new(crate::config::MCPConfig::mcp_tokens_path())
+            }),
+        agentic_loop::mcp_oauth::OAuthServiceConfig {
+            loopback_port: oauth_cfg.loopback_port,
+            flow_ttl: std::time::Duration::from_secs(oauth_cfg.flow_ttl_secs.max(60)),
+            client_name: "Luna".into(),
+            app_redirect_uri: agentic_loop::mcp_oauth::APP_REDIRECT_URI.into(),
+            public_base_url: Some(oauth_cfg.public_base_url.trim().to_string()).filter(|u| !u.is_empty()),
+        },
+    ));
+
     Ok(Arc::new(ServerContext {
         config: config.clone(),
         server_cfg: Arc::new(config.server.clone()),
@@ -295,6 +319,7 @@ fn build_server_context(
         prompt_manager,
         storage: storage.clone(),
         mcp_registry,
+        mcp_oauth,
         subscriptions: Arc::new(conversation_subscriptions::ConversationSubscriptions::new()),
         schedule_service: Arc::new(ScheduleService::new(storage)),
         default_allowed_tool_names,
@@ -359,6 +384,10 @@ async fn initialize_mcp_registry(
     let agentic_config = convert_mcp_config(config);
     {
         let mut guard = registry.write().await;
+        // OAuth tokens for remote servers (next to mcp_config.json, 0600).
+        guard.set_token_store(agentic_loop::mcp_oauth::store::FileTokenStore::new(
+            crate::config::MCPConfig::mcp_tokens_path(),
+        ));
         if let Err(err) = guard.initialize_from_config(&agentic_config).await {
             tracing::warn!("MCP registry init failed: {}", err);
         }
@@ -579,9 +608,11 @@ fn spawn_mcp_retry_loop(
 
             // Probe outside the lock; isolate panics so one bad child spawn
             // cannot kill the loop.
+            let token_store = registry.read().await.token_store();
             use futures::FutureExt;
-            let probes = match std::panic::AssertUnwindSafe(MCPServerRegistry::probe_servers(
+            let probes = match std::panic::AssertUnwindSafe(MCPServerRegistry::probe_servers_with_store(
                 entries,
+                token_store,
             ))
             .catch_unwind()
             .await

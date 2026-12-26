@@ -37,8 +37,12 @@ use rmcp::model::{
     ProtocolVersion, Tool,
 };
 use rmcp::service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RunningService};
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::auth::{AuthClient, AuthError, AuthorizationManager, OAuthClientConfig};
+use rmcp::transport::streamable_http_client::{StreamableHttpClient, StreamableHttpClientTransportConfig};
 use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::mcp_oauth::store::FileTokenStore;
 use rmcp::{ClientHandler, Peer, RoleClient};
 use tokio::io::AsyncBufReadExt;
 use tracing::{debug, info, warn};
@@ -364,15 +368,72 @@ async fn wait_group_exit(pgid: i32, within: Duration) -> bool {
     }
 }
 
-/// Build the Streamable HTTP transport for a remote server. Kept as the single
-/// construction point so authentication (OAuth via rmcp's `AuthClient`) can
-/// wrap the HTTP client here later.
-fn build_http_transport(
+/// Maximum redirects followed per request (same as rmcp's default client).
+const MAX_REDIRECTS: usize = 10;
+
+/// The reqwest client for remote MCP servers: a copy of rmcp's private
+/// default (`StreamableHttpClientTransport::default_http_client`, rmcp
+/// `transport/common/reqwest/streamable_http_client.rs`): no request timeout
+/// (calls are bounded by the caller), no idle connection pooling (avoids
+/// Delayed-ACK stalls), and only same-origin 307/308 redirects (a 301/302/303
+/// would drop the JSON-RPC body; a cross-origin hop would replay the session
+/// id, custom headers and the bearer token to another host). Needed because
+/// wrapping the client in rmcp's `AuthClient` means building it ourselves.
+pub(crate) fn mcp_http_client() -> reqwest::Client {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        let preserves_body = matches!(
+            attempt.status(),
+            reqwest::StatusCode::TEMPORARY_REDIRECT | reqwest::StatusCode::PERMANENT_REDIRECT
+        );
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|original| original.origin() == attempt.url().origin());
+        if !preserves_body || !same_origin {
+            attempt.stop()
+        } else if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error(format!("exceeded {MAX_REDIRECTS} redirects"))
+        } else {
+            // Paths only: a query string may carry credentials.
+            debug!(
+                status = %attempt.status(),
+                from = attempt.previous().last().map(|url| url.path()).unwrap_or_default(),
+                to = attempt.url().path(),
+                "following same-origin redirect"
+            );
+            attempt.follow()
+        }
+    });
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .redirect(policy)
+        .build()
+        .unwrap_or_else(|e| {
+            warn!("failed to build MCP HTTP client ({e}); using reqwest defaults");
+            reqwest::Client::new()
+        })
+}
+
+/// Streamable HTTP transport for a remote server over `client` (plain
+/// [`mcp_http_client`], or rmcp's `AuthClient` around it for OAuth servers).
+fn build_http_transport<C: StreamableHttpClient>(
+    client: C,
     config: StreamableHttpClientTransportConfig,
-) -> StreamableHttpClientTransport<reqwest::Client> {
-    // rmcp's default reqwest client: no request timeout (calls are bounded by
-    // the caller), same-origin 307/308 redirects only.
-    StreamableHttpClientTransport::from_config(config)
+) -> StreamableHttpClientTransport<C> {
+    StreamableHttpClientTransport::with_client(client, config)
+}
+
+/// Map an rmcp auth error from building the OAuth client: errors that need a
+/// new sign-in become [`AgenticLoopError::MCPAuthRequired`]; transient ones
+/// (network, store) stay connection errors (and are retried).
+fn oauth_setup_error(e: AuthError) -> AgenticLoopError {
+    match e {
+        AuthError::AuthorizationRequired
+        | AuthError::TokenRefreshRejected(_)
+        | AuthError::AuthorizationServerMismatch { .. }
+        | AuthError::TokenExpired => AgenticLoopError::MCPAuthRequired(e.to_string()),
+        other => AgenticLoopError::MCPConnectionError(format!("OAuth setup failed: {other}")),
+    }
 }
 
 /// Forward the MCP server's stderr lines to the `mcp_stderr` tracing target
@@ -410,7 +471,29 @@ struct Shared {
     /// Present when the server is configured with `serialize_calls`: tool
     /// calls to it then run one at a time.
     call_lock: Option<Arc<tokio::sync::Mutex<()>>>,
+    /// Set when the server rejected our OAuth session mid-session (refresh
+    /// rejected / token revoked): calls then fail fast with
+    /// [`AgenticLoopError::MCPAuthRequired`] while the cached tool list stays
+    /// published. Cleared by a successful (re)connect.
+    auth_expired: Arc<AtomicBool>,
+    /// Registry status-change channel (set when the connection is registered)
+    /// with this server's name, so a mid-session expiry is announced.
+    change_notifier: ChangeNotifier,
 }
+
+/// `(server name, registry change channel)`, set once on registration.
+type ChangeNotifier = Arc<std::sync::OnceLock<(String, tokio::sync::broadcast::Sender<String>)>>;
+
+/// Announce a status change through `notifier`, if registered.
+fn notify_change(notifier: &ChangeNotifier) {
+    if let Some((name, tx)) = notifier.get() {
+        let _ = tx.send(name.clone());
+    }
+}
+
+/// Shared "OAuth session expired" flag of a connection (see
+/// [`MCPConnection::auth_expired_handle`]).
+pub type AuthExpiredFlag = Arc<AtomicBool>;
 
 /// Everything needed to run one tool call, cloned out of an
 /// [`MCPConnection`] under a brief read lock, so the call itself holds no
@@ -423,6 +506,8 @@ pub struct CallHandle {
     config: Arc<MCPServerConfig>,
     generation: u64,
     call_lock: Option<Arc<tokio::sync::Mutex<()>>>,
+    auth_expired: Arc<AtomicBool>,
+    change_notifier: ChangeNotifier,
 }
 
 /// Permission to dispatch one tool call (see [`CallHandle::acquire`]). Holds
@@ -477,6 +562,11 @@ impl CallHandle {
         name: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult> {
+        if self.auth_expired.load(Ordering::Relaxed) {
+            return Err(AgenticLoopError::MCPAuthRequired(
+                "the server's OAuth session expired; reconnect (sign in again) to use its tools".into(),
+            ));
+        }
         let params = CallToolRequestParams::new(name).with_arguments(arguments);
         let result = if self.is_http {
             match tokio::time::timeout(HTTP_REQUEST_TIMEOUT, self.peer.call_tool(params)).await {
@@ -492,6 +582,14 @@ impl CallHandle {
             self.peer.call_tool(params).await
         };
         result.map_err(|e| {
+            if e.is_authorization_required() {
+                if !self.auth_expired.swap(true, Ordering::Relaxed) {
+                    notify_change(&self.change_notifier);
+                }
+                return AgenticLoopError::MCPAuthRequired(
+                    "the server rejected the OAuth session; sign in again".into(),
+                );
+            }
             AgenticLoopError::MCPConnectionError(redact_secrets(
                 &format!("Failed to call tool: {}", error_chain(&e)),
                 &self.config,
@@ -518,6 +616,14 @@ pub struct MCPConnection {
     /// Lifecycle that worked last time (in memory only), tried first on
     /// reconnect to skip the Auto probe.
     lifecycle_hint: Option<Box<ClientLifecycleMode>>,
+    /// OAuth token store; when it holds tokens for this server (or the
+    /// config has `auth`), HTTP requests go through rmcp's `AuthClient`.
+    token_store: Option<FileTokenStore>,
+    /// Raw `WWW-Authenticate` challenge of the last 401/403 (not secret:
+    /// `resource_metadata` URL, `scope`, `error`), for the OAuth flow.
+    auth_challenge: Option<String>,
+    /// Whether the last connect attempt used stored OAuth tokens.
+    used_oauth: bool,
 }
 
 impl Drop for MCPConnection {
@@ -539,6 +645,8 @@ impl MCPConnection {
                 call_lock: config
                     .serialize_calls
                     .then(|| Arc::new(tokio::sync::Mutex::new(()))),
+                auth_expired: Arc::new(AtomicBool::new(false)),
+                change_notifier: Arc::new(std::sync::OnceLock::new()),
             }),
             config: Arc::new(config),
             client: None,
@@ -546,7 +654,39 @@ impl MCPConnection {
             generation: 0,
             child_pgid: None,
             lifecycle_hint: None,
+            token_store: None,
+            auth_challenge: None,
+            used_oauth: false,
         }
+    }
+
+    /// Use `store` for OAuth tokens (remote servers).
+    pub fn with_token_store(mut self, store: Option<FileTokenStore>) -> Self {
+        self.token_store = store;
+        self
+    }
+
+    /// `WWW-Authenticate` challenge of the last authorization failure.
+    pub fn auth_challenge(&self) -> Option<&str> {
+        self.auth_challenge.as_deref()
+    }
+
+    /// Whether the last connect attempt authenticated with stored OAuth
+    /// tokens (an auth failure then means the session expired, rather than
+    /// that the server needs a first sign-in).
+    pub fn used_oauth(&self) -> bool {
+        self.used_oauth
+    }
+
+    /// Announce mid-session status changes (OAuth session expired) on the
+    /// registry's change channel. Set once; later calls are ignored.
+    pub fn set_change_notifier(&self, tx: tokio::sync::broadcast::Sender<String>) {
+        let _ = self.shared.change_notifier.set((self.server_name.clone(), tx));
+    }
+
+    /// Shared flag set when the OAuth session is rejected mid-session.
+    pub fn auth_expired_handle(&self) -> AuthExpiredFlag {
+        self.shared.auth_expired.clone()
     }
 
     /// Connect to the MCP server.
@@ -560,6 +700,7 @@ impl MCPConnection {
             McpTransport::StreamableHttp => self.connect_http().await,
         };
         result.map_err(|e| self.redact_error(e))?;
+        self.shared.auth_expired.store(false, Ordering::Relaxed);
         self.generation += 1;
         info!(server = %self.server_name, "Successfully connected to MCP server");
         Ok(self)
@@ -596,6 +737,8 @@ impl MCPConnection {
             config: self.config.clone(),
             generation: self.generation,
             call_lock: self.shared.call_lock.clone(),
+            auth_expired: self.shared.auth_expired.clone(),
+            change_notifier: self.shared.change_notifier.clone(),
         })
     }
 
@@ -865,22 +1008,109 @@ impl MCPConnection {
             headers = ?header_names,
             "Connecting to remote MCP server (Streamable HTTP)"
         );
+        self.auth_challenge = None;
+        self.used_oauth = false;
 
-        if self.config.auth.is_some() {
-            return Err(AgenticLoopError::MCPConnectionError(
-                "OAuth not yet supported".into(),
+        let account = match &self.token_store {
+            Some(store) => store
+                .account(&self.server_name, None)
+                .await
+                .map_err(|e| AgenticLoopError::MCPConnectionError(format!("OAuth token store: {e}")))?
+                .filter(|rec| rec.has_tokens()),
+            None => None,
+        };
+        let transport_config = self.http_transport_config()?;
+        match account {
+            Some(account) => {
+                self.used_oauth = true;
+                let client = self.oauth_client(account).await?;
+                self.serve_http(client, transport_config).await
+            }
+            None if self.config.auth.is_some() => Err(AgenticLoopError::MCPAuthRequired(
+                "sign-in required: no OAuth token stored for this server".into(),
+            )),
+            None => self.serve_http(mcp_http_client(), transport_config).await,
+        }
+    }
+
+    /// rmcp `AuthClient` for a server with stored tokens: discovery (PRM /
+    /// AS metadata, so the RFC 8707 `resource` matches the sign-in), then the
+    /// client registration the tokens were issued to (with its secret, if
+    /// any). Bearer tokens are then attached per request, refreshed when
+    /// (nearly) expired, and a 401 is retried once after a refresh (rmcp
+    /// `transport/common/auth/streamable_http_client.rs`).
+    async fn oauth_client(
+        &self,
+        account: crate::mcp_oauth::store::AccountRecord,
+    ) -> Result<AuthClient<reqwest::Client>> {
+        let Some(store) = self.token_store.clone() else {
+            return Err(AgenticLoopError::MCPConnectionError("no OAuth token store".into()));
+        };
+        let url = self.config.url.clone().unwrap_or_default();
+        let Some(creds) = account.credentials.clone() else {
+            return Err(AgenticLoopError::MCPAuthRequired("no OAuth token stored".into()));
+        };
+        let mut manager = AuthorizationManager::new(url.as_str()).await.map_err(oauth_setup_error)?;
+        manager.set_credential_store(store.credential_store(&self.server_name, creds.issuer.clone()));
+        let resolution = manager.resolve_metadata().await.map_err(oauth_setup_error)?;
+        let server_id = resolution
+            .metadata
+            .issuer
+            .clone()
+            .unwrap_or_else(|| resolution.metadata.token_endpoint.clone());
+        if creds.issuer.as_deref() != Some(server_id.as_str()) {
+            // Tokens were minted by another authorization server.
+            return Err(AgenticLoopError::MCPAuthRequired(
+                "the server now uses a different authorization server; sign in again".into(),
             ));
         }
+        let registration = account.registration_for_client(&creds.client_id);
+        let mut metadata = resolution.metadata;
+        // Refresh with the token-endpoint auth method agreed at registration.
+        crate::mcp_oauth::flow::pin_token_endpoint_auth_method(
+            &mut metadata,
+            registration.and_then(|r| r.token_endpoint_auth_method.as_deref()),
+        );
+        manager.set_metadata(metadata);
+        let secret = match registration {
+            Some(r) => crate::mcp_oauth::flow::client_secret_for(r, &self.config),
+            None => self
+                .config
+                .auth
+                .as_ref()
+                .filter(|a| a.client_id.as_deref() == Some(creds.client_id.as_str()))
+                .and_then(|a| a.client_secret.clone()),
+        };
+        let redirect = registration
+            .and_then(|r| r.redirect_uris.first().cloned())
+            .unwrap_or_else(|| url.clone());
+        let mut client_config = OAuthClientConfig::new(creds.client_id.clone(), redirect);
+        if let Some(secret) = secret {
+            client_config = client_config.with_client_secret(secret);
+        }
+        manager.configure_client(client_config).map_err(oauth_setup_error)?;
+        Ok(AuthClient::new(mcp_http_client(), manager))
+    }
 
-        let transport_config = self.http_transport_config()?;
+    /// Run the MCP handshake over `client` (remembered lifecycle first,
+    /// then Auto negotiation).
+    async fn serve_http<C: StreamableHttpClient + Sync>(
+        &mut self,
+        client: C,
+        transport_config: StreamableHttpClientTransportConfig,
+    ) -> Result<()> {
         if let Some(mode) = self.lifecycle_hint.take() {
-            let transport = build_http_transport(transport_config.clone());
+            let transport = build_http_transport(client.clone(), transport_config.clone());
             let attempt = LunaClientHandler.serve_with_lifecycle(transport, (*mode).clone());
             match tokio::time::timeout(HINT_ATTEMPT_TIMEOUT, attempt).await {
                 Ok(Ok(client)) => {
                     self.lifecycle_hint = Some(mode);
                     self.client = Some(client);
                     return Ok(());
+                }
+                Ok(Err(e)) if e.is_authorization_required() => {
+                    self.auth_challenge = e.auth_challenge().map(str::to_string);
+                    return Err(AgenticLoopError::MCPAuthRequired(init_error_message(&e)));
                 }
                 Ok(Err(e)) => warn!(
                     server = %self.server_name,
@@ -895,25 +1125,28 @@ impl MCPConnection {
             }
         }
 
-        let transport = build_http_transport(transport_config);
-        let client = LunaClientHandler
+        let transport = build_http_transport(client, transport_config);
+        let client = match LunaClientHandler
             .serve_with_lifecycle(transport, lifecycle_mode())
             .await
-            .map_err(|e| {
-                // Keep "authorization required" typed (for a later OAuth flow)
-                // instead of flattening it into a generic connection error.
-                if e.is_authorization_required() {
-                    AgenticLoopError::MCPAuthRequired(match e.auth_challenge() {
-                        Some(challenge) => format!("WWW-Authenticate: {}", challenge),
-                        None => init_error_message(&e),
-                    })
-                } else {
-                    AgenticLoopError::MCPConnectionError(format!(
-                        "Failed to connect to remote MCP server: {}",
-                        init_error_message(&e)
-                    ))
-                }
-            })?;
+        {
+            Ok(client) => client,
+            Err(e) if e.is_authorization_required() => {
+                // Keep "authorization required" typed (drives NeedsAuth /
+                // AuthExpired) and remember the challenge for the OAuth flow.
+                self.auth_challenge = e.auth_challenge().map(str::to_string);
+                return Err(AgenticLoopError::MCPAuthRequired(match e.auth_challenge() {
+                    Some(challenge) => format!("WWW-Authenticate: {}", challenge),
+                    None => init_error_message(&e),
+                }));
+            }
+            Err(e) => {
+                return Err(AgenticLoopError::MCPConnectionError(format!(
+                    "Failed to connect to remote MCP server: {}",
+                    init_error_message(&e)
+                )));
+            }
+        };
 
         self.lifecycle_hint = negotiated_mode(&client).map(Box::new);
         self.client = Some(client);
@@ -1039,6 +1272,13 @@ impl MCPConnection {
                 self.set_tools(tools);
                 Ok(self)
             }
+            Err(e) if e.is_authorization_required() => {
+                self.auth_challenge = e.auth_challenge().map(str::to_string);
+                if self.used_oauth && !self.shared.auth_expired.swap(true, Ordering::Relaxed) {
+                    notify_change(&self.shared.change_notifier);
+                }
+                Err(AgenticLoopError::MCPAuthRequired("tools/list: authorization required".into()))
+            }
             Err(e) => {
                 let msg = redact_secrets(
                     &format!("Failed to get tools list: {}", error_chain(&e)),
@@ -1136,14 +1376,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_http_with_auth_reports_oauth_unsupported() {
+    async fn test_http_with_auth_and_no_token_needs_sign_in() {
+        // OAuth configured but nothing stored: no network, typed auth error.
         let mut conn = MCPConnection::new("oauth".into(), MCPServerConfig {
             url: Some("https://example.invalid/mcp".into()),
             auth: Some(crate::mcp_config::model::McpAuthSettings::default()),
             ..Default::default()
         });
-        let err = conn.connect().await.err().expect("must fail").to_string();
-        assert!(err.contains("OAuth not yet supported"), "{err}");
+        let err = conn.connect().await.err().expect("must fail");
+        assert!(matches!(err, AgenticLoopError::MCPAuthRequired(_)), "{err}");
+        assert!(err.to_string().contains("sign-in required"), "{err}");
     }
 
     // ---- Tester-added (PR1 verification) ----

@@ -204,6 +204,13 @@ api_key = "change-me-openssl-rand-hex-32-please-change-me"  # >= 32 chars, requi
 # stream_timeout_secs = 600
 # tool_call_timeout_secs = 240
 
+# ── OAuth sign-in for remote MCP servers ──
+# Tokens are stored in <data_dir>/cosmic_llm/mcp_tokens.json (mode 0600).
+[mcp_oauth]
+loopback_port = 33418        # desktop redirect http://127.0.0.1:<port>/callback (keep stable)
+flow_ttl_secs = 600          # a started sign-in expires after this
+public_base_url = ""         # reserved: server-owned callback for headless setups
+
 # ── Workspace file references (@file: / @folder:) ──
 # Expand typed references like `@file:src/main.rs:1-40` or `@folder:docs` inline.
 # Resolved within `root` (default: HOME); symlink escapes are rejected and

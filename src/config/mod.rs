@@ -304,6 +304,11 @@ pub struct McpAuthSettings {
     pub scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_metadata_url: Option<String>,
+    /// Extra redirect URIs registered with the provider for a pre-registered
+    /// `client_id` (e.g. `luna://oauth/callback` to sign in from the mobile
+    /// app). The desktop loopback URI is always allowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_uris: Vec<String>,
 }
 
 /// Sorted keys of a map; used by the redacting `Debug` impls so values
@@ -351,6 +356,7 @@ impl std::fmt::Debug for McpAuthSettings {
             .field("client_secret", &self.client_secret.as_ref().map(|_| "***"))
             .field("scope", &self.scope)
             .field("client_metadata_url", &self.client_metadata_url)
+            .field("redirect_uris", &self.redirect_uris)
             .finish()
     }
 }
@@ -854,6 +860,41 @@ pub struct VisionConfig {
     pub system_prompt: String,
 }
 
+/// `[mcp_oauth]`: OAuth sign-in for remote MCP servers.
+#[derive(Debug, Deserialize, Clone, Serialize, PartialEq)]
+pub struct McpOAuthConfig {
+    /// Fixed port of the desktop loopback redirect
+    /// (`http://127.0.0.1:{loopback_port}/callback`), so the dynamically
+    /// registered `redirect_uri` stays stable across sign-ins.
+    #[serde(default = "default_mcp_oauth_loopback_port")]
+    pub loopback_port: u16,
+    /// How long a started sign-in may take before its state expires.
+    #[serde(default = "default_mcp_oauth_flow_ttl_secs")]
+    pub flow_ttl_secs: u64,
+    /// Public base URL of this server for a server-owned OAuth callback
+    /// (headless setups). Empty = disabled. Not used yet.
+    #[serde(default)]
+    pub public_base_url: String,
+}
+
+fn default_mcp_oauth_loopback_port() -> u16 {
+    33418
+}
+
+fn default_mcp_oauth_flow_ttl_secs() -> u64 {
+    600
+}
+
+impl Default for McpOAuthConfig {
+    fn default() -> Self {
+        Self {
+            loopback_port: default_mcp_oauth_loopback_port(),
+            flow_ttl_secs: default_mcp_oauth_flow_ttl_secs(),
+            public_base_url: String::new(),
+        }
+    }
+}
+
 impl Default for VisionConfig {
     fn default() -> Self {
         Self {
@@ -1105,6 +1146,8 @@ pub struct AppConfig {
     pub vision: VisionConfig,
     #[serde(default)]
     pub agentic: AgenticConfig,
+    #[serde(default)]
+    pub mcp_oauth: McpOAuthConfig,
 }
 
 impl Default for AppConfig {
@@ -1153,6 +1196,7 @@ impl Default for AppConfig {
             files: FilesConfig::default(),
             vision: VisionConfig::default(),
             agentic: AgenticConfig::default(),
+            mcp_oauth: McpOAuthConfig::default(),
         }
     }
 }
@@ -1268,6 +1312,12 @@ impl MCPConfig {
             .unwrap_or_else(|| PathBuf::from("."))
             .join("cosmic_llm")
             .join("mcp_config.json")
+    }
+
+    /// Path of the OAuth token store for remote MCP servers (next to
+    /// `mcp_config.json`; mode 0600).
+    pub fn mcp_tokens_path() -> PathBuf {
+        Self::mcp_config_path().with_file_name("mcp_tokens.json")
     }
 
     /// Expand environment variables in format ${env:VAR_NAME}

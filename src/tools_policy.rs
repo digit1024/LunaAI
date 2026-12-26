@@ -76,9 +76,12 @@ async fn compute_policy_result(
     };
 
     // Tool snapshots only: nothing here waits on a connection lock, so the
-    // registry read guard is held for map lookups alone. Consequence: a
-    // server that is mid-restart (empty snapshot) or currently failed
-    // contributes no tools, and the resulting allow-set (snapshotted into a
+    // registry read guard is held for map lookups alone. A server that is
+    // mid-restart keeps its last-known snapshot, so its tools stay allowed;
+    // a server whose OAuth session expired (`auth_expired`) also keeps its
+    // cached snapshot (calls then fail with "authorization required"). Only
+    // servers that are not connected (failed, needs_auth, disabled)
+    // contribute no tools, and the resulting allow-set (snapshotted into a
     // session / run) keeps excluding them until it is recomputed (profile
     // change, new run / worker).
     let mut mcp_tool_names = Vec::new();

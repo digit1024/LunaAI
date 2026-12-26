@@ -61,6 +61,11 @@ pub struct McpAuthSettings {
     pub scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_metadata_url: Option<String>,
+    /// Extra redirect URIs registered with the provider for a pre-registered
+    /// `client_id` (e.g. `luna://oauth/callback` to sign in from the mobile
+    /// app). The desktop loopback URI is always allowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_uris: Vec<String>,
 }
 
 /// Sorted keys of a map; used by the redacting `Debug` impls so values
@@ -99,6 +104,7 @@ impl std::fmt::Debug for McpAuthSettings {
             .field("client_secret", &self.client_secret.as_ref().map(|_| "***"))
             .field("scope", &self.scope)
             .field("client_metadata_url", &self.client_metadata_url)
+            .field("redirect_uris", &self.redirect_uris)
             .finish()
     }
 }

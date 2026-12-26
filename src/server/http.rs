@@ -44,68 +44,13 @@ pub struct RemoveFileResponse {
     success: bool,
 }
 
-/// MCP server status, flattened into `MCPServerInfo` as `"status": "..."`.
-/// snake_case so future states serialize as e.g. `"needs_auth"`.
-#[derive(Debug, Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum MCPServerStatus {
-    Connected,
-    Failed { error: String },
-    Disabled,
-}
-
-#[derive(Debug, Serialize)]
-pub struct MCPServerInfo {
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
-    /// `"stdio"` | `"http"`
-    pub transport: &'static str,
-    /// `"none"` | `"headers"` | `"oauth"` (header values are never returned)
-    pub auth: &'static str,
-    /// Remote endpoint (http transport only), redacted: no userinfo, query or
-    /// fragment, token-like path segments masked.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    pub tool_count: u32,
-    pub tools: Vec<String>,
-    #[serde(flatten)]
-    pub status: MCPServerStatus,
-}
-
-/// Transport / auth / url view of a server config for the status DTO.
-/// Never includes header values or secrets.
-fn mcp_server_descriptor(
-    cfg: Option<&agentic_loop::mcp_config::model::MCPServerConfig>,
-) -> (&'static str, &'static str, Option<String>, Option<String>) {
-    use agentic_loop::mcp_config::model::McpTransport;
-    let Some(cfg) = cfg else {
-        return ("stdio", "none", None, None);
-    };
-    let is_http = matches!(cfg.transport(), Ok(McpTransport::StreamableHttp));
-    let auth = if cfg.auth.is_some() {
-        "oauth"
-    } else if !cfg.headers.is_empty() {
-        "headers"
-    } else {
-        "none"
-    };
-    if is_http {
-        // Remote URLs may embed credentials (query keys, token path segments).
-        let url = cfg
-            .url
-            .as_deref()
-            .map(agentic_loop::mcp_config::redact::redact_url);
-        ("http", auth, url, cfg.display_name.clone())
-    } else {
-        ("stdio", "none", None, cfg.display_name.clone())
-    }
-}
-
-#[derive(Debug, Serialize)]
-pub struct ListMCPServersResponse {
-    pub servers: Vec<MCPServerInfo>,
-}
+// The MCP server status DTO lives in `dto` (shared with the WebSocket event);
+// the list builder and the OAuth endpoints in `mcp_api`.
+#[cfg(test)]
+use super::dto::{MCPServerInfo, MCPServerStatus};
+#[cfg(test)]
+use super::mcp_api::mcp_server_descriptor;
+use super::mcp_api::list_mcp_servers_handler;
 
 fn extract_api_key(headers: &HeaderMap) -> Option<String> {
     if let Some(value) = headers.get("x-api-key") {
@@ -504,73 +449,6 @@ pub async fn remove_file_handler(
     Ok(Json(RemoveFileResponse { success: removed }))
 }
 
-pub async fn list_mcp_servers_handler(
-    State(ctx): State<Arc<ServerContext>>,
-) -> Result<Json<ListMCPServersResponse>, StatusCode> {
-    let registry = ctx.mcp_registry.read().await;
-    let servers_with_status = registry
-        .get_all_server_names_and_statuses()
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    // Tool names for connected servers, from the tool snapshots (never waits
-    // for a connection that is busy restarting).
-    let tool_names_map: std::collections::HashMap<String, Vec<String>> = registry
-        .tools_by_server()
-        .into_iter()
-        .map(|(server_name, tools)| {
-            (server_name, tools.iter().map(|tool| tool.name.to_string()).collect())
-        })
-        .collect();
-    let descriptors: std::collections::HashMap<String, _> = servers_with_status
-        .iter()
-        .map(|s| {
-            (
-                s.server_name.clone(),
-                mcp_server_descriptor(registry.server_config(&s.server_name)),
-            )
-        })
-        .collect();
-    drop(registry); // Release the read lock
-
-    use agentic_loop::mcp_servers_registry::model::ServerStatus;
-    let mut servers: Vec<MCPServerInfo> = servers_with_status
-        .into_iter()
-        .map(|server| {
-            let tools = match &server.server_status {
-                ServerStatus::Connected => tool_names_map
-                    .get(&server.server_name)
-                    .cloned()
-                    .unwrap_or_default(),
-                ServerStatus::Failed(_) | ServerStatus::Disabled => Vec::new(),
-            };
-            let tool_count = tools.len() as u32;
-            let (transport, auth, url, display_name) = descriptors
-                .get(&server.server_name)
-                .cloned()
-                .unwrap_or(("stdio", "none", None, None));
-
-            MCPServerInfo {
-                name: server.server_name,
-                display_name,
-                transport,
-                auth,
-                url,
-                tool_count,
-                tools,
-                status: match server.server_status {
-                    ServerStatus::Connected => MCPServerStatus::Connected,
-                    ServerStatus::Failed(error) => MCPServerStatus::Failed { error },
-                    ServerStatus::Disabled => MCPServerStatus::Disabled,
-                },
-            }
-        })
-        .collect();
-    servers.sort_by(|a, b| a.name.cmp(&b.name));
-
-    Ok(Json(ListMCPServersResponse { servers }))
-}
-
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     State(ctx): State<Arc<ServerContext>>,
@@ -664,6 +542,12 @@ pub fn create_http_router(ctx: Arc<ServerContext>) -> Router {
         .route("/api/attach-file/{file_id}", delete(remove_file_handler))
         .route("/api/attachment/{uid}", get(attachment_file_handler))
         .route("/api/mcp-servers", get(list_mcp_servers_handler))
+        // Remote MCP OAuth (the client relays the authorization callback).
+        .route("/api/mcp-servers/oauth/complete", post(super::mcp_api::oauth_complete_handler))
+        .route("/api/mcp-servers/{name}/oauth/start", post(super::mcp_api::oauth_start_handler))
+        .route("/api/mcp-servers/{name}/oauth/cancel", post(super::mcp_api::oauth_cancel_handler))
+        .route("/api/mcp-servers/{name}/oauth/disconnect", post(super::mcp_api::oauth_disconnect_handler))
+        .route("/api/mcp-servers/{name}/restart", post(super::mcp_api::restart_handler))
         .route_layer(auth_layer.clone())
         .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES));
 
@@ -709,6 +593,9 @@ mod tests {
             url: None,
             tool_count: 0,
             tools: vec![],
+            account_label: None,
+            scopes: vec![],
+            expires_at: None,
             status: MCPServerStatus::Failed { error: "boom".into() },
         };
         let v = serde_json::to_value(&failed).unwrap();
@@ -742,6 +629,9 @@ mod tests {
             url,
             tool_count: 1,
             tools: vec!["t".into()],
+            account_label: None,
+            scopes: vec![],
+            expires_at: None,
             status: MCPServerStatus::Connected,
         };
         let json = serde_json::to_string(&info).unwrap();
@@ -889,6 +779,7 @@ mod tests {
         // Unlink now; the open connection keeps working and nothing lingers.
         let _ = std::fs::remove_file(&db_path);
         let storage = Arc::new(storage);
+        let mcp_registry = Arc::new(RwLock::new(MCPServerRegistry::new()));
 
         Arc::new(ServerContext {
             config: config.clone(),
@@ -900,7 +791,14 @@ mod tests {
             )),
             prompt_manager: PromptManager { system_prompt: None },
             storage: storage.clone(),
-            mcp_registry: Arc::new(RwLock::new(MCPServerRegistry::new())),
+            mcp_registry: mcp_registry.clone(),
+            mcp_oauth: Arc::new(agentic_loop::mcp_oauth::McpOAuthService::new(
+                mcp_registry,
+                agentic_loop::mcp_oauth::store::FileTokenStore::new(
+                    std::env::temp_dir().join(format!("luna_http_test_tokens_{}.json", Uuid::new_v4())),
+                ),
+                Default::default(),
+            )),
             subscriptions: Arc::new(
                 crate::server::conversation_subscriptions::ConversationSubscriptions::new(),
             ),
@@ -1276,10 +1174,11 @@ mod tests {
         assert_eq!(rh["url"], "http://127.0.0.1:1/mcp");
         assert_eq!(rh["display_name"], "Remote");
 
+        // OAuth configured, no stored token: needs a sign-in (no error text).
         let ro = get("remote_oauth");
-        assert_eq!(ro["status"], "failed");
+        assert_eq!(ro["status"], "needs_auth", "{ro}");
         assert_eq!(ro["auth"], "oauth");
-        assert!(ro["error"].as_str().unwrap().contains("OAuth not yet supported"), "{ro}");
+        assert!(ro.get("error").is_none(), "{ro}");
 
         let bs = get("bad_stdio");
         assert_eq!(bs["status"], "failed");

@@ -18,7 +18,8 @@ use std::{
 };
 
 use crate::mcp::{CallToolResult, Tool};
-use crate::mcp_connection::ToolsSnapshot;
+use crate::mcp_connection::{AuthExpiredFlag, ToolsSnapshot};
+use crate::mcp_oauth::store::FileTokenStore;
 use tokio::sync::RwLock;
 use tracing::{error, warn};
 
@@ -26,18 +27,24 @@ use crate::{
     error::{AgenticLoopError, Result},
     mcp_config::model::MCPServerConfig,
     mcp_connection::MCPConnection,
-    mcp_servers_registry::model::{ServerStatus, ServerWithStatus},
+    mcp_servers_registry::model::{AuthState, ServerStatus, ServerWithStatus},
 };
 pub mod model;
 
 enum ServerInitResult {
     Connected {
         name: String,
-        connection: MCPConnection,
+        // Boxed: a connection is much larger than the other variants.
+        connection: Box<MCPConnection>,
     },
     Failed {
         name: String,
         error: String,
+    },
+    /// The server requires an OAuth sign-in (or its tokens were rejected).
+    NeedsAuth {
+        name: String,
+        state: AuthState,
     },
 }
 
@@ -48,11 +55,17 @@ enum ServerInitResult {
 pub enum ServerProbe {
     Connected {
         name: String,
-        connection: MCPConnection,
+        // Boxed: a connection is much larger than the other variants.
+        connection: Box<MCPConnection>,
     },
     Failed {
         name: String,
         error: String,
+    },
+    /// Turned out to need an OAuth sign-in.
+    NeedsAuth {
+        name: String,
+        state: AuthState,
     },
 }
 
@@ -95,8 +108,8 @@ async fn disconnect_all_bounded(conns: Vec<Arc<RwLock<MCPConnection>>>) {
     futures::future::join_all(conns.into_iter().map(disconnect_shared_bounded)).await;
 }
 
-async fn init_server(name: String, config: MCPServerConfig) -> ServerInitResult {
-    let mut conn = MCPConnection::new(name.clone(), config);
+async fn init_server(name: String, config: MCPServerConfig, store: Option<FileTokenStore>) -> ServerInitResult {
+    let mut conn = MCPConnection::new(name.clone(), config).with_token_store(store);
     // Bounded per transport (HTTP_INIT_TIMEOUT / STDIO_INIT_TIMEOUT); a
     // timed-out stdio server's process group is killed.
     let result = conn.connect_and_list().await;
@@ -104,8 +117,19 @@ async fn init_server(name: String, config: MCPServerConfig) -> ServerInitResult 
     match result {
         Ok(()) => ServerInitResult::Connected {
             name,
-            connection: conn,
+            connection: Box::new(conn),
         },
+        Err(AgenticLoopError::MCPAuthRequired(msg)) => {
+            let challenge = conn.auth_challenge().map(str::to_string);
+            let state = if conn.used_oauth() {
+                AuthState::AuthExpired { challenge }
+            } else {
+                AuthState::NeedsAuth { challenge }
+            };
+            tracing::info!(server = %name, reason = %conn.redact_message(&msg), ?state, "MCP server requires OAuth sign-in");
+            disconnect_bounded(&mut conn).await;
+            ServerInitResult::NeedsAuth { name, state }
+        }
         Err(e) => {
             // Belt and braces: errors are already redacted at the source.
             let error = conn.redact_message(&e.to_string());
@@ -144,7 +168,28 @@ pub struct MCPServerRegistry {
     /// used by status views (transport, url, display name). Never expose
     /// header values or secrets from it.
     pub server_configs: HashMap<String, MCPServerConfig>,
+    /// OAuth state of servers that need a sign-in, have an expired session,
+    /// or are mid sign-in. A server here is not "failed" and is not retried
+    /// in the background. `Authorizing` may coexist with a (session-expired)
+    /// connection in `servers`.
+    pub auth_states: HashMap<String, AuthState>,
+    /// Servers known to use OAuth (configured `auth`, stored tokens, or a
+    /// 401 challenge seen), for status views.
+    pub oauth_servers: HashSet<String>,
+    /// "Session expired" flags of connected servers (set mid-session when
+    /// the server rejects the OAuth session).
+    auth_flags: BTreeMap<String, AuthExpiredFlag>,
+    /// OAuth token store passed to new connections (set by the host app).
+    token_store: Option<FileTokenStore>,
+    /// Status-change notifications (server name). Sent on every status
+    /// mutation (may repeat; receivers re-read the status). See
+    /// [`subscribe_changes`](Self::subscribe_changes).
+    changes: tokio::sync::broadcast::Sender<String>,
 }
+
+/// Buffered status-change notifications per subscriber; a subscriber that
+/// falls further behind gets `Lagged` and should resync everything.
+const CHANGE_CHANNEL_CAP: usize = 256;
 
 impl Default for MCPServerRegistry {
     fn default() -> Self {
@@ -162,7 +207,108 @@ impl MCPServerRegistry {
             failed_servers: HashMap::new(),
             disabled_servers: HashSet::new(),
             server_configs: HashMap::new(),
+            auth_states: HashMap::new(),
+            oauth_servers: HashSet::new(),
+            auth_flags: BTreeMap::new(),
+            token_store: None,
+            changes: tokio::sync::broadcast::channel(CHANGE_CHANNEL_CAP).0,
         }
+    }
+
+    /// Subscribe to status changes: each message is a server name whose
+    /// status (connected / failed / needs_auth / authorizing / auth_expired
+    /// / disabled / removed) or tool list may have changed. Read the current
+    /// state from the registry on receipt. A `Lagged` error means messages
+    /// were dropped: resync all servers.
+    pub fn subscribe_changes(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.changes.subscribe()
+    }
+
+    /// Announce that `server_name`'s status may have changed.
+    pub fn notify_changed(&self, server_name: &str) {
+        // No subscribers is fine.
+        let _ = self.changes.send(server_name.to_string());
+    }
+
+    /// Clear the OAuth state of `server_name` (e.g. a connected server whose
+    /// sign-in was cancelled).
+    pub fn clear_auth_state(&mut self, server_name: &str) {
+        if self.auth_states.remove(server_name).is_some() {
+            self.notify_changed(server_name);
+        }
+    }
+
+    /// Record `server_name` as failed (only if it has no connection).
+    pub fn set_failed(&mut self, server_name: &str, error: String) {
+        self.auth_states.remove(server_name);
+        if !self.servers.contains_key(server_name) {
+            self.failed_servers.insert(server_name.to_string(), error);
+        }
+        self.notify_changed(server_name);
+    }
+
+    /// Use `store` for OAuth tokens of remote servers (connections created
+    /// from now on).
+    pub fn set_token_store(&mut self, store: FileTokenStore) {
+        self.token_store = Some(store);
+    }
+
+    /// The OAuth token store, if configured.
+    pub fn token_store(&self) -> Option<FileTokenStore> {
+        self.token_store.clone()
+    }
+
+    /// OAuth state of `server_name`, if it needs or is doing a sign-in (a
+    /// connected server whose session was rejected mid-session reports
+    /// `AuthExpired`).
+    pub fn auth_state(&self, server_name: &str) -> Option<AuthState> {
+        if let Some(state) = self.auth_states.get(server_name) {
+            return Some(state.clone());
+        }
+        self.auth_flags
+            .get(server_name)
+            .filter(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+            .map(|_| AuthState::AuthExpired { challenge: None })
+    }
+
+    /// Set the OAuth state of a configured server (e.g. `Authorizing` when a
+    /// sign-in starts, `NeedsAuth` when it is cancelled). Also drops it from
+    /// `failed_servers`.
+    pub fn set_auth_state(&mut self, server_name: &str, state: AuthState) {
+        self.failed_servers.remove(server_name);
+        self.oauth_servers.insert(server_name.to_string());
+        self.auth_states.insert(server_name.to_string(), state);
+        self.notify_changed(server_name);
+    }
+
+    /// Whether `server_name` uses (or turned out to need) OAuth.
+    pub fn uses_oauth(&self, server_name: &str) -> bool {
+        self.oauth_servers.contains(server_name)
+            || self
+                .server_configs
+                .get(server_name)
+                .is_some_and(|c| c.auth.is_some())
+    }
+
+    /// Register a freshly (re)authorized connection: replaces any previous
+    /// connection and clears failed / auth state. Returns the replaced
+    /// connection (shut it down outside the registry lock).
+    pub fn commit_authorized(&mut self, name: &str, connection: MCPConnection) -> Option<Arc<RwLock<MCPConnection>>> {
+        let old = self.remove_connection(name);
+        self.failed_servers.remove(name);
+        self.auth_states.remove(name);
+        self.oauth_servers.insert(name.to_string());
+        self.insert_connection(name.to_string(), connection);
+        self.warn_duplicate_tools();
+        old
+    }
+
+    /// Sign the server out: drop its connection (returned; shut it down
+    /// outside the registry lock) and mark it `NeedsAuth`.
+    pub fn mark_needs_auth(&mut self, name: &str) -> Option<Arc<RwLock<MCPConnection>>> {
+        let old = self.remove_connection(name);
+        self.set_auth_state(name, AuthState::NeedsAuth { challenge: None });
+        old
     }
 
     /// Initialize the MCP server registry from a configuration.
@@ -187,13 +333,17 @@ impl MCPServerRegistry {
             .chain(self.server_configs.keys())
             .cloned()
             .collect();
+        let mut touched: Vec<String> = Vec::new();
         for stale in known.iter().filter(|n| !config.servers.contains_key(*n)) {
+            touched.push(stale.clone());
             if let Some(conn) = self.remove_connection(stale) {
                 to_disconnect.push(conn);
             }
             self.failed_servers.remove(stale);
             self.disabled_servers.remove(stale);
             self.server_configs.remove(stale);
+            self.auth_states.remove(stale);
+            self.oauth_servers.remove(stale);
         }
 
         for (server_name, server_config) in config.servers.iter() {
@@ -203,6 +353,16 @@ impl MCPServerRegistry {
                 .insert(server_name.clone(), server_config.clone());
             self.failed_servers.remove(server_name);
             self.disabled_servers.remove(server_name);
+            if server_config.auth.is_some() {
+                self.oauth_servers.insert(server_name.clone());
+            }
+            if server_config.disabled || changed || !self.servers.contains_key(server_name) {
+                // Re-derived below (connect / NeedsAuth); a running sign-in
+                // keeps its Authorizing state.
+                if self.auth_states.get(server_name) != Some(&AuthState::Authorizing) || server_config.disabled {
+                    self.auth_states.remove(server_name);
+                }
+            }
             if (server_config.disabled || changed)
                 && let Some(conn) = self.remove_connection(server_name)
             {
@@ -219,22 +379,30 @@ impl MCPServerRegistry {
             .iter()
             .filter(|(_, server_config)| !server_config.disabled)
             .filter(|(server_name, _)| !self.servers.contains_key(*server_name))
+            .filter(|(server_name, _)| self.auth_states.get(*server_name) != Some(&AuthState::Authorizing))
             .map(|(server_name, server_config)| {
-                init_server(server_name.clone(), server_config.clone())
+                init_server(server_name.clone(), server_config.clone(), self.token_store.clone())
             });
         let results = futures::future::join_all(init_futures).await;
 
         for result in results {
             match result {
                 ServerInitResult::Connected { name, connection } => {
-                    self.insert_connection(name, connection);
+                    self.insert_connection(name, *connection);
                 }
                 ServerInitResult::Failed { name, error } => {
                     self.failed_servers.insert(name, error);
                 }
+                ServerInitResult::NeedsAuth { name, state } => {
+                    self.set_auth_state(&name, state);
+                }
             }
         }
         self.warn_duplicate_tools();
+        touched.extend(config.servers.keys().cloned());
+        for name in &touched {
+            self.notify_changed(name);
+        }
         Ok(self)
     }
 
@@ -242,8 +410,14 @@ impl MCPServerRegistry {
     /// previous connection under that name. Returns the shared handle.
     pub fn insert_connection(&mut self, name: String, connection: MCPConnection) -> Arc<RwLock<MCPConnection>> {
         self.tool_snapshots.insert(name.clone(), connection.tools_handle());
+        self.auth_flags.insert(name.clone(), connection.auth_expired_handle());
+        if connection.used_oauth() {
+            self.oauth_servers.insert(name.clone());
+        }
+        connection.set_change_notifier(self.changes.clone());
         let conn = Arc::new(RwLock::new(connection));
-        self.servers.insert(name, conn.clone());
+        self.servers.insert(name.clone(), conn.clone());
+        self.notify_changed(&name);
         conn
     }
 
@@ -251,7 +425,12 @@ impl MCPServerRegistry {
     /// alive until they finish, then `Drop` kills its process group).
     pub fn remove_connection(&mut self, name: &str) -> Option<Arc<RwLock<MCPConnection>>> {
         self.tool_snapshots.remove(name);
-        self.servers.remove(name)
+        self.auth_flags.remove(name);
+        let removed = self.servers.remove(name);
+        if removed.is_some() {
+            self.notify_changed(name);
+        }
+        removed
     }
 
     /// Shared handle of a connected server (clone it, drop the registry
@@ -308,8 +487,9 @@ impl MCPServerRegistry {
 
     /// Servers recorded as failed during initialization that still have a
     /// matching entry in `config`, so they can be retried. Entries that can
-    /// never succeed by retrying (disabled, invalid transport, OAuth not yet
-    /// supported) are skipped. Returns `(server_name, server_config)` pairs.
+    /// never succeed by retrying (disabled, invalid transport) are skipped;
+    /// servers waiting for an OAuth sign-in (`auth_states`) are never in
+    /// `failed_servers`. Returns `(server_name, server_config)` pairs.
     pub fn retryable_failed(
         &self,
         config: &crate::mcp_config::MCPConfig,
@@ -317,7 +497,7 @@ impl MCPServerRegistry {
         self.failed_servers
             .keys()
             .filter_map(|name| config.servers.get(name).cloned().map(|cfg| (name.clone(), cfg)))
-            .filter(|(_, cfg)| !cfg.disabled && cfg.transport().is_ok() && cfg.auth.is_none())
+            .filter(|(name, cfg)| !cfg.disabled && cfg.transport().is_ok() && !self.auth_states.contains_key(name))
             .collect()
     }
 
@@ -326,9 +506,20 @@ impl MCPServerRegistry {
     /// readers (tool calls, status endpoint) while holding the registry lock.
     /// Pair the result with [`commit_probe_results`] under a short write lock.
     pub async fn probe_servers(entries: Vec<(String, MCPServerConfig)>) -> Vec<ServerProbe> {
-        let results =
-            futures::future::join_all(entries.into_iter().map(|(name, cfg)| init_server(name, cfg)))
-                .await;
+        Self::probe_servers_with_store(entries, None).await
+    }
+
+    /// [`probe_servers`](Self::probe_servers) with the OAuth token store
+    /// (see [`token_store`](Self::token_store)), so servers with stored
+    /// tokens connect authenticated.
+    pub async fn probe_servers_with_store(
+        entries: Vec<(String, MCPServerConfig)>,
+        store: Option<FileTokenStore>,
+    ) -> Vec<ServerProbe> {
+        let results = futures::future::join_all(
+            entries.into_iter().map(|(name, cfg)| init_server(name, cfg, store.clone())),
+        )
+        .await;
         results
             .into_iter()
             .map(|r| match r {
@@ -336,6 +527,7 @@ impl MCPServerRegistry {
                     ServerProbe::Connected { name, connection }
                 }
                 ServerInitResult::Failed { name, error } => ServerProbe::Failed { name, error },
+                ServerInitResult::NeedsAuth { name, state } => ServerProbe::NeedsAuth { name, state },
             })
             .collect()
     }
@@ -349,14 +541,24 @@ impl MCPServerRegistry {
             match probe {
                 ServerProbe::Connected { name, connection } => {
                     self.failed_servers.remove(&name);
-                    self.insert_connection(name.clone(), connection);
+                    self.insert_connection(name.clone(), *connection);
                     recovered.push(name);
                 }
                 ServerProbe::Failed { name, error } => {
                     // Only refresh the message if the server is still tracked
                     // as failed (it may have been enabled/removed meanwhile).
+                    // Notify only when the message changed (the retry loop
+                    // re-probes failed servers periodically).
+                    if let Some(old) = self.failed_servers.get_mut(&name)
+                        && *old != error
+                    {
+                        *old = error;
+                        self.notify_changed(&name);
+                    }
+                }
+                ServerProbe::NeedsAuth { name, state } => {
                     if self.failed_servers.contains_key(&name) {
-                        self.failed_servers.insert(name, error);
+                        self.set_auth_state(&name, state);
                     }
                 }
             }
@@ -405,7 +607,25 @@ impl MCPServerRegistry {
     }
 
     pub async fn get_all_server_names_and_statuses(&self) -> Result<Vec<ServerWithStatus>> {
-        let mut  all_servers_with_statuses = self.servers.keys().cloned().collect::<Vec<String>>().iter().map(|name| ServerWithStatus { server_name: name.clone(), server_status: ServerStatus::Connected }).collect::<Vec<ServerWithStatus>>() ;
+        let status_of = |state: &AuthState| match state {
+            AuthState::NeedsAuth { .. } => ServerStatus::NeedsAuth,
+            AuthState::AuthExpired { .. } => ServerStatus::AuthExpired,
+            AuthState::Authorizing => ServerStatus::Authorizing,
+        };
+        let mut all_servers_with_statuses = self
+            .servers
+            .keys()
+            .map(|name| ServerWithStatus {
+                server_name: name.clone(),
+                server_status: self.auth_state(name).as_ref().map(status_of).unwrap_or(ServerStatus::Connected),
+            })
+            .collect::<Vec<ServerWithStatus>>();
+        all_servers_with_statuses.extend(
+            self.auth_states
+                .iter()
+                .filter(|(name, _)| !self.servers.contains_key(*name))
+                .map(|(name, state)| ServerWithStatus { server_name: name.clone(), server_status: status_of(state) }),
+        );
         let failed_server_names = self.failed_servers.keys().cloned().collect::<Vec<String>>().iter().map(|name| {
             let error_msg = self.failed_servers.get(name).cloned().unwrap_or_else(|| "Unknown error".to_string());
             ServerWithStatus { server_name: name.clone(), server_status: ServerStatus::Failed(error_msg) }
@@ -523,7 +743,13 @@ impl MCPServerRegistry {
     /// outside the registry lock.
     pub fn take_connections(&mut self) -> Vec<Arc<RwLock<MCPConnection>>> {
         self.tool_snapshots.clear();
-        std::mem::take(&mut self.servers).into_values().collect()
+        self.auth_flags.clear();
+        let names: Vec<String> = self.servers.keys().cloned().collect();
+        let conns = std::mem::take(&mut self.servers).into_values().collect();
+        for name in &names {
+            self.notify_changed(name);
+        }
+        conns
     }
 
     /// Shut connections down concurrently, giving each up to `graceful` for
@@ -602,8 +828,22 @@ impl MCPServerRegistry {
                 None => guard.restart().await.map(|_| true),
             }
         };
-        if let Err(e) = &result {
-            registry.write().await.mark_failed(server_name, &conn, e.to_string());
+        match &result {
+            Err(AgenticLoopError::MCPAuthRequired(_)) => {
+                // The OAuth session is gone: needs a new sign-in, not a retry.
+                let mut guard = registry.write().await;
+                if guard.servers.get(server_name).is_some_and(|c| Arc::ptr_eq(c, &conn)) {
+                    guard.remove_connection(server_name);
+                    guard.set_auth_state(server_name, AuthState::AuthExpired { challenge: None });
+                }
+            }
+            Err(e) => {
+                registry.write().await.mark_failed(server_name, &conn, e.to_string());
+            }
+            // Restarted in place: tools (and an expired-session flag) may
+            // have changed.
+            Ok(true) => registry.read().await.notify_changed(server_name),
+            Ok(false) => {}
         }
         result
     }
@@ -620,6 +860,7 @@ impl MCPServerRegistry {
         self.remove_connection(server_name);
         warn!(server = %server_name, error = %error, "MCP server restart failed; marked as failed");
         self.failed_servers.insert(server_name.to_string(), error);
+        self.notify_changed(server_name);
         true
     }
 
@@ -684,7 +925,11 @@ mod tests {
         .unwrap();
         let mut registry = MCPServerRegistry::new();
         registry.initialize_from_config(&config).await.unwrap();
-        assert_eq!(registry.failed_servers.len(), 5, "{:?}", registry.failed_servers);
+        // OAuth without a stored token: needs a sign-in, not failed.
+        assert_eq!(registry.failed_servers.len(), 4, "{:?}", registry.failed_servers);
+        assert_eq!(registry.auth_states.get("oauth"), Some(&AuthState::NeedsAuth { challenge: None }));
+        // Even if it lands in failed_servers, a server awaiting sign-in is not retried.
+        registry.failed_servers.insert("oauth".into(), "x".into());
         let mut retry: Vec<_> =
             registry.retryable_failed(&config).into_iter().map(|(n, _)| n).collect();
         retry.sort();
@@ -936,10 +1181,15 @@ mod tests {
         retry.sort();
         assert_eq!(retry, vec!["ok_http".to_string()]);
         // The deterministic-config failures are still visible as failed.
-        for n in ["blank", "sse_upper", "oauth_empty"] {
+        for n in ["blank", "sse_upper"] {
             assert!(registry.failed_servers.contains_key(n), "{n}");
         }
-        assert!(registry.failed_servers["oauth_empty"].contains("OAuth not yet supported"));
+        // OAuth without a token: NeedsAuth (not failed, not retried).
+        assert!(!registry.failed_servers.contains_key("oauth_empty"));
+        let statuses = registry.get_all_server_names_and_statuses().await.unwrap();
+        let oe = statuses.iter().find(|s| s.server_name == "oauth_empty").unwrap();
+        assert_eq!(oe.server_status, ServerStatus::NeedsAuth);
+        assert!(registry.uses_oauth("oauth_empty"));
         assert!(registry.failed_servers["sse_upper"].contains("not supported"));
     }
 

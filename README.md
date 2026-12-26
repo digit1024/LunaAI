@@ -128,6 +128,66 @@ unset ARGV0 && cargo run --release
 
 Additional CLI modes: `--config PATH` (override config file), `--deep_sleep` (run one memory-maintenance cycle and exit), `--reorganize_memories` (rebuild memory vectors; requires `[embedding]` enabled).
 
+#### Remote MCP with OAuth
+
+Remote MCP servers that require a sign-in (Linear, Notion, GitHub, …) use
+OAuth 2.1 (authorization code + PKCE). The Luna server keeps the tokens
+(`<data_dir>/cosmic_llm/mcp_tokens.json`, mode 0600) and clients never see
+them. The **client** opens the browser, and the provider redirects back to it.
+The client then relays the callback to the server over the api_key-authenticated
+API.
+
+```jsonc
+// mcp_config.json
+"linear": {
+  "type": "http",
+  "url": "https://mcp.linear.app/mcp",
+  "display_name": "Linear",
+  "auth": {}                      // optional: marks it as OAuth up front
+}
+```
+
+Most providers support dynamic client registration, so `auth` can stay empty.
+For a provider that needs a pre-registered app, set
+`"auth": {"client_id": "...", "client_secret": "${env:LINEAR_SECRET}", "scope": "read write"}`.
+A pre-registered client can sign in through the desktop loopback or paste flow.
+To sign in from the mobile app, register `luna://oauth/callback` with the
+provider and add `"redirect_uris": ["luna://oauth/callback"]`.
+`[mcp_oauth]` in `config.toml` sets the loopback port (default `33418`, redirect
+`http://127.0.0.1:33418/callback`) and the sign-in timeout.
+
+A remote server reports one of these statuses in `GET /api/mcp-servers` and in
+the `mcp_server_updated` WebSocket event:
+- `connected`
+- `needs_auth`: sign-in required
+- `authorizing`: sign-in in progress
+- `auth_expired`: the session was rejected; cached tools are still listed, reconnect
+- `failed`
+- `disabled`
+
+Signing in with nothing but curl (the paste flow):
+
+```bash
+KEY=your-api-key; S=http://127.0.0.1:8080
+# 1. Start: returns authorization_url, redirect_uri, flow_id, issuer, expires_at
+curl -s -X POST -H "x-api-key: $KEY" -H 'content-type: application/json' \
+  -d '{"redirect_kind":"paste"}' $S/api/mcp-servers/linear/oauth/start
+# 2. Open authorization_url in a browser and sign in. The browser ends on
+#    http://127.0.0.1:33418/callback?code=...&state=... ("can't connect" is fine).
+# 3. Paste that address-bar URL back:
+curl -s -X POST -H "x-api-key: $KEY" -H 'content-type: application/json' \
+  -d '{"callback_url":"http://127.0.0.1:33418/callback?code=...&state=...&iss=..."}' \
+  $S/api/mcp-servers/oauth/complete      # → the server entry, "status": "connected"
+```
+
+Other endpoints:
+- `POST /api/mcp-servers/{name}/oauth/cancel`
+- `POST /api/mcp-servers/{name}/oauth/disconnect`: forget the tokens, back to `needs_auth`
+- `POST /api/mcp-servers/{name}/restart`
+
+`redirect_kind` is `loopback` for desktop (the client listens on the redirect
+port), `app` for mobile (`luna://oauth/callback`), or `paste`.
+
 #### Thin desktop client (COSMIC)
 ```bash
 unset ARGV0 && cargo run -p luna_thin_ui

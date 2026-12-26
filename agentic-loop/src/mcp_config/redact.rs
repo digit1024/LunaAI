@@ -150,16 +150,20 @@ fn is_sensitive_name(name: &str) -> bool {
 }
 
 /// Names that unambiguously denote a credential (contain passw(ord) /
-/// passphrase / secret / token / credential / cookie / bearer, or have a
-/// `pat` / `pwd` / `pass` / `dsn` segment): their values are always masked,
-/// whatever they look like (`DB_PASSWORD=84731925`). The remaining
-/// sensitive words (key / auth / private / session) are "weak": they also
-/// name settings (`KEY_FILE`, `AUTH_ENABLED`, `SESSION_TIMEOUT`).
+/// passphrase / secret / token / credential / cookie / bearer / api_key /
+/// access_key (any `-` / `_` / `.` separator or none, e.g. `OPENAI_API_KEY`,
+/// `--api-key`, `AWS_ACCESS_KEY_ID`), or have a `pat` / `pwd` / `pass` /
+/// `dsn` segment): their values are always masked, whatever they look like
+/// (`DB_PASSWORD=84731925`). The remaining sensitive words (key / auth /
+/// private / session) are "weak": they also name settings (`KEY_FILE`,
+/// `AUTH_ENABLED`, `SESSION_TIMEOUT`).
 fn is_strong_sensitive_name(name: &str) -> bool {
     let n = name.trim().trim_start_matches('-').to_ascii_lowercase();
+    let joined = n.replace(['-', '_', '.'], "");
     ["token", "secret", "passw", "passphrase", "credential", "cookie", "bearer"]
         .iter()
         .any(|w| n.contains(w))
+        || ["apikey", "accesskey"].iter().any(|w| joined.contains(w))
         || n.split(['-', '_', '.']).any(|seg| matches!(seg, "pat" | "pwd" | "pass" | "dsn"))
 }
 
@@ -659,6 +663,12 @@ mod tests {
         for weak in ["AUTH_ENABLED", "SESSION_TIMEOUT", "KEY_FILE", "SSH_PRIVATE"] {
             assert!(is_sensitive_name(weak) && !is_strong_sensitive_name(weak), "{weak}");
         }
+        // api_key / access_key are strong: short numeric values are masked too.
+        for strong in ["API_KEY", "OPENAI_API_KEY", "--api-key", "apikey", "AWS_ACCESS_KEY_ID", "access.key"] {
+            assert!(is_strong_sensitive_name(strong), "{strong}");
+        }
+        assert!(is_secret_env_value("OPENAI_API_KEY", "123456"));
+        assert!(!is_secret_env_value("API_KEY", "false"));
     }
 
     #[test]
