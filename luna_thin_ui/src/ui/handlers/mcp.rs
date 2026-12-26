@@ -90,6 +90,42 @@ impl From<LoopbackError> for LoopbackFailure {
     }
 }
 
+/// Inline "needs your permission" card in a conversation (ephemeral).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthCard {
+    pub conversation_id: String,
+    pub server: String,
+    pub display_name: String,
+    pub tool: Option<String>,
+    /// The session expired (Reconnect) rather than never signed in.
+    pub expired: bool,
+    /// The server became connected: offer [Continue].
+    pub connected: bool,
+}
+
+/// What an [`AuthCard`] shows right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthCardPhase {
+    /// [Authorize] / [Reconnect].
+    NeedsAction,
+    /// "Waiting for browser…" + [Cancel].
+    Waiting,
+    /// "<name> connected" + [Continue].
+    Connected,
+}
+
+impl AuthCard {
+    pub fn phase(&self, flow_active: bool, server_authorizing: bool) -> AuthCardPhase {
+        if self.connected {
+            AuthCardPhase::Connected
+        } else if flow_active || server_authorizing {
+            AuthCardPhase::Waiting
+        } else {
+            AuthCardPhase::NeedsAction
+        }
+    }
+}
+
 /// UI state for the MCP page beyond the server list itself.
 #[derive(Debug, Default)]
 pub struct McpUiState {
@@ -100,6 +136,8 @@ pub struct McpUiState {
     pub confirm_remove: Option<String>,
     /// Inline rename: (server name, draft display name).
     pub renaming: Option<(String, String)>,
+    /// Inline sign-in cards in conversations, keyed by (conversation, server).
+    pub auth_cards: Vec<AuthCard>,
     next_flow_id: u64,
 }
 
@@ -111,6 +149,41 @@ impl McpUiState {
 
     fn flow_matches(&self, name: &str, id: u64) -> bool {
         self.flows.get(name).is_some_and(|f| f.id == id)
+    }
+
+    /// Add a card; one for the same (conversation, server) is replaced.
+    pub fn add_auth_card(&mut self, card: AuthCard) {
+        self.auth_cards
+            .retain(|c| !(c.conversation_id == card.conversation_id && c.server == card.server));
+        self.auth_cards.push(card);
+    }
+
+    pub fn dismiss_auth_card(&mut self, conversation_id: &str, server: &str) {
+        self.auth_cards
+            .retain(|c| !(c.conversation_id == conversation_id && c.server == server));
+    }
+
+    pub fn auth_cards_for<'a>(&'a self, conversation_id: &'a str) -> impl Iterator<Item = &'a AuthCard> {
+        self.auth_cards.iter().filter(move |c| c.conversation_id == conversation_id)
+    }
+
+    /// Follow a server's status: connected → [Continue]; signed out again →
+    /// back to [Authorize] / [Reconnect].
+    pub fn on_server_status(&mut self, server: &str, status: &MCPServerStatus) {
+        for card in self.auth_cards.iter_mut().filter(|c| c.server == server) {
+            match status {
+                MCPServerStatus::Connected => card.connected = true,
+                MCPServerStatus::NeedsAuth => {
+                    card.connected = false;
+                    card.expired = false;
+                }
+                MCPServerStatus::AuthExpired => {
+                    card.connected = false;
+                    card.expired = true;
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -223,6 +296,7 @@ pub fn upsert_server(app: &mut LunaThinApp, info: MCPServerInfo, had_local_flow:
         // knows, so no cancel is sent.
         app.mcp.flows.remove(&info.name);
     }
+    app.mcp.on_server_status(&info.name, &info.status);
     match app.mcp_servers.iter_mut().find(|s| s.name == info.name) {
         Some(slot) => *slot = info,
         None => app.mcp_servers.push(info),
@@ -248,6 +322,7 @@ fn flow_is_dead(flow: Option<&McpFlow>, status: &MCPServerStatus) -> bool {
 
 pub fn remove_server(app: &mut LunaThinApp, name: &str) {
     app.mcp_servers.retain(|s| s.name != name);
+    app.mcp.auth_cards.retain(|c| c.server != name);
     app.mcp.flows.remove(name);
     app.mcp.errors.remove(name);
     app.mcp_expanded_servers.remove(name);
@@ -400,6 +475,15 @@ pub fn handle_mcp_messages(app: &mut LunaThinApp, message: Message) -> Option<ap
                     app.mcp.errors.insert(name, err);
                 }
             }
+            app::Task::none()
+        }
+        Message::McpAuthCardDismiss { conversation_id, server } => {
+            app.mcp.dismiss_auth_card(&conversation_id, &server);
+            app::Task::none()
+        }
+        Message::McpAuthCardContinue { conversation_id, server } => {
+            app.mcp.dismiss_auth_card(&conversation_id, &server);
+            crate::ui::handlers::chat::send_text_message(app, Some(conversation_id), "Continue".into());
             app::Task::none()
         }
         Message::McpDismissError(name) => {
@@ -610,6 +694,60 @@ fn done(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn card(conv: &str, server: &str) -> AuthCard {
+        AuthCard {
+            conversation_id: conv.into(),
+            server: server.into(),
+            display_name: server.to_uppercase(),
+            tool: None,
+            expired: false,
+            connected: false,
+        }
+    }
+
+    #[test]
+    fn auth_cards_add_replace_filter_dismiss() {
+        let mut st = McpUiState::default();
+        st.add_auth_card(card("c1", "notion"));
+        st.add_auth_card(card("c2", "notion"));
+        st.add_auth_card(card("c1", "github"));
+        // Duplicate (c1, notion) replaces the first one.
+        let mut dup = card("c1", "notion");
+        dup.expired = true;
+        st.add_auth_card(dup);
+        assert_eq!(st.auth_cards.len(), 3);
+        let c1: Vec<_> = st.auth_cards_for("c1").collect();
+        assert_eq!(c1.len(), 2);
+        assert!(c1.iter().any(|c| c.server == "notion" && c.expired));
+        assert_eq!(st.auth_cards_for("c2").count(), 1);
+        assert_eq!(st.auth_cards_for("other").count(), 0);
+
+        st.dismiss_auth_card("c1", "notion");
+        assert_eq!(st.auth_cards_for("c1").count(), 1);
+        assert_eq!(st.auth_cards_for("c2").count(), 1, "other conversation untouched");
+    }
+
+    #[test]
+    fn auth_card_follows_server_status() {
+        let mut st = McpUiState::default();
+        st.add_auth_card(card("c1", "notion"));
+        st.add_auth_card(card("c1", "github"));
+        let phase = |st: &McpUiState, s: &str, flow: bool, authz: bool| {
+            st.auth_cards.iter().find(|c| c.server == s).unwrap().phase(flow, authz)
+        };
+        assert_eq!(phase(&st, "notion", false, false), AuthCardPhase::NeedsAction);
+        assert_eq!(phase(&st, "notion", true, false), AuthCardPhase::Waiting);
+        assert_eq!(phase(&st, "notion", false, true), AuthCardPhase::Waiting);
+
+        st.on_server_status("notion", &MCPServerStatus::Connected);
+        assert_eq!(phase(&st, "notion", false, false), AuthCardPhase::Connected);
+        assert_eq!(phase(&st, "github", false, false), AuthCardPhase::NeedsAction);
+
+        st.on_server_status("notion", &MCPServerStatus::AuthExpired);
+        let n = st.auth_cards.iter().find(|c| c.server == "notion").unwrap();
+        assert!(!n.connected && n.expired);
+    }
 
     #[test]
     fn dead_flow_detection() {

@@ -175,6 +175,9 @@ pub enum Message {
         result: Result<crate::server::dto::MCPServerInfo, crate::client::http_client::McpApiError>,
     },
     McpDismissError(String),
+    /// Inline sign-in card in a conversation: dismiss / send "Continue".
+    McpAuthCardDismiss { conversation_id: String, server: String },
+    McpAuthCardContinue { conversation_id: String, server: String },
     /// Add connector dialog and card management (remove, enable, rename).
     McpManage(crate::ui::handlers::mcp_manage::McpManageMsg),
 
@@ -1467,6 +1470,25 @@ impl LunaThinApp {
             }
             ServerEvent::McpServerRemoved { name } => {
                 crate::ui::handlers::mcp::remove_server(self, &name);
+            }
+            ServerEvent::McpAuthRequired { conversation_id, server, display_name, tool, status } => {
+                let display_name = display_name
+                    .filter(|d| !d.trim().is_empty())
+                    .or_else(|| {
+                        self.mcp_servers
+                            .iter()
+                            .find(|s| s.name == server)
+                            .map(|s| s.label().to_string())
+                    })
+                    .unwrap_or_else(|| server.clone());
+                self.mcp.add_auth_card(crate::ui::handlers::mcp::AuthCard {
+                    conversation_id,
+                    server,
+                    display_name,
+                    tool,
+                    expired: status == "auth_expired",
+                    connected: false,
+                });
             }
             ServerEvent::Info { message } => {
                 self.inline_info = Some(message);

@@ -260,6 +260,24 @@ fn handle_send_message(app: &mut LunaThinApp) -> Option<app::Task<Message>> {
     None
 }
 
+/// Send a plain text user message without touching the input field (e.g.
+/// "Continue" from an inline sign-in card). Same bubble, sound and command
+/// as a typed message.
+pub(crate) fn send_text_message(app: &mut LunaThinApp, conversation_id: Option<String>, text: String) {
+    if app.connection_status != ConnectionStatus::Connected || text.trim().is_empty() {
+        return;
+    }
+    app.current_assistant_bubble_id = None;
+    app.messages.push(ChatMessage::user(text.clone()));
+    crate::ui::audio::AudioService::play_sound("sent.mp3");
+    app.send_command(crate::server::dto::ClientCommand::SendMessage {
+        conversation_id,
+        content: text,
+        attachment_ids: None,
+        internal: None,
+    });
+}
+
 /// Handle AttachFile - returns a Task for file chooser
 fn handle_attach_file(_app: &mut LunaThinApp) -> Option<app::Task<Message>> {
     use cosmic::dialog::file_chooser::{self, FileFilter};

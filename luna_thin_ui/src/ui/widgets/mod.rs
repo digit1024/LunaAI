@@ -5,6 +5,7 @@
 pub mod error_banner;
 pub mod info_banner;
 pub mod markdown_viewer;
+pub mod mcp_auth_card;
 pub mod message_bubble;
 pub mod selectable_text;
 pub mod menu_bar;

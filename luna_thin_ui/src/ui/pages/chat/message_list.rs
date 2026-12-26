@@ -84,6 +84,23 @@ pub fn message_list<'a>(app: &'a LunaThinApp) -> Element<'a, Message> {
         }
     }
 
+    // Inline MCP sign-in cards for this conversation (ephemeral).
+    if let Some(conv_id) = app.current_conversation_id.as_deref() {
+        for card in app.mcp.auth_cards_for(conv_id) {
+            let flow_active = app.mcp.flows.contains_key(&card.server);
+            let server_authorizing = app.mcp_servers.iter().any(|s| {
+                s.name == card.server
+                    && matches!(s.status, crate::server::dto::MCPServerStatus::Authorizing)
+            });
+            let error = app.mcp.errors.get(&card.server).map(|e| e.message.as_str());
+            col = col.push(crate::ui::widgets::mcp_auth_card::mcp_auth_card(
+                card,
+                card.phase(flow_active, server_authorizing),
+                error,
+            ));
+        }
+    }
+
     // Typing indicator when streaming but no content yet
     if app.is_current_streaming() {
         let has_running_tools = app.messages.iter().any(|m| {

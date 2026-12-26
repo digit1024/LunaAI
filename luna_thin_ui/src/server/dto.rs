@@ -201,6 +201,18 @@ pub enum ServerEvent {
     McpServerRemoved {
         name: String,
     },
+    /// A tool call in this conversation needs an MCP sign-in first.
+    McpAuthRequired {
+        conversation_id: String,
+        server: String,
+        #[serde(default)]
+        display_name: Option<String>,
+        #[serde(default)]
+        tool: Option<String>,
+        /// `"needs_auth"` | `"auth_expired"`
+        #[serde(default)]
+        status: String,
+    },
 }
 
 /// Summary of a conversation for listing
@@ -619,6 +631,23 @@ mod mcp_dto_tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+        let auth = r#"{"type":"mcp_auth_required","conversation_id":"c1","server":"notion",
+            "display_name":"Notion","tool":"notion_search","status":"auth_expired"}"#;
+        match serde_json::from_str::<ServerEvent>(auth).unwrap() {
+            ServerEvent::McpAuthRequired { conversation_id, server, display_name, tool, status } => {
+                assert_eq!(conversation_id, "c1");
+                assert_eq!(server, "notion");
+                assert_eq!(display_name.as_deref(), Some("Notion"));
+                assert_eq!(tool.as_deref(), Some("notion_search"));
+                assert_eq!(status, "auth_expired");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let minimal = r#"{"type":"mcp_auth_required","conversation_id":"c","server":"s"}"#;
+        assert!(matches!(
+            serde_json::from_str::<ServerEvent>(minimal).unwrap(),
+            ServerEvent::McpAuthRequired { display_name: None, .. }
+        ));
         let rm = r#"{"type":"mcp_server_removed","name":"gh"}"#;
         assert!(matches!(
             serde_json::from_str::<ServerEvent>(rm).unwrap(),
