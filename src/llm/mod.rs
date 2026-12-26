@@ -1,3 +1,5 @@
+pub mod attachments;
+pub mod extract;
 pub mod attachment_limits;
 pub mod observability;
 
@@ -86,7 +88,7 @@ pub struct Message {
     pub reasoning_content: Option<String>, // For DeepSeek thinking/reasoning content
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
 pub struct Attachment {
     pub file_path: String,
     pub file_name: String,
@@ -98,6 +100,12 @@ pub struct Attachment {
     /// image bytes are not sent to the main model; this text is used instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Why there is no content; shown to the user and the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Length of the whole text when `content` holds only the start of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_chars: Option<usize>,
 }
 
 impl Message {

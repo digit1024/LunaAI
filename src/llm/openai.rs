@@ -404,54 +404,7 @@ impl OpenAIClient {
                         .collect()
                 });
 
-                let content = if let Some(attachments) = &msg.attachments {
-                    if !attachments.is_empty() {
-                        let mut content_parts = vec![serde_json::json!({
-                            "type": "text",
-                            "text": msg.content
-                        })];
-
-                        for attachment in attachments {
-                            match attachment.mime_type.as_str() {
-                                mime if mime.starts_with("image/") => {
-                                    if let Some(description) = &attachment.description {
-                                        content_parts.push(serde_json::json!({
-                                            "type": "text",
-                                            "text": format!("[Image: {}]\n{}", attachment.file_name, description)
-                                        }));
-                                    } else if let Some(content) = &attachment.content {
-                                        content_parts.push(serde_json::json!({
-                                            "type": "image_url",
-                                            "image_url": {
-                                                "url": format!("data:{};base64,{}", attachment.mime_type, content)
-                                            }
-                                        }));
-                                    }
-                                }
-                                mime if mime.starts_with("text/") => {
-                                    if let Some(content) = &attachment.content {
-                                        content_parts.push(serde_json::json!({
-                                            "type": "text",
-                                            "text": format!("File: {}\nContent:\n{}", attachment.file_name, content)
-                                        }));
-                                    }
-                                }
-                                _ => {
-                                    content_parts.push(serde_json::json!({
-                                        "type": "text",
-                                        "text": format!("File attached: {} ({} bytes)", attachment.file_name, attachment.file_size)
-                                    }));
-                                }
-                            }
-                        }
-
-                        Some(serde_json::Value::Array(content_parts))
-                    } else {
-                        Some(serde_json::Value::String(msg.content))
-                    }
-                } else {
-                    Some(serde_json::Value::String(msg.content))
-                };
+                let content = Some(super::attachments::openai_content(msg.content, msg.attachments));
 
                 OpenAIMessage {
                     role: match msg.role {

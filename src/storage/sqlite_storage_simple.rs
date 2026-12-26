@@ -2285,6 +2285,43 @@ impl SqliteStorage {
         rows.next().transpose()
     }
 
+    /// The name a file had when it was uploaded.
+    pub fn upload_name(&self, uid: &str) -> SqliteResult<Option<String>> {
+        self.r()
+            .query_row("SELECT original_name FROM uploads_index WHERE uid = ?1", params![uid], |row| row.get(0))
+            .optional()
+            .map(|name: Option<String>| name.filter(|n| !n.trim().is_empty()))
+    }
+
+    /// Whether any message still refers to an uploaded file.
+    pub fn upload_in_use(&self, uid: &str) -> SqliteResult<bool> {
+        self.r().query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE attachments_json IS NOT NULL AND instr(attachments_json, ?1) > 0)",
+            params![uid],
+            |row| row.get(0),
+        )
+    }
+
+    /// Row id and attachments of every message that has any, optionally in
+    /// one conversation only.
+    pub fn messages_with_attachments(
+        &self,
+        conversation_id: Option<&str>,
+    ) -> SqliteResult<Vec<(i64, Vec<crate::llm::Attachment>)>> {
+        let conn = self.r();
+        let mut stmt = conn.prepare(
+            "SELECT id, attachments_json FROM messages WHERE attachments_json IS NOT NULL AND (?1 IS NULL OR conversation_id = ?1)",
+        )?;
+        let rows = stmt.query_map(params![conversation_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        Ok(rows
+            .collect::<SqliteResult<Vec<_>>>()?
+            .into_iter()
+            .filter_map(|(id, json)| Some((id, serde_json::from_str(&json).ok()?)))
+            .collect())
+    }
+
     /// Remove an uploads-index row by uid.
     pub fn delete_upload_record(&self, uid: &str) -> SqliteResult<()> {
         let conn = self.w();

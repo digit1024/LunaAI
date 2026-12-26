@@ -256,41 +256,11 @@ impl GeminiClient {
                     });
                 }
             } else {
-                // Regular text message with potential attachments (text first, then image inlineData)
-                let mut text_content = msg.content;
-                let mut image_parts: Vec<GeminiPart> = Vec::new();
-
-                if let Some(attachments) = msg.attachments {
-                    for attachment in attachments {
-                        if attachment.mime_type.starts_with("image/") {
-                            if let Some(description) = &attachment.description {
-                                text_content.push_str(&format!(
-                                    "\n[Image: {}]\n{}",
-                                    attachment.file_name, description
-                                ));
-                            } else if let Some(data) = attachment.content {
-                                image_parts.push(GeminiPart::InlineData {
-                                    inline_data: GeminiInlineBlob {
-                                        mime_type: attachment.mime_type.clone(),
-                                        data,
-                                    },
-                                });
-                            }
-                        } else if attachment.mime_type.starts_with("text/") {
-                            if let Some(file_content) = &attachment.content {
-                                text_content.push_str(&format!(
-                                    "\n\nFile: {}\nContent:\n{}",
-                                    attachment.file_name, file_content
-                                ));
-                            }
-                        } else {
-                            text_content.push_str(&format!(
-                                "\nFile attached: {} ({} bytes)",
-                                attachment.file_name, attachment.file_size
-                            ));
-                        }
-                    }
-                }
+                // Text first, then images.
+                let (text_content, images) = super::attachments::flatten(msg.content, msg.attachments);
+                let image_parts = images.into_iter().map(|image| GeminiPart::InlineData {
+                    inline_data: GeminiInlineBlob { mime_type: image.mime, data: image.data },
+                });
 
                 if !text_content.is_empty() {
                     current_parts.push(GeminiPart::Text { text: text_content });

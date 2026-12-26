@@ -24,7 +24,7 @@ struct OllamaRequest {
 #[derive(Debug, Serialize, Deserialize)]
 struct OllamaMessage {
     role: String,
-    content: Option<String>,
+    content: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_calls: Option<Vec<OllamaToolCall>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -122,30 +122,6 @@ impl LlmClient for OllamaClient {
                         },
                     }).collect());
                 
-                // Handle attachments by including them in the content
-                let mut content = msg.content;
-                if let Some(attachments) = msg.attachments {
-                    for attachment in attachments {
-                        match attachment.mime_type.as_str() {
-                            mime if mime.starts_with("image/") => {
-                                if let Some(description) = &attachment.description {
-                                    content.push_str(&format!("\n[Image: {}]\n{}", attachment.file_name, description));
-                                } else {
-                                    content.push_str(&format!("\n[Image: {} - {} bytes]", attachment.file_name, attachment.file_size));
-                                }
-                            }
-                            mime if mime.starts_with("text/") => {
-                                if let Some(file_content) = &attachment.content {
-                                    content.push_str(&format!("\n\nFile: {}\nContent:\n{}", attachment.file_name, file_content));
-                                }
-                            }
-                            _ => {
-                                content.push_str(&format!("\nFile attached: {} ({} bytes)", attachment.file_name, attachment.file_size));
-                            }
-                        }
-                    }
-                }
-                
                 OllamaMessage {
                     role: match msg.role {
                         Role::User => "user".to_string(),
@@ -153,7 +129,7 @@ impl LlmClient for OllamaClient {
                         Role::System => "system".to_string(),
                         Role::Tool => "tool".to_string(),
                     },
-                    content: Some(content),
+                    content: Some(super::attachments::openai_content(msg.content, msg.attachments)),
                     tool_calls,
                     tool_call_id: msg.tool_call_id,
                 }
@@ -236,7 +212,7 @@ impl LlmClient for OllamaClient {
             }
         };
 
-        let content = choice.message.content.clone().unwrap_or_default();
+        let content = choice.message.content.as_ref().and_then(|c| c.as_str()).unwrap_or_default().to_string();
 
         let tool_calls = if let Some(tool_calls) = &choice.message.tool_calls {
             tool_calls

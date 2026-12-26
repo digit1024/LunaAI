@@ -95,6 +95,7 @@ pub fn handle_chat_messages(
                                 uid: r.uid,
                                 original_name: r.original_name,
                                 stored_path: r.stored_path,
+                                warning: r.warning,
                             },
                             Err(e) => Message::FileUploadError(e.to_string()),
                         }
@@ -105,7 +106,12 @@ pub fn handle_chat_messages(
                 None
             }
         }
-        Message::UploadSuccess { uid, original_name, .. } => {
+        Message::UploadSuccess { uid, original_name, warning, .. } => {
+            app.inline_error = warning;
+            // Attaching the same file again returns the same id.
+            if app.pending_attachment_ids.contains(&uid) {
+                return None;
+            }
             // Keep every upload in attachment_ids (so it renders as a chip); text
             // uploads also get a positional token so the server inlines them.
             app.pending_attachment_ids.push(uid.clone());

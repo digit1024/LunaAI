@@ -1301,9 +1301,13 @@ class _ComposerState extends ConsumerState<_Composer> {
                       attachment.fileName,
                       style: const TextStyle(fontSize: 12),
                     ),
-                    avatar: const Icon(
-                      Icons.attach_file,
+                    avatar: Icon(
+                      attachment.warning == null
+                          ? Icons.attach_file
+                          : Icons.warning_amber,
                       size: 18,
+                      color:
+                          attachment.warning == null ? null : colorScheme.error,
                     ),
                     deleteIcon: const Icon(Icons.close, size: 18),
                     onDeleted: () => widget.onRemoveFile(attachment.fileId),

@@ -10,6 +10,7 @@ pub mod context_refs;
 pub mod schedule_service;
 pub mod memory_rag;
 pub mod attachment_rag;
+pub mod attachment_repair;
 pub mod deep_sleep_service;
 pub mod time_awareness;
 pub mod voice_mode;

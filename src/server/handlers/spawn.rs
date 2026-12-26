@@ -143,6 +143,7 @@ pub async fn run_scheduled_task(ctx: Arc<ServerContext>, job: ScheduledJob) -> R
             .cloned()
             .collect();
         let mut llm_messages = MessageConverter::db_to_llm(&context, true);
+        crate::llm::attachments::fit(&mut llm_messages, resolved.preset());
         llm_messages.push(LlmMessage::new(
             Role::User,
             format!(

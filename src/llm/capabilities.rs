@@ -7,29 +7,32 @@
 
 use crate::config::ModelPreset;
 
-/// True when `preset` is heuristically known to accept image input.
-pub fn supports_vision(preset: &ModelPreset) -> bool {
+/// Whether the model accepts images: `None` when unknown.
+pub fn vision_support(preset: &ModelPreset) -> Option<bool> {
     let model = preset.model.to_ascii_lowercase();
     let any = |needles: &[&str]| needles.iter().any(|n| model.contains(n));
 
-    match preset.backend.as_str() {
-        "openai" => any(&[
-            "gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-4-vision", "gpt-5", "o3", "o4",
-        ]),
-        "anthropic" => any(&[
-            "claude-3", "claude-4", "claude-sonnet", "claude-opus", "claude-haiku",
-        ]),
-        "gemini" => model.contains("gemini"),
-        // Local models: only the explicitly multimodal families.
-        "ollama" => any(&[
-            "llava", "bakllava", "vision", "-vl", "minicpm-v", "moondream",
-        ]),
-        // OpenRouter and other OpenAI-compatible endpoints: match known slugs.
-        _ => any(&[
-            "gpt-4o", "gpt-4.1", "gpt-4-turbo", "claude-3", "claude-4", "gemini",
-            "llava", "vision", "-vl", "qwen-vl", "qwen2-vl", "pixtral",
-        ]),
+    // Logins to the vendors' own current models.
+    if matches!(preset.backend.as_str(), "claude_pro" | "chatgpt_plus" | "google_ai_pro") {
+        return Some(true);
     }
+    if any(&[
+        "gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-4-vision", "gpt-5", "claude-", "gemini", "llava", "vision", "-vl",
+        "vl-", "2.5vl", "3vl", "pixtral", "minicpm-v", "moondream", "gemma3", "gemma-3", "llama4", "llama-4",
+        "mistral-small3", "mistral-medium", "mistral-large-3",
+    ]) || (preset.backend == "openai" && (model.starts_with("o3") || model.starts_with("o4")))
+    {
+        return Some(true);
+    }
+    if any(&["gpt-3.5", "deepseek", "llama3", "llama-3", "codellama", "mixtral"]) || preset.backend == "deepseek" {
+        return Some(false);
+    }
+    None
+}
+
+/// True when `preset` is known to accept image input.
+pub fn supports_vision(preset: &ModelPreset) -> bool {
+    vision_support(preset) == Some(true)
 }
 
 #[cfg(test)]
@@ -51,6 +54,8 @@ mod tests {
         assert!(supports_vision(&preset("gemini", "gemini-2.5-flash")));
         assert!(supports_vision(&preset("ollama", "llama3.2-vision:11b")));
         assert!(supports_vision(&preset("openrouter", "qwen/qwen2-vl-7b")));
+        assert!(supports_vision(&preset("claude_pro", "default")));
+        assert!(supports_vision(&preset("openai", "gpt-5.5")));
     }
 
     #[test]
@@ -60,5 +65,7 @@ mod tests {
         assert!(!supports_vision(&preset("ollama", "llama3:8b")));
         // Unknown/blank model is conservative.
         assert!(!supports_vision(&preset("custom", "")));
+        assert_eq!(vision_support(&preset("custom", "")), None);
+        assert_eq!(vision_support(&preset("ollama", "llama3:8b")), Some(false));
     }
 }

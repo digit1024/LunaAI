@@ -12,6 +12,9 @@ pub struct UploadResult {
     pub original_name: String,
     /// Full path on server (config_dir/uploads/{uid}.{ext})
     pub stored_path: String,
+    /// Set when Luna can't read the file, e.g. a scanned PDF.
+    #[serde(default)]
+    pub warning: Option<String>,
 }
 
 #[derive(Clone)]

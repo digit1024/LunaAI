@@ -1,3 +1,4 @@
+use super::attachments::flatten;
 use super::{
     async_trait, Message, Attachment, Role, LlmClient, ToolDefinition, Result, ChatResponse,
     LlmError, ToolCall, ChatStreamEvent,
@@ -171,45 +172,22 @@ impl AnthropicClient {
             .map(std::string::ToString::to_string)
     }
 
-    fn push_user_attachments(blocks: &mut Vec<AnthropicContentBlock>, attachments: Vec<Attachment>) {
-        for attachment in attachments {
-            match attachment.mime_type.as_str() {
-                mime if mime.starts_with("image/") => {
-                    if let Some(description) = &attachment.description {
-                        blocks.push(AnthropicContentBlock::Text {
-                            text: format!("[Image: {}]\n{}", attachment.file_name, description),
-                            cache_control: None,
-                        });
-                    } else if let Some(data) = attachment.content {
-                        blocks.push(AnthropicContentBlock::Image {
-                            source: AnthropicImageSource {
-                                source_type: "base64".to_string(),
-                                media_type: attachment.mime_type,
-                                data,
-                            },
-                            cache_control: None,
-                        });
-                    }
-                }
-                mime if mime.starts_with("text/") => {
-                    if let Some(content) = attachment.content {
-                        blocks.push(AnthropicContentBlock::Text {
-                            text: format!("File: {}\nContent:\n{}", attachment.file_name, content),
-                            cache_control: None,
-                        });
-                    }
-                }
-                _ => {
-                    blocks.push(AnthropicContentBlock::Text {
-                        text: format!(
-                            "File attached: {} ({} bytes)",
-                            attachment.file_name, attachment.file_size
-                        ),
-                        cache_control: None,
-                    });
-                }
-            }
+    /// Text (including attached text) and images of a user message.
+    fn user_blocks(content: String, attachments: Option<Vec<Attachment>>) -> Vec<AnthropicContentBlock> {
+        let (text, images) = flatten(content, attachments);
+        let mut blocks = Vec::with_capacity(1 + images.len());
+        if !text.is_empty() {
+            blocks.push(AnthropicContentBlock::Text { text, cache_control: None });
         }
+        blocks.extend(images.into_iter().map(|image| AnthropicContentBlock::Image {
+            source: AnthropicImageSource {
+                source_type: "base64".to_string(),
+                media_type: image.mime,
+                data: image.data,
+            },
+            cache_control: None,
+        }));
+        blocks
     }
 }
 
@@ -311,16 +289,7 @@ impl LlmClient for AnthropicClient {
                         "Converting message to Anthropic format (tools)"
                     );
 
-                    let mut content_blocks = Vec::new();
-                    if !m.content.is_empty() {
-                        content_blocks.push(AnthropicContentBlock::Text {
-                            text: m.content,
-                            cache_control: None,
-                        });
-                    }
-                    if let Some(attachments) = m.attachments {
-                        Self::push_user_attachments(&mut content_blocks, attachments);
-                    }
+                    let mut content_blocks = Self::user_blocks(m.content, m.attachments);
                     if content_blocks.is_empty() {
                         content_blocks.push(AnthropicContentBlock::Text {
                             text: String::new(),
@@ -649,9 +618,9 @@ mod tests {
             file_size: 10,
             content: Some("QkFTRTY0".to_string()),
             description: Some("A red square with the word STOP".to_string()),
+            ..Attachment::default()
         };
-        let mut blocks = Vec::new();
-        AnthropicClient::push_user_attachments(&mut blocks, vec![attachment]);
+        let blocks = AnthropicClient::user_blocks(String::new(), Some(vec![attachment]));
         assert_eq!(blocks.len(), 1);
         match &blocks[0] {
             AnthropicContentBlock::Text { text, .. } => {

@@ -202,6 +202,17 @@ impl ServerHandler {
             tracing::info!(conversation_id = %uuid, "Aborted active agent run for deleted conversation");
         }
 
+        // Files attached before the conversation existed are stored outside its
+        // directory; remember which ones it uses.
+        let attached: std::collections::HashSet<String> = self
+            .ctx
+            .storage
+            .messages_with_attachments(Some(&uuid.to_string()))
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|(_, attachments)| attachments)
+            .map(|a| crate::llm::attachments::uid(a).to_string())
+            .collect();
         let deleted = {
             let storage = self.ctx.storage.clone();
             storage
@@ -241,6 +252,18 @@ impl ServerHandler {
                     error = %e,
                     "Failed to clear upload index rows for deleted conversation"
                 );
+            }
+        }
+        for uid in attached {
+            // Other conversations may share the file.
+            if self.ctx.storage.upload_in_use(&uid).unwrap_or(true) {
+                continue;
+            }
+            if let Some(path) = crate::uploads::find_scoped(&self.ctx.config.uploads_dir(), None, &uid).await {
+                if let Err(e) = tokio::fs::remove_file(&path).await {
+                    tracing::warn!(%uid, error = %e, "Failed to remove upload of deleted conversation");
+                }
+                let _ = self.ctx.storage.delete_upload_record(&uid);
             }
         }
         for dir in [

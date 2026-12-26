@@ -24,6 +24,7 @@ pub enum UploadReject {
     Empty,
     TooLarge { kind: UploadKind, max_bytes: u64, actual: u64 },
     UnsupportedContent,
+    Heic,
     ExtensionMismatch { claimed: String, detected: String },
 }
 
@@ -33,7 +34,7 @@ impl UploadReject {
         match self {
             UploadReject::Empty => 400,
             UploadReject::TooLarge { .. } => 413,
-            UploadReject::UnsupportedContent | UploadReject::ExtensionMismatch { .. } => 415,
+            UploadReject::UnsupportedContent | UploadReject::Heic | UploadReject::ExtensionMismatch { .. } => 415,
         }
     }
 
@@ -45,8 +46,11 @@ impl UploadReject {
                 max_bytes / (1024 * 1024)
             ),
             UploadReject::UnsupportedContent => {
-                "Unsupported file content (could not detect a known image, document, or text type)"
+                "This type of file isn't supported. Luna reads images, PDF, Office documents and text files"
                     .to_string()
+            }
+            UploadReject::Heic => {
+                "HEIC photos aren't supported yet. Send the photo as JPG instead".to_string()
             }
             UploadReject::ExtensionMismatch { claimed, detected } => format!(
                 "File extension '.{claimed}' does not match its content (detected {detected})"
@@ -145,6 +149,7 @@ pub fn classify_with_caps(
                 ("txt".to_string(), UploadKind::Text)
             }
         }
+        _ if mime::is_heic(bytes) => return Err(UploadReject::Heic),
         _ => return Err(UploadReject::UnsupportedContent),
     };
 
@@ -183,6 +188,14 @@ mod tests {
             classify("x.bin", &[0x00, 0x01, 0x02, 0x03]),
             Err(UploadReject::UnsupportedContent)
         );
+    }
+
+    #[test]
+    fn accepts_old_text_encodings_and_explains_heic() {
+        assert_eq!(classify("a.txt", b"za\xbf\xf3\xb3\xe6 to jest tekst").unwrap().ext, "txt");
+        assert_eq!(classify("a.txt", b"\xff\xfea\0b\0").unwrap().kind, UploadKind::Text);
+        assert_eq!(classify("a.heic", b"\0\0\0\x18ftypheic\0\0\0\0"), Err(UploadReject::Heic));
+        assert_eq!(classify("a.mp3", b"ID3\x04\0\0\0\0"), Err(UploadReject::UnsupportedContent));
     }
 
     #[test]

@@ -188,21 +188,17 @@ impl SubscriptionClient {
                 })
                 .collect()
         });
-        // Attachments: mirror `anthropic.rs` — the vision service pre-describes
-        // images, text files carry `content`; both travel as extra text parts.
-        if let Some(attachments) = m.attachments {
-            for attachment in attachments {
-                if let Some(description) = &attachment.description {
-                    msg.content_parts.push(ContentPart::Text {
-                        text: format!("[Image: {}]\n{}", attachment.file_name, description),
-                    });
-                } else if let Some(text) = &attachment.content {
-                    msg.content_parts.push(ContentPart::Text {
-                        text: format!("[File: {}]\n{}", attachment.file_name, text),
-                    });
-                }
-            }
+        // The adapters differ in how they read `content_parts`: ChatGPT uses
+        // them instead of `content`, Claude and Gemini take only images from
+        // them. So text goes into `content`, and with images also first in line.
+        let (text, images) = super::attachments::flatten(msg.content, m.attachments);
+        if !images.is_empty() {
+            msg.content_parts.push(ContentPart::Text { text: text.clone() });
+            msg.content_parts.extend(images.iter().map(|image| ContentPart::ImageUrl {
+                image_url: sub::provider::ImageUrl { url: image.data_url(), detail: None },
+            }));
         }
+        msg.content = text;
         msg
     }
 }
@@ -452,28 +448,38 @@ mod tests {
         assert_eq!(converted.reasoning.as_deref(), Some("thinking..."));
     }
 
+    /// The vendored adapters read either `content` or `content_parts`, so the
+    /// question and the files must survive both ways.
     #[test]
-    fn attachment_descriptions_become_text_parts() {
-        let msg = Message::new_with_attachments(
-            Role::User,
-            "look".into(),
-            vec![Attachment {
-                file_path: "/tmp/cat.png".into(),
-                file_name: "cat.png".into(),
-                mime_type: "image/png".into(),
-                file_size: 10,
-                content: None,
-                description: Some("a cat".into()),
-            }],
-        );
-        let converted = SubscriptionClient::convert_message(msg);
-        assert_eq!(converted.content_parts.len(), 1);
-        match &converted.content_parts[0] {
-            sub::provider::ContentPart::Text { text } => {
-                assert!(text.contains("[Image: cat.png]"));
-                assert!(text.contains("a cat"));
+    fn attachments_reach_every_login() {
+        use sub::provider::ContentPart;
+        let attachment = |mime: &str, content: Option<&str>, description: Option<&str>| Attachment {
+            file_path: "/up/u1.png".into(),
+            file_name: "cat.png".into(),
+            mime_type: mime.into(),
+            content: content.map(Into::into),
+            description: description.map(Into::into),
+            ..Attachment::default()
+        };
+        let convert = |a| {
+            SubscriptionClient::convert_message(Message::new_with_attachments(Role::User, "look".into(), vec![a]))
+        };
+        for (a, expected) in [
+            (attachment("image/png", None, Some("a tabby")), "a tabby"),
+            (attachment("text/plain", Some("the text"), None), "the text"),
+        ] {
+            let m = convert(a);
+            assert!(m.content.starts_with("look") && m.content.contains(expected), "{}", m.content);
+            assert!(m.content_parts.is_empty());
+        }
+        let m = convert(attachment("image/png", Some("QUJD"), None));
+        assert!(m.content.starts_with("look") && !m.content.contains("QUJD"));
+        match &m.content_parts[..] {
+            [ContentPart::Text { text }, ContentPart::ImageUrl { image_url }] => {
+                assert_eq!(*text, m.content);
+                assert_eq!(image_url.url, "data:image/png;base64,QUJD");
             }
-            other => panic!("expected text part, got {other:?}"),
+            other => panic!("unexpected parts {other:?}"),
         }
     }
 

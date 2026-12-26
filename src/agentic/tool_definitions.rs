@@ -108,6 +108,31 @@ pub fn search_memory_by_category_tool_definition() -> ToolDefinition {
     }
 }
 
+pub fn read_attachment_tool_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: "read_attachment".to_string(),
+        description: "Read the text of a file attached to this conversation, one part at a time. Use when only the start of an attached file is shown and the answer may be further on. Give 'find' to jump to a word or phrase instead of reading in order.".to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The id of the attached file, as shown with it"
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "Character position to start from (default 0)"
+                },
+                "find": {
+                    "type": "string",
+                    "description": "Optional. Start shortly before the first occurrence of this text at or after 'offset' (case-insensitive)."
+                }
+            },
+            "required": ["id"]
+        }),
+    }
+}
+
 pub fn search_attachment_chunks_tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "search_attachment_chunks".to_string(),

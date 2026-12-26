@@ -1,11 +1,9 @@
 use crate::llm::attachment_limits::MAX_IMAGE_BYTES;
-use crate::llm::mime;
+use crate::llm::{extract, mime};
 use crate::llm::Attachment;
 use anyhow::{Context, Result};
-use base64::Engine;
 use std::fs;
 use std::path::Path;
-use tracing;
 
 /// Read up to `max` leading bytes of a file (for content sniffing).
 fn read_head(path: &Path, max: usize) -> std::io::Result<Vec<u8>> {
@@ -31,7 +29,7 @@ impl FileType {
     pub fn from_extension(extension: &str) -> Self {
         match extension.to_lowercase().as_str() {
             // Images
-            "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "svg" | "tiff" | "ico" => {
+            "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "tiff" | "tif" | "ico" => {
                 FileType::Image
             }
             // Documents
@@ -86,79 +84,43 @@ pub fn create_attachment(file_path: &str) -> Result<Attachment> {
         }
     }
 
-    // Extract content based on file type
-    let (content, final_mime_type, final_file_name) = match file_type {
-        FileType::Text => {
-            // Full text. The RAG-aware inline trim happens exactly once, later,
-            // in the send handler — this function must not truncate.
-            let text_content = fs::read_to_string(path).ok();
-            (text_content, mime_type, file_name)
-        }
-        FileType::Document => {
-            // For document files (PDF, DOCX, XLSX, etc.), convert to markdown
-            match markdownify::MarkdownifyInput::from_path(path).and_then(|input| input.convert()) {
-                Ok(markdown_content) => {
-                    tracing::debug!(
-                        file_name = %file_name,
-                        content_length = markdown_content.len(),
-                        "Converted file to markdown"
-                    );
-                    // Update file name to indicate it's now markdown
-                    let markdown_file_name = if let Some(base_name) = path
-                        .file_stem()
-                        .and_then(std::ffi::OsStr::to_str)
-                    {
-                        format!("{}.md", base_name)
-                    } else {
-                        format!("{}.md", file_name)
-                    };
-                    (
-                        Some(markdown_content),
-                        "text/markdown".to_string(),
-                        markdown_file_name,
-                    )
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        file_name = %file_name,
-                        error = %e,
-                        "Failed to convert file to markdown, storing without content"
-                    );
-                    // Fall back to storing original file without content
-                    (None, mime_type, file_name)
-                }
-            }
-        }
-        FileType::Image => {
-            let b64 = if file_size <= MAX_IMAGE_BYTES {
-                match fs::read(path) {
-                    Ok(bytes) => Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
-                    Err(e) => {
-                        tracing::warn!(file_name = %file_name, error = %e, "Failed to read image for base64");
-                        None
-                    }
-                }
-            } else {
-                tracing::warn!(file_name = %file_name, file_size, "Image too large for inline encoding");
-                None
-            };
-            (b64, mime_type, file_name)
-        }
-        FileType::Unsupported => {
-            // Unsupported files - try to read as text
-            let text_content = fs::read_to_string(path).ok();
-            (text_content, mime_type, file_name)
-        }
-    };
-
-    Ok(Attachment {
+    let mut attachment = Attachment {
         file_path: file_path.to_string(),
-        file_name: final_file_name,
-        mime_type: final_mime_type,
+        file_name,
+        mime_type,
         file_size,
-        content,
-        description: None,
-    })
+        ..Attachment::default()
+    };
+    // Full text: it is cut to size later, in the send handler.
+    match file_type {
+        FileType::Image => load_image(&mut attachment),
+        _ => match extract::text(path) {
+            Ok(text) => attachment.content = Some(text),
+            Err(e) => attachment.note = Some(e),
+        },
+    }
+    Ok(attachment)
+}
+
+/// Fill in the image data, or the reason why there is none.
+fn load_image(a: &mut Attachment) {
+    match extract::image(Path::new(&a.file_path)) {
+        Ok(image) => {
+            a.mime_type = image.mime;
+            a.content = Some(image.data);
+            a.note = None;
+        }
+        Err(e) => a.note = Some(e),
+    }
+}
+
+/// [`create_attachment`] for async code: reading a large document takes a
+/// while and must not block the server.
+pub async fn load_attachment(path: &Path) -> Result<Attachment> {
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+    let path = path.to_str().ok_or_else(|| anyhow::anyhow!("attachment path is not valid UTF-8"))?.to_string();
+    let task = tokio::task::spawn_blocking(move || create_attachment(&path));
+    tokio::time::timeout(TIMEOUT, task).await.context("Reading the file took too long")??
 }
 
 /// Get MIME type from file extension
@@ -170,8 +132,9 @@ fn get_mime_type_from_extension(extension: &str) -> String {
         "gif" => "image/gif".to_string(),
         "bmp" => "image/bmp".to_string(),
         "webp" => "image/webp".to_string(),
-        "svg" => "image/svg+xml".to_string(),
-        "tiff" => "image/tiff".to_string(),
+        // Source code to a model: no provider accepts SVG images.
+        "svg" => "text/xml".to_string(),
+        "tiff" | "tif" => "image/tiff".to_string(),
         "ico" => "image/x-icon".to_string(),
         // Documents
         "pdf" => "application/pdf".to_string(),
@@ -289,18 +252,7 @@ pub fn hydrate_attachments_for_llm(attachments: &mut [Attachment]) -> Result<()>
         if a.description.is_some() {
             continue;
         }
-        let path = Path::new(&a.file_path);
-        if !path.exists() {
-            tracing::warn!(path = %a.file_path, "Attachment file missing for rehydration");
-            continue;
-        }
-        let meta = fs::metadata(path)?;
-        if meta.len() > MAX_IMAGE_BYTES {
-            tracing::warn!(path = %a.file_path, "Skipping rehydration: image too large");
-            continue;
-        }
-        let bytes = fs::read(path)?;
-        a.content = Some(base64::engine::general_purpose::STANDARD.encode(bytes));
+        load_image(a);
     }
     Ok(())
 }
@@ -353,6 +305,7 @@ mod tests {
             file_size: 8,
             content: None,
             description: Some("a blue square".to_string()),
+            ..Attachment::default()
         };
         hydrate_attachments_for_llm(std::slice::from_mut(&mut attachment)).unwrap();
         assert!(

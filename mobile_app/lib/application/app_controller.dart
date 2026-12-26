@@ -618,12 +618,6 @@ class AppController extends Notifier<AppState> {
   /// Stage a file: upload it and add an attachment chip.
   /// The file is NOT sent until the user taps Send (via [sendPrompt]).
   Future<void> attachFile(File file) async {
-    if (state.activeConversation == null) {
-      state = state.copyWith(
-        infoMessage: 'Please start or select a conversation before attaching a file.',
-      );
-      return;
-    }
     if (_isUploading) {
       state = state.copyWith(infoMessage: 'Upload already in progress, please wait.');
       return;
@@ -648,10 +642,16 @@ class AppController extends Notifier<AppState> {
         mimeType: mimeType,
         fileSize: fileSize,
         file: file,
+        warning: result.warning,
       );
 
       state = state.copyWith(
-        attachedFiles: [...state.attachedFiles, attachment],
+        attachedFiles: [
+          // Attaching the same file again returns the same id.
+          ...state.attachedFiles.where((f) => f.fileId != attachment.fileId),
+          attachment,
+        ],
+        infoMessage: result.warning,
       );
     } catch (e) {
       debugPrint('Error attaching file: $e');

@@ -38,12 +38,11 @@ pub(super) async fn expand_attach_tokens(
     uploads_base: &Path,
     conversation_id: &Uuid,
     max_inline_chars: usize,
-) -> (String, Vec<String>) {
+) -> String {
     if !content.contains("@attach:") {
-        return (content.to_string(), Vec::new());
+        return content.to_string();
     }
 
-    let mut inlined: Vec<String> = Vec::new();
     let mut out = String::with_capacity(content.len());
     let mut last = 0usize;
     for caps in attach_ref_regex().captures_iter(content) {
@@ -54,8 +53,7 @@ pub(super) async fn expand_attach_tokens(
 
         match resolve_attachment_upload_path(uploads_base, conversation_id, uid).await {
             Ok(path) => {
-                let path_str = path.to_string_lossy().to_string();
-                match crate::llm::file_utils::create_attachment(&path_str) {
+                match crate::llm::file_utils::load_attachment(&path).await {
                     Ok(att) if att.mime_type.starts_with("image/") => {
                         // Images cannot be position-placed; drop the token.
                     }
@@ -66,7 +64,6 @@ pub(super) async fn expand_attach_tokens(
                         out.push_str("\n```\n");
                         out.push_str(&truncate_chars(&body, max_inline_chars));
                         out.push_str("\n```\n");
-                        inlined.push(uid.to_string());
                     }
                     Err(_) => out.push_str(whole.as_str()),
                 }
@@ -75,7 +72,7 @@ pub(super) async fn expand_attach_tokens(
         }
     }
     out.push_str(&content[last..]);
-    (out, inlined)
+    out
 }
 
 /// Locate an uploaded file by exact `{attachment_uid}.{ext}` under
@@ -221,7 +218,7 @@ mod tests {
             .unwrap();
 
         let content = format!("before @attach:{text_uid} middle @attach:{img_uid} after");
-        let out = expand_attach_tokens(&content, &base, &conv, 100_000).await.0;
+        let out = expand_attach_tokens(&content, &base, &conv, 100_000).await;
 
         assert!(out.contains("hello inline"), "{out}");
         assert!(!out.contains(&format!("@attach:{text_uid}")), "{out}");
@@ -234,7 +231,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("luna_attach_tok2_{}", std::process::id()));
         let conv = Uuid::new_v4();
         let content = "keep @attach:deadbeefdeadbeefdeadbeefdeadbeef here";
-        let out = expand_attach_tokens(content, &base, &conv, 100_000).await.0;
+        let out = expand_attach_tokens(content, &base, &conv, 100_000).await;
         assert_eq!(out, content);
         let _ = std::fs::remove_dir_all(&base);
     }

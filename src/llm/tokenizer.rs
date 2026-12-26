@@ -26,6 +26,9 @@ pub struct TokenCounter {
     cl100k_encoder: Option<tiktoken_rs::CoreBPE>, // Cached encoder
 }
 
+/// Typical cost of one image; providers charge about 250-1600 tokens.
+const IMAGE_TOKENS: usize = 1_600;
+
 impl TokenCounter {
     /// Create a new token counter for the given model preset
     pub fn new(preset: &ModelPreset) -> Self {
@@ -139,18 +142,15 @@ impl TokenCounter {
                 // File metadata overhead
                 tokens += self.count_tokens(&attachment.file_name);
                 tokens += self.count_tokens(&attachment.mime_type);
-                tokens += 10; // Structure overhead
+                tokens += 60; // Tags, id and note
 
-                // Content tokens
-                if let Some(ref content) = attachment.content {
-                    // Text file content
+                // An image costs a fixed amount, whatever the size of its data.
+                if let Some(ref description) = attachment.description {
+                    tokens += self.count_tokens(description);
+                } else if attachment.mime_type.starts_with("image/") {
+                    tokens += if attachment.content.is_some() { IMAGE_TOKENS } else { 0 };
+                } else if let Some(ref content) = attachment.content {
                     tokens += self.count_tokens(content);
-                } else {
-                    // Binary/image file - estimate from size
-                    // Rough estimate: ~1 token per 4 bytes of base64
-                    // Base64 encoding increases size by ~33%, so:
-                    // tokens ≈ (file_size * 1.33) / 4
-                    tokens += ((attachment.file_size as f32 * 1.33) / 4.0) as usize;
                 }
             }
         }
@@ -177,7 +177,7 @@ impl TokenCounter {
                     || model_lower.contains("gpt-4-0125")
                 {
                     128_000
-                } else if model_lower.contains("gpt-4") {
+                } else if model_lower.contains("gpt-4") && !model_lower.contains("gpt-4.") {
                     8_192
                 } else if model_lower.contains("gpt-3.5-turbo") {
                     16_385
@@ -188,24 +188,20 @@ impl TokenCounter {
                         131_072
                     }
                 } else {
-                    4_096
+                    128_000 // Newer than this list
                 }
             }
             "anthropic" => {
-                if model_lower.contains("claude-3")
-                    || model_lower.contains("claude-3-5-sonnet")
-                    || model_lower.contains("claude-3-opus")
-                    || model_lower.contains("claude-2")
-                {
-                    200_000
+                if model_lower.contains("claude-instant") || model_lower.contains("claude-1") {
+                    100_000
                 } else {
-                    100_000 // Older Claude
+                    200_000
                 }
             }
             "gemini" => {
                 if model_lower.contains("1.5-pro")
                     || model_lower.contains("1.5-flash")
-                    || model_lower.contains("2.0")
+                    || !model_lower.contains("1.0")
                 {
                     1_000_000
                 } else {
@@ -226,7 +222,9 @@ impl TokenCounter {
                     4_096 // Conservative default
                 }
             }
-            _ => 4_096, // Safe default
+            "claude_pro" | "chatgpt_plus" | "google_ai_pro" => 200_000,
+            // Unknown: set `context_window_size` in the preset for better results.
+            _ => 32_768,
         }
     }
 

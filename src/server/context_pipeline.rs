@@ -306,6 +306,15 @@ impl<'a> ContextPipeline<'a> {
                 }
             }
 
+            // Never lose the user's message, even when it alone is too long.
+            if emergency_messages.len() == system_count
+                && let Some(last) = agent_messages.iter().rfind(|m| m.role == Role::User)
+            {
+                let room = safe_limit.saturating_sub(emergency_tokens);
+                emergency_messages.push(crate::llm::attachments::squeeze(last, &token_counter, room));
+            }
+            // Collected newest first.
+            emergency_messages[system_count..].reverse();
             agent_messages = emergency_messages;
             tracing::warn!(
                 message_count = agent_messages.len(),

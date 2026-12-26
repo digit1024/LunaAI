@@ -130,6 +130,7 @@ pub enum Message {
         uid: String,
         original_name: String,
         stored_path: String,
+        warning: Option<String>,
     },
     FileUploadError(String),
 

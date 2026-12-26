@@ -336,6 +336,17 @@ fn spawn_background_workers(ctx: Arc<ServerContext>) {
         spawn_title_generation_thread(ctx.config.clone(), ctx.storage.clone());
     }
     spawn_scheduler_loop(ctx.clone());
+    {
+        let ctx = ctx.clone();
+        tokio::task::spawn_blocking(move || {
+            use crate::services::attachment_repair::repair_old_attachments;
+            match repair_old_attachments(&ctx.storage, ctx.config.attachment_rag.inline_max_chars) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(messages = n, "Repaired attachments of older messages"),
+                Err(e) => tracing::warn!(error = %e, "Failed to repair attachments of older messages"),
+            }
+        });
+    }
     if ctx.config.deep_sleep.enabled {
         if ctx.config.deep_sleep.profile.is_some() {
             tracing::info!(

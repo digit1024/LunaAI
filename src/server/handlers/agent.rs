@@ -306,25 +306,17 @@ impl ServerHandler {
                 let path = resolve_attachment_upload_path(&uploads_base, &conversation_uuid, uid)
                     .await
                     .with_context(|| format!("resolve attachment {}", uid))?;
-                let path_str = path
-                    .to_str()
-                    .ok_or_else(|| anyhow!("attachment path is not valid UTF-8"))?
-                    .to_string();
                 let stem_uid = path
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or(uid)
                     .to_string();
-                let mut att =
-                    crate::llm::file_utils::create_attachment(&path_str).context("create_attachment")?;
+                let mut att = crate::llm::file_utils::load_attachment(&path).await.context("read attachment")?;
                 crate::llm::file_utils::validate_file_for_llm(&att)?;
-
-                if att.mime_type.starts_with("text/") || att.mime_type == "text/markdown" {
-                    att.content = crate::services::attachment_rag::trim_extracted_text_for_inline(
-                        att.content.take(),
-                        rag_cfg.inline_max_chars,
-                    );
+                if let Ok(Some(name)) = self.ctx.storage.upload_name(&stem_uid) {
+                    att.file_name = name;
                 }
+                crate::services::attachment_rag::trim_for_inline(&mut att, rag_cfg.inline_max_chars);
                 resolved_uids.push(stem_uid);
                 resolved_attachments.push(att);
             }
@@ -428,6 +420,9 @@ impl ServerHandler {
         // 4) RAG indexing (network): auxiliary, failures are non-fatal.
         let storage_arc = self.ctx.storage.clone();
         for (att, uid) in resolved_attachments.iter().zip(resolved_uids.iter()) {
+            if att.total_chars.is_none() {
+                continue; // stored whole
+            }
             if let Err(e) = crate::services::attachment_rag::index_large_attachment_if_needed(
                 storage_arc.clone(),
                 emb,
@@ -513,38 +508,29 @@ impl ServerHandler {
             }
         }
 
-        // Expand `@attach:<uid>` positional tokens: text is inlined at the token
-        // and removed from the turn-level attachment list; image tokens are
-        // dropped (the image is attached turn-level).
+        // Expand `@attach:<uid>` tokens that name a file which is not attached
+        // to the message (the converter removed the others).
         let uploads_base = self.ctx.config.uploads_dir();
         let max_inline = self.ctx.config.attachment_rag.inline_max_chars;
-        let mut expansions: Vec<(usize, String, Vec<String>)> = Vec::new();
+        let mut expansions: Vec<(usize, String)> = Vec::new();
         for (index, message) in messages.iter().enumerate() {
             if message.role == Role::User && message.content.contains("@attach:") {
-                let (content, inlined) = super::helpers::expand_attach_tokens(
+                let content = super::helpers::expand_attach_tokens(
                     &message.content,
                     &uploads_base,
                     &conversation_id,
                     max_inline,
                 )
                 .await;
-                expansions.push((index, content, inlined));
+                expansions.push((index, content));
             }
         }
-        for (index, content, inlined) in expansions {
+        for (index, content) in expansions {
             messages[index].content = content;
-            if !inlined.is_empty()
-                && let Some(atts) = messages[index].attachments.as_mut()
-            {
-                atts.retain(|a| {
-                    let uid = std::path::Path::new(&a.file_path)
-                        .file_stem()
-                        .and_then(std::ffi::OsStr::to_str)
-                        .unwrap_or("");
-                    !inlined.iter().any(|inlined_uid| inlined_uid == uid)
-                });
-            }
         }
+
+        let resolved = self.session.active_resolved(&self.ctx.config)?;
+        crate::llm::attachments::fit(&mut messages, resolved.preset());
 
         Ok(messages)
     }

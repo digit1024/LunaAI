@@ -69,12 +69,16 @@ class FileAttachment {
   final int fileSize;
   final File file;
 
+  /// Why Luna can't read the file, if so.
+  final String? warning;
+
   const FileAttachment({
     required this.fileId,
     required this.fileName,
     required this.mimeType,
     required this.fileSize,
     required this.file,
+    this.warning,
   });
 }
 
@@ -85,10 +89,14 @@ class UploadResult {
   /// Full path on server (config_dir/uploads/{uid}.{ext})
   final String storedPath;
 
+  /// Set when Luna can't read the file, e.g. a scanned PDF.
+  final String? warning;
+
   UploadResult({
     required this.uid,
     required this.originalName,
     required this.storedPath,
+    this.warning,
   });
 }
 
@@ -146,6 +154,7 @@ class FileClient {
         uid: uid,
         originalName: originalName,
         storedPath: storedPath,
+        warning: json['warning'] as String?,
       );
     }
     throw Exception(

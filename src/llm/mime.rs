@@ -41,18 +41,50 @@ pub fn is_known_ext(ext: &str) -> bool {
     is_image_ext(ext) || is_document_ext(ext) || is_text_ext(ext)
 }
 
-/// True when the bytes look like UTF-8 text (no NUL, decodable head).
+/// Byte order mark of UTF-16 text.
+fn has_utf16_bom(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF])
+}
+
+/// True when the bytes look like text: UTF-8, UTF-16 with a byte order mark,
+/// or an older 8-bit encoding (no NUL and no unusual control characters).
 pub fn looks_like_text(bytes: &[u8]) -> bool {
+    if has_utf16_bom(bytes) {
+        return bytes.len() % 2 == 0;
+    }
     let head = &bytes[..bytes.len().min(8192)];
     if head.contains(&0) {
         return false;
     }
-    if std::str::from_utf8(head).is_ok() {
-        return true;
+    // The 8 KiB cut may have split a multi-byte char.
+    match std::str::from_utf8(head) {
+        Ok(_) => return true,
+        Err(e) if e.error_len().is_none() => return true,
+        Err(_) => {}
     }
-    // The 8 KiB cut may have split a multi-byte char; retry a few bytes shorter.
-    let trim = head.len().saturating_sub(3);
-    std::str::from_utf8(&head[..trim]).is_ok()
+    let control = |b: &u8| *b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B);
+    let ascii = head.iter().filter(|b| b.is_ascii()).count();
+    !head.iter().any(control) && ascii * 10 >= head.len() * 6
+}
+
+/// Decode text in whatever encoding it is.
+pub fn decode_text(bytes: &[u8]) -> String {
+    if let Some((encoding, bom)) = encoding_rs::Encoding::for_bom(bytes) {
+        return encoding.decode_without_bom_handling(&bytes[bom..]).0.into_owned();
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+    detector.feed(bytes, true);
+    detector.guess(None, chardetng::Utf8Detection::Allow).decode(bytes).0.into_owned()
+}
+
+/// A HEIC/HEIF photo (default format of iPhones and some Androids).
+pub fn is_heic(bytes: &[u8]) -> bool {
+    bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && matches!(&bytes[8..12], b"heic" | b"heix" | b"hevc" | b"heim" | b"heis" | b"mif1" | b"msf1" | b"avif")
 }
 
 /// Detect a type from leading magic bytes. `None` = unrecognized binary.

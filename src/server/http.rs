@@ -37,6 +37,17 @@ pub struct AttachFileResponse {
     pub original_name: String,
     /// Full path on server: config_dir/uploads/{uid}.{ext}
     pub stored_path: String,
+    /// Set when Luna can't read the file, e.g. a scanned PDF.
+    pub warning: Option<String>,
+}
+
+/// Why the stored file at `path` is of no use to a model, if so.
+async fn unreadable_reason(path: &StdPath, name: &str) -> Option<String> {
+    let reason = match crate::llm::file_utils::load_attachment(path).await {
+        Ok(attachment) => attachment.note?,
+        Err(e) => e.to_string(),
+    };
+    Some(format!("Luna can't read {name}: {reason}."))
 }
 
 #[derive(Debug, Serialize)]
@@ -323,6 +334,8 @@ pub async fn attach_file_handler(
                 let existing_path =
                     target_dir.join(format!("{}.{}", existing.uid, existing.ext));
                 match tokio::fs::symlink_metadata(&existing_path).await {
+                    // Under another name it is stored again, to keep the name.
+                    Ok(_) if existing.original_name != original_name => {}
                     Ok(m) if !m.file_type().is_symlink() => {
                         tracing::info!(
                             uid = %existing.uid,
@@ -331,6 +344,7 @@ pub async fn attach_file_handler(
                         );
                         return Ok(Json(AttachFileResponse {
                             uid: existing.uid,
+                            warning: unreadable_reason(&existing_path, &original_name).await,
                             original_name,
                             stored_path: existing_path.display().to_string(),
                         }));
@@ -385,6 +399,7 @@ pub async fn attach_file_handler(
 
     Ok(Json(AttachFileResponse {
         uid: uid.to_string(),
+        warning: unreadable_reason(&path, &original_name).await,
         original_name,
         stored_path,
     }))
@@ -430,6 +445,17 @@ pub async fn remove_file_handler(
         || !uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return Err(StatusCode::BAD_REQUEST);
+    }
+
+    // The same file may be part of a message already sent: identical uploads
+    // share one id.
+    match ctx.storage.upload_in_use(&uid) {
+        Ok(false) => {}
+        Ok(true) => return Ok(Json(RemoveFileResponse { success: true })),
+        Err(e) => {
+            tracing::warn!(error = %e, uid = %uid, "Could not check whether the upload is in use; keeping it");
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
     }
 
     let uploads_base = ctx.config.uploads_dir();

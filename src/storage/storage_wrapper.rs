@@ -743,6 +743,24 @@ impl Storage {
         self.sqlite.find_upload_by_hash(sha256, conversation_key)
     }
 
+    /// The name a file had when it was uploaded.
+    pub fn upload_name(&self, uid: &str) -> SqliteResult<Option<String>> {
+        self.sqlite.upload_name(uid)
+    }
+
+    /// Whether any message still refers to an uploaded file.
+    pub fn upload_in_use(&self, uid: &str) -> SqliteResult<bool> {
+        self.sqlite.upload_in_use(uid)
+    }
+
+    /// Row id and attachments of every message that has any.
+    pub fn messages_with_attachments(
+        &self,
+        conversation_id: Option<&str>,
+    ) -> SqliteResult<Vec<(i64, Vec<crate::llm::Attachment>)>> {
+        self.sqlite.messages_with_attachments(conversation_id)
+    }
+
     /// Remove an uploads-index row by uid.
     pub fn delete_upload_record(&self, uid: &str) -> SqliteResult<()> {
         self.sqlite.delete_upload_record(uid)

@@ -136,7 +136,9 @@ impl MessageConverter {
                         {
                             warn!(error = %e, "Failed to hydrate attachments from disk");
                         }
-                        LlmMessage::new_with_attachments(role.clone(), content.clone(), cloned)
+                        // The files are attached; markers only matter to old clients.
+                        let content = crate::llm::attachments::strip_markers(&content, &cloned);
+                        LlmMessage::new_with_attachments(role.clone(), content, cloned)
                     } else {
                         LlmMessage::new(role.clone(), content)
                     }

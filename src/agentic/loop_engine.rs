@@ -4,7 +4,7 @@ use super::tool_definitions::{
     list_scheduled_tasks_tool_definition, publish_image_tool_definition,
     store_memory_tool_definition, search_memory_tool_definition,
     search_memory_by_category_tool_definition, delete_memory_tool_definition,
-    search_attachment_chunks_tool_definition, vision_analyze_tool_definition,
+    read_attachment_tool_definition, search_attachment_chunks_tool_definition, vision_analyze_tool_definition,
     search_history_tool_definition, list_conversations_tool_definition,
     get_conversation_messages_tool_definition, spawn_worker_tool_definition,
 };
@@ -103,6 +103,35 @@ async fn resolve_uploaded_attachment(
 ) -> Option<std::path::PathBuf> {
     // Shared, symlink-rejecting implementation (SMELL-1).
     crate::uploads::find_scoped(uploads_base, conversation.as_ref(), uid).await
+}
+
+/// One part of a long text, from `offset` or from just before `find`.
+fn attachment_part(text: &str, offset: usize, find: Option<&str>) -> Result<String, String> {
+    const PART: usize = 20_000;
+    const CONTEXT: usize = 500;
+    let chars: Vec<char> = text.chars().collect();
+    let total = chars.len();
+    if offset >= total {
+        return Err(format!("offset {offset} is past the end of the file ({total} characters)"));
+    }
+    let start = match find {
+        None => offset,
+        Some(find) => {
+            // Per character, so that positions stay aligned with `chars`.
+            let lower = |c: &char| c.to_lowercase().next().unwrap_or(*c);
+            let needle: Vec<char> = find.chars().map(|c| lower(&c)).collect();
+            let haystack: Vec<char> = chars[offset..].iter().map(lower).collect();
+            let hit = haystack
+                .windows(needle.len())
+                .position(|w| w == needle)
+                .ok_or_else(|| format!("'{find}' does not occur after character {offset}"))?;
+            (offset + hit).saturating_sub(CONTEXT).max(offset)
+        }
+    };
+    let end = (start + PART).min(total);
+    let part: String = chars[start..end].iter().collect();
+    let more = if end < total { format!("; continue with offset {end}") } else { "; end of file".into() };
+    Ok(format!("[Characters {start}-{end} of {total}{more}]\n{part}"))
 }
 
 /// Resolve a workspace path and require it to stay within `root`.
@@ -362,6 +391,9 @@ impl AgenticLoop {
             }
             if allow("delete_memory") {
                 upsert_tool_definition(&mut defs, delete_memory_tool_definition());
+            }
+            if self.app_config.is_some() && allow("read_attachment") {
+                upsert_tool_definition(&mut defs, read_attachment_tool_definition());
             }
             if allow("search_attachment_chunks") {
                 upsert_tool_definition(&mut defs, search_attachment_chunks_tool_definition());
@@ -911,6 +943,8 @@ impl AgenticLoop {
             || tool_call.name == "delete_memory"
         {
             Some(self.execute_memory_tool(tool_call, run_context).await)
+        } else if tool_call.name == "read_attachment" {
+            Some(self.execute_read_attachment(tool_call, run_context).await)
         } else if tool_call.name == "search_attachment_chunks" {
             Some(
                 self.execute_attachment_search_tool(tool_call, run_context)
@@ -2289,6 +2323,30 @@ impl AgenticLoop {
         }
     }
 
+    async fn execute_read_attachment(&self, tool_call: &ToolCall, run_context: Option<&RunContext>) -> ToolResult {
+        let error = |e: String| ToolResult { content: format!("read_attachment: {e}"), is_error: true };
+        let (Some(config), Some(conversation)) =
+            (self.app_config.as_deref(), run_context.and_then(|c| c.conversation_id))
+        else {
+            return error("requires an active conversation".into());
+        };
+        let params = &tool_call.parameters;
+        let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let Some(path) = resolve_uploaded_attachment(&config.uploads_dir(), Some(conversation), id).await else {
+            return error(format!("there is no attached file with id '{id}'"));
+        };
+        let offset = params.get("offset").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+        let find = params.get("find").and_then(|v| v.as_str()).map(str::trim).filter(|f| !f.is_empty());
+        match tokio::task::spawn_blocking(move || crate::llm::extract::text(&path)).await {
+            Ok(Ok(text)) => match attachment_part(&text, offset, find) {
+                Ok(content) => ToolResult { content, is_error: false },
+                Err(e) => error(e),
+            },
+            Ok(Err(e)) => error(e),
+            Err(_) => error("the file could not be processed".into()),
+        }
+    }
+
     async fn execute_attachment_search_tool(
         &self,
         tool_call: &ToolCall,
@@ -2636,5 +2694,22 @@ mod vision_tool_tests {
             Some(&cfg),
         )
         .is_err());
+    }
+}
+
+#[cfg(test)]
+mod attachment_part_tests {
+    use super::attachment_part;
+
+    #[test]
+    fn parts_cover_the_file() {
+        let text = format!("{}Needle Żółw{}", "a".repeat(30_000), "b".repeat(10));
+        let first = attachment_part(&text, 0, None).unwrap();
+        assert!(first.starts_with("[Characters 0-20000 of 30021; continue with offset 20000]"), "{}", &first[..80]);
+        assert!(attachment_part(&text, 20_000, None).unwrap().contains("end of file"));
+        let found = attachment_part(&text, 0, Some("needle żółw")).unwrap();
+        assert!(found.starts_with("[Characters 29500-30021"), "{}", &found[..60]);
+        assert!(attachment_part(&text, 0, Some("missing")).is_err());
+        assert!(attachment_part(&text, 30_021, None).is_err());
     }
 }
