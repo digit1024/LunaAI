@@ -217,7 +217,211 @@ String mcpFriendlyError(
           'Add a client_id to the server config.';
     case 'connect_failed':
       return "Can't reach $host — check the URL or your network.";
+    case 'name_taken':
+      return 'A server with that name already exists';
+    case 'url_not_allowed':
+      return 'Luna only connects to https URLs on the public internet '
+          '(local http allowed)';
+    case 'invalid_name':
+      return 'Use 1–48 characters: a–z, 0–9, _ or -';
+    case 'invalid_url':
+      return "That URL isn't valid or can't be resolved";
+    case 'not_editable':
+      return '$label is defined outside mcp_config.json and '
+          "can't be changed from the app";
+    case 'unknown_profile':
+      return 'One of the selected profiles no longer exists';
+    case 'config_write_failed':
+      return "Luna couldn't save the MCP server config";
     default:
       return message.isEmpty ? 'Something went wrong.' : message;
   }
+}
+
+/// Allowed server names (`[a-z0-9_-]{1,48}`).
+final RegExp kMcpServerNamePattern = RegExp(r'^[a-z0-9_-]{1,48}$');
+
+/// A curated preset from `GET /api/mcp-gallery`.
+class McpGalleryEntry {
+  final String id;
+  final String displayName;
+  final String url;
+
+  /// `none` | `oauth` | `headers`
+  final String auth;
+  final String description;
+  final String docsUrl;
+  final bool needsClientId;
+  final String? clientIdHint;
+  final String? headerHint;
+
+  /// A configured server already uses this URL.
+  final bool installed;
+
+  const McpGalleryEntry({
+    required this.id,
+    required this.displayName,
+    required this.url,
+    required this.auth,
+    this.description = '',
+    this.docsUrl = '',
+    this.needsClientId = false,
+    this.clientIdHint,
+    this.headerHint,
+    this.installed = false,
+  });
+
+  factory McpGalleryEntry.fromJson(Map<String, dynamic> json) =>
+      McpGalleryEntry(
+        id: json['id'] as String? ?? '',
+        displayName: json['display_name'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        auth: json['auth'] as String? ?? 'none',
+        description: json['description'] as String? ?? '',
+        docsUrl: json['docs_url'] as String? ?? '',
+        needsClientId: json['needs_client_id'] as bool? ?? false,
+        clientIdHint: json['client_id_hint'] as String?,
+        headerHint: json['header_hint'] as String?,
+        installed: json['installed'] as bool? ?? false,
+      );
+}
+
+/// `result` of `POST /api/mcp-servers/probe`.
+enum McpProbeKind {
+  noAuth,
+  oauth,
+  needsHeaders,
+  notMcp,
+  unreachable;
+
+  static McpProbeKind parse(String? raw) => switch (raw) {
+        'no_auth' => McpProbeKind.noAuth,
+        'oauth' => McpProbeKind.oauth,
+        'needs_headers' => McpProbeKind.needsHeaders,
+        'not_mcp' => McpProbeKind.notMcp,
+        _ => McpProbeKind.unreachable,
+      };
+}
+
+class McpProbeResult {
+  final McpProbeKind result;
+  final int? toolCount;
+  final List<String> tools;
+  final String? issuer;
+  final List<String> scopes;
+  final bool? dcrSupported;
+  final bool needsClientId;
+  final String suggestedName;
+  final String suggestedDisplayName;
+  final String? error;
+
+  const McpProbeResult({
+    required this.result,
+    this.toolCount,
+    this.tools = const [],
+    this.issuer,
+    this.scopes = const [],
+    this.dcrSupported,
+    this.needsClientId = false,
+    this.suggestedName = '',
+    this.suggestedDisplayName = '',
+    this.error,
+  });
+
+  /// Host of [issuer] (falls back to the raw value).
+  String? get issuerHost {
+    final i = issuer;
+    if (i == null) return null;
+    final h = Uri.tryParse(i)?.host;
+    return (h != null && h.isNotEmpty) ? h : i;
+  }
+
+  factory McpProbeResult.fromJson(Map<String, dynamic> json) => McpProbeResult(
+        result: McpProbeKind.parse(json['result'] as String?),
+        toolCount: (json['tool_count'] as num?)?.toInt(),
+        tools: (json['tools'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+        issuer: json['issuer'] as String?,
+        scopes: (json['scopes'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+        dcrSupported: json['dcr_supported'] as bool?,
+        needsClientId: json['needs_client_id'] as bool? ?? false,
+        suggestedName: json['suggested_name'] as String? ?? '',
+        suggestedDisplayName: json['suggested_display_name'] as String? ?? '',
+        error: json['error'] as String?,
+      );
+}
+
+/// Body of `POST /api/mcp-servers`.
+class McpAddRequest {
+  final String name;
+  final String url;
+  final String? displayName;
+  final Map<String, String> headers;
+  final String? clientId;
+  final String? clientSecret;
+  final String? scope;
+  final List<String> enableForProfiles;
+
+  const McpAddRequest({
+    required this.name,
+    required this.url,
+    this.displayName,
+    this.headers = const {},
+    this.clientId,
+    this.clientSecret,
+    this.scope,
+    this.enableForProfiles = const [],
+  });
+
+  static String? _clean(String? s) {
+    final t = s?.trim();
+    return (t == null || t.isEmpty) ? null : t;
+  }
+
+  Map<String, dynamic> toJson() {
+    final auth = {
+      if (_clean(clientId) != null) 'client_id': _clean(clientId),
+      if (_clean(clientSecret) != null) 'client_secret': _clean(clientSecret),
+      if (_clean(scope) != null) 'scope': _clean(scope),
+    };
+    return {
+      'name': name.trim(),
+      'url': url.trim(),
+      if (_clean(displayName) != null) 'display_name': _clean(displayName),
+      if (headers.isNotEmpty) 'headers': headers,
+      if (auth.isNotEmpty) 'auth': auth,
+      if (enableForProfiles.isNotEmpty) 'enable_for_profiles': enableForProfiles,
+    };
+  }
+}
+
+/// `201` response of `POST /api/mcp-servers`.
+class McpAddResult {
+  final MCPServerInfo server;
+  final List<String> profilesWithAccess;
+  final List<String> profilesWithoutAccess;
+
+  const McpAddResult({
+    required this.server,
+    this.profilesWithAccess = const [],
+    this.profilesWithoutAccess = const [],
+  });
+
+  factory McpAddResult.fromJson(Map<String, dynamic> json) => McpAddResult(
+        server: MCPServerInfo.fromJson(json),
+        profilesWithAccess: (json['profiles_with_access'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+        profilesWithoutAccess:
+            (json['profiles_without_access'] as List<dynamic>?)
+                    ?.map((e) => e.toString())
+                    .toList() ??
+                const [],
+      );
 }

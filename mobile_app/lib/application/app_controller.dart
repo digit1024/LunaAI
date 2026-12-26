@@ -10,6 +10,7 @@ import '../core/config/server_config.dart';
 import '../data/http/file_client.dart'
     show FileAttachment, FileClient, mimeTypeFromExtension;
 import '../data/http/mcp_client.dart';
+import '../data/http/mcp_dto.dart';
 import '../data/ws/luna_ws_client.dart';
 import '../data/ws/ws_dto.dart';
 import '../services/foreground_guard.dart';
@@ -62,7 +63,7 @@ class AppController extends Notifier<AppState> {
     _notifications = ref.read(notificationServiceProvider);
     _guard = ref.read(foregroundGuardProvider);
     _mcp = McpOAuthCoordinator(
-      api: () => McpClient(ref.read(serverConfigProvider), httpClient: _mcpHttp),
+      api: mcpApi,
       webAuth: ref.read(webAuthProvider),
       browser: ref.read(externalBrowserProvider),
       onChanged: (mcp) => state = state.copyWith(
@@ -355,6 +356,37 @@ class AppController extends Notifier<AppState> {
   Future<void> openMcpSignInPage(String name) => _mcp.openSignInPage(name);
 
   void dismissMcpError(String name) => _mcp.dismissError(name);
+
+  /// Client for the MCP management API (current server config).
+  McpApi mcpApi() =>
+      McpClient(ref.read(serverConfigProvider), httpClient: _mcpHttp);
+
+  Future<List<McpGalleryEntry>> loadMcpGallery() => mcpApi().gallery();
+
+  /// Adds a server; with [authorize], OAuth sign-in starts right away. API
+  /// errors are rethrown (as [McpApiException]) for the add form.
+  Future<McpAddResult> addMcpServer(
+    McpAddRequest request, {
+    bool authorize = false,
+  }) async {
+    final result = await _mcp.addServer(request, authorize: authorize);
+    final missing = result.profilesWithoutAccess;
+    if (missing.isNotEmpty) {
+      state = state.copyWith(
+        infoMessage: '${result.server.label} added. Not available to '
+            '${missing.join(', ')} — their tools policy doesn\'t include it.',
+      );
+    } else if (!authorize) {
+      state = state.copyWith(infoMessage: '${result.server.label} added');
+    }
+    return result;
+  }
+
+  /// Removes the server from the config; the UI confirms first.
+  Future<void> removeMcp(String name) => _mcp.remove(name);
+
+  Future<void> setMcpDisabled(String name, bool disabled) =>
+      _mcp.setDisabled(name, disabled);
 
   void toggleMcpServerExpand(String serverName) {
     final expanded = Set<String>.from(state.expandedMcpServers);

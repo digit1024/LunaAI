@@ -523,6 +523,46 @@ class McpOAuthCoordinator {
     await _entryOp(name, (a) => a.restart(name));
   }
 
+  /// Adds a server (`POST /api/mcp-servers`). With [authorize], an OAuth
+  /// server that needs sign-in starts it right away (not awaited: it waits
+  /// for the browser). API errors are rethrown for the add form.
+  Future<McpAddResult> addServer(
+    McpAddRequest request, {
+    bool authorize = false,
+  }) async {
+    final result = await api().addServer(request);
+    _upsert(result.server);
+    _emit();
+    final status = result.server.status;
+    if (authorize &&
+        (status == MCPServerStatusEnum.needsAuth ||
+            status == MCPServerStatusEnum.authExpired)) {
+      unawaited(this.authorize(result.server.name));
+    }
+    return result;
+  }
+
+  /// Deletes the server from the config (caller confirms first).
+  Future<void> remove(String name) async {
+    _setError(name, null);
+    _emit();
+    try {
+      await api().deleteServer(name);
+    } catch (e) {
+      _setError(name, _cardError(name, e));
+      _emit();
+      return;
+    }
+    removeServer(name);
+  }
+
+  /// Disable / Enable (`PATCH {disabled}`).
+  Future<void> setDisabled(String name, bool disabled) async {
+    _setError(name, null);
+    _emit();
+    await _entryOp(name, (a) => a.patchServer(name, disabled: disabled));
+  }
+
   void dismissError(String name) {
     if (!_errors.containsKey(name)) return;
     _setError(name, null);

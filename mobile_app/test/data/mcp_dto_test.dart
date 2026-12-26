@@ -169,4 +169,121 @@ void main() {
     expect(ServerEvent.fromJson({'type': 'mcp_server_updated'}),
         isA<UnknownEvent>());
   });
+
+  // ---- Add connector ----
+  test('parses gallery entries', () {
+    final g = McpGalleryEntry.fromJson({
+      'id': 'github',
+      'display_name': 'GitHub',
+      'url': 'https://api.githubcopilot.com/mcp/',
+      'auth': 'oauth',
+      'description': 'Repos',
+      'docs_url': 'https://github.com/github/github-mcp-server',
+      'needs_client_id': true,
+      'client_id_hint': 'Create an OAuth app',
+      'installed': true,
+    });
+    expect(g.id, 'github');
+    expect(g.auth, 'oauth');
+    expect(g.needsClientId, isTrue);
+    expect(g.clientIdHint, 'Create an OAuth app');
+    expect(g.headerHint, isNull);
+    expect(g.installed, isTrue);
+
+    final minimal = McpGalleryEntry.fromJson(
+        {'id': 'dw', 'display_name': 'DeepWiki', 'url': 'u', 'auth': 'none'});
+    expect(minimal.needsClientId, isFalse);
+    expect(minimal.installed, isFalse);
+  });
+
+  test('parses probe results', () {
+    final oauth = McpProbeResult.fromJson({
+      'result': 'oauth',
+      'issuer': 'https://auth.notion.com/',
+      'scopes': ['read'],
+      'dcr_supported': false,
+      'needs_client_id': true,
+      'suggested_name': 'notion',
+      'suggested_display_name': 'Notion',
+    });
+    expect(oauth.result, McpProbeKind.oauth);
+    expect(oauth.issuerHost, 'auth.notion.com');
+    expect(oauth.needsClientId, isTrue);
+    expect(oauth.dcrSupported, isFalse);
+    expect(oauth.suggestedDisplayName, 'Notion');
+
+    final noAuth = McpProbeResult.fromJson({
+      'result': 'no_auth',
+      'tool_count': 2,
+      'tools': ['a', 'b'],
+      'suggested_name': 'dw',
+      'suggested_display_name': 'Dw',
+    });
+    expect(noAuth.result, McpProbeKind.noAuth);
+    expect(noAuth.toolCount, 2);
+    expect(noAuth.tools, ['a', 'b']);
+
+    for (final (raw, kind) in [
+      ('needs_headers', McpProbeKind.needsHeaders),
+      ('not_mcp', McpProbeKind.notMcp),
+      ('unreachable', McpProbeKind.unreachable),
+      ('weird', McpProbeKind.unreachable),
+    ]) {
+      expect(McpProbeResult.fromJson({'result': raw}).result, kind);
+    }
+  });
+
+  test('add request JSON omits empty fields and trims', () {
+    expect(
+      const McpAddRequest(name: ' dw ', url: ' https://x/mcp ', displayName: ' ')
+          .toJson(),
+      {'name': 'dw', 'url': 'https://x/mcp'},
+    );
+    expect(
+      const McpAddRequest(
+        name: 'gh',
+        url: 'https://x/mcp',
+        displayName: 'GitHub',
+        headers: {'Authorization': 'Bearer k'},
+        clientId: ' cid ',
+        clientSecret: '',
+        scope: 'repo',
+        enableForProfiles: ['default', 'work'],
+      ).toJson(),
+      {
+        'name': 'gh',
+        'url': 'https://x/mcp',
+        'display_name': 'GitHub',
+        'headers': {'Authorization': 'Bearer k'},
+        'auth': {'client_id': 'cid', 'scope': 'repo'},
+        'enable_for_profiles': ['default', 'work'],
+      },
+    );
+  });
+
+  test('parses add result', () {
+    final r = McpAddResult.fromJson({
+      'name': 'dw',
+      'status': 'connected',
+      'tool_count': 3,
+      'profiles_with_access': ['default'],
+      'profiles_without_access': ['kids'],
+    });
+    expect(r.server.name, 'dw');
+    expect(r.server.toolCount, 3);
+    expect(r.profilesWithAccess, ['default']);
+    expect(r.profilesWithoutAccess, ['kids']);
+  });
+
+  test('friendly copy for add errors', () {
+    String f(String code) =>
+        mcpFriendlyError(code, label: 'X', host: 'h', message: 'raw');
+    expect(f('name_taken'), 'A server with that name already exists');
+    expect(f('url_not_allowed'),
+        'Luna only connects to https URLs on the public internet (local http allowed)');
+    expect(f('invalid_headers'), 'raw');
+    expect(kMcpServerNamePattern.hasMatch('my_server-1'), isTrue);
+    expect(kMcpServerNamePattern.hasMatch('My Server'), isFalse);
+    expect(kMcpServerNamePattern.hasMatch('a' * 49), isFalse);
+  });
 }

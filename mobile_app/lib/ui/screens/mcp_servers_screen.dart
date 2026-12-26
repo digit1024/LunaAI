@@ -6,6 +6,7 @@ import '../../application/app_state.dart';
 import '../../application/mcp_oauth.dart';
 import '../../data/http/mcp_dto.dart';
 import '../widgets/mcp_status_badge.dart';
+import 'mcp_add_screen.dart';
 import '../widgets/swipe_list_tile.dart';
 
 class McpServersScreen extends ConsumerStatefulWidget {
@@ -98,6 +99,15 @@ class _McpServersScreenState extends ConsumerState<McpServersScreen> {
         ],
       ),
       body: _McpServersBody(state: state, controller: controller),
+      floatingActionButton: state.connection == ConnectionStatus.online
+          ? FloatingActionButton.extended(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const McpAddScreen()),
+              ),
+              icon: const Icon(Icons.add),
+              label: const Text('Add connector'),
+            )
+          : null,
     );
   }
 }
@@ -134,7 +144,7 @@ class _McpServersBody extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: controller.loadMcpServers,
       child: ListView.builder(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.only(top: 8, bottom: 88),
         itemCount: state.mcpServers.length,
         itemBuilder: (context, index) {
           final server = state.mcpServers[index];
@@ -211,6 +221,71 @@ class _McpServerCard extends StatelessWidget {
     }
   }
 
+  bool get _disabled => server.status == MCPServerStatusEnum.disabled;
+
+  Future<void> _confirmRemove(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove ${server.label}?'),
+        content: Text(
+          'Luna will delete ${server.label} from its MCP config'
+          '${server.isOAuth ? ' and forget its sign-in' : ''}. '
+          'You can add it again later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.removeMcp(server.name);
+    }
+  }
+
+  Widget _overflowMenu(BuildContext context) {
+    return PopupMenuButton<_CardAction>(
+      tooltip: 'More',
+      padding: EdgeInsets.zero,
+      icon: const Icon(Icons.more_vert, size: 20),
+      onSelected: (action) {
+        switch (action) {
+          case _CardAction.disconnect:
+            _confirmDisconnect(context);
+          case _CardAction.toggleDisabled:
+            controller.setMcpDisabled(server.name, !_disabled);
+          case _CardAction.remove:
+            _confirmRemove(context);
+        }
+      },
+      itemBuilder: (_) => [
+        if (_canDisconnect)
+          const PopupMenuItem(
+            value: _CardAction.disconnect,
+            child: Text('Disconnect'),
+          ),
+        PopupMenuItem(
+          value: _CardAction.toggleDisabled,
+          child: Text(_disabled ? 'Enable' : 'Disable'),
+        ),
+        const PopupMenuItem(
+          value: _CardAction.remove,
+          child: Text('Remove'),
+        ),
+      ],
+    );
+  }
+
   void _showDetails(BuildContext context) {
     showDialog<void>(
       context: context,
@@ -260,6 +335,12 @@ class _McpServerCard extends StatelessWidget {
           FilledButton(
             onPressed: () => controller.authorizeMcp(name),
             child: const Text('Reconnect'),
+          ),
+        ],
+      MCPServerStatusEnum.disabled => [
+          OutlinedButton(
+            onPressed: () => controller.setMcpDisabled(name, false),
+            child: const Text('Enable'),
           ),
         ],
       MCPServerStatusEnum.failed => [
@@ -318,6 +399,11 @@ class _McpServerCard extends StatelessWidget {
                     ),
                   ),
                 McpStatusBadge(view: view),
+                SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: _overflowMenu(context),
+                ),
               ],
             ),
             subtitle: Text(subtitle),
@@ -383,20 +469,35 @@ class _McpServerCard extends StatelessWidget {
 
     return SwipeListTile(
       slidableKey: ValueKey('mcp-${server.name}'),
-      endActions: _canDisconnect
-          ? [
-              SwipeAction(
-                icon: Icons.link_off,
-                label: 'Disconnect',
-                backgroundColor: colorScheme.error,
-                onPressed: () => _confirmDisconnect(context),
-              ),
-            ]
-          : const [],
+      startActions: [
+        SwipeAction(
+          icon: _disabled ? Icons.play_arrow : Icons.pause,
+          label: _disabled ? 'Enable' : 'Disable',
+          backgroundColor: colorScheme.secondary,
+          onPressed: () => controller.setMcpDisabled(server.name, !_disabled),
+        ),
+      ],
+      endActions: [
+        if (_canDisconnect)
+          SwipeAction(
+            icon: Icons.link_off,
+            label: 'Disconnect',
+            backgroundColor: colorScheme.tertiary,
+            onPressed: () => _confirmDisconnect(context),
+          ),
+        SwipeAction(
+          icon: Icons.delete_outline,
+          label: 'Remove',
+          backgroundColor: colorScheme.error,
+          onPressed: () => _confirmRemove(context),
+        ),
+      ],
       child: card,
     );
   }
 }
+
+enum _CardAction { disconnect, toggleDisabled, remove }
 
 /// "Paste the URL you were redirected to" fallback.
 class _PasteSheet extends ConsumerStatefulWidget {
