@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../application/app_state.dart';
 import '../../voice/voice_conversation.dart';
@@ -132,7 +133,15 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
   @override
   Widget build(BuildContext context) {
     final palette = voiceOrbPalette(widget.state);
-    return Material(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // Light icons on the dark background, which runs behind both bars.
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: Brightness.light,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: Material(
       color: Colors.transparent,
       child: Stack(
         fit: StackFit.expand,
@@ -189,6 +198,7 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

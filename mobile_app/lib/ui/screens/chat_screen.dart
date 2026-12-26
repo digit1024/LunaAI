@@ -33,6 +33,7 @@ import '../../data/http/mcp_dto.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/mcp_auth_prompt_card.dart';
 import '../widgets/typing_bubble.dart';
+import '../widgets/full_screen_layer.dart';
 import '../widgets/voice_mode_overlay.dart';
 import 'settings_screen.dart';
 import 'voice_settings_screen.dart';
@@ -479,6 +480,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _enterVoiceMode() async {
+    // The keyboard would cover the full-screen voice view.
+    _focusNode.unfocus();
     await ref.read(voicePreferencesProvider.notifier).ensureLoaded();
     final prefs = ref.read(voicePreferencesProvider);
     final provider = VoiceCatalog.provider(prefs.stt.providerId);
@@ -635,6 +638,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final state = ref.watch(appControllerProvider);
     final controller = ref.read(appControllerProvider.notifier);
     final config = ref.watch(serverConfigProvider);
+    final voicePrefs = ref.watch(voicePreferencesProvider);
     final heading = state.activeConversation?.title ?? 'AI Chat';
 
     ref.listen<String?>(
@@ -693,11 +697,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return PopScope(
       canPop: false,
       onPopInvoked: (didPop) {
-        if (!didPop) {
+        if (didPop) return;
+        // Voice mode covers the whole screen: back leaves it first.
+        if (ref.read(appControllerProvider).isVoiceModeActive) {
+          controller.stopVoiceMode();
+        } else {
           controller.openConversations();
         }
       },
-      child: Scaffold(
+      child: FullScreenLayer(
+        layer: state.isVoiceModeActive
+            ? VoiceModeOverlay(
+                state: state.voiceModeState,
+                inputMode: voicePrefs.inputMode,
+                bargeIn: voicePrefs.bargeIn,
+                conversation: _voice,
+                errorMessage: state.voiceModeError,
+                onClose: controller.stopVoiceMode,
+                onRetry: _retryVoiceMode,
+                onOpenSettings: _openVoiceSettings,
+              )
+            : null,
+        child: Scaffold(
         drawer: _ChatDrawer(
           profile: state.currentProfile.isNotEmpty ? state.currentProfile : config.profile,
           availableProfiles: state.availableProfiles,
@@ -794,18 +815,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
               if (state.chatMessages.isEmpty && !state.streaming)
                 const IgnorePointer(child: _EmptyChat()),
-              // Voice mode overlay
-              if (state.isVoiceModeActive)
-                VoiceModeOverlay(
-                  state: state.voiceModeState,
-                  inputMode: ref.watch(voicePreferencesProvider).inputMode,
-                  bargeIn: ref.watch(voicePreferencesProvider).bargeIn,
-                  conversation: _voice,
-                  errorMessage: state.voiceModeError,
-                  onClose: controller.stopVoiceMode,
-                  onRetry: _retryVoiceMode,
-                  onOpenSettings: _openVoiceSettings,
-                ),
             ],
           ),
         ),
@@ -835,6 +844,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
       ],
     ),
+        ),
       ),
     );
   }
