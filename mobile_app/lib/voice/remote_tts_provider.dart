@@ -9,6 +9,7 @@ import '../services/tts_provider.dart';
 import '../tts/tts_audio_sink.dart';
 import '../tts/tts_playback_pipeline.dart';
 import '../tts/tts_text_chunker.dart';
+import 'voice_audio_route.dart';
 import 'voice_catalog.dart';
 import 'voice_models.dart';
 import 'voice_preferences.dart';
@@ -22,7 +23,7 @@ const Duration kTtsRequestTimeout = Duration(seconds: 60);
 /// Long messages are split into chunks that are synthesised ahead of time and
 /// handed to a [GaplessAudioSink], which keeps one clip prepared while the
 /// previous one is still audible.
-class RemoteTtsProvider implements StreamingTtsProvider {
+class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
   RemoteTtsProvider(this._ref);
 
   final Ref _ref;
@@ -51,17 +52,32 @@ class RemoteTtsProvider implements StreamingTtsProvider {
   }
 
   @override
-  SpeechStream openStream({VoidCallback? onComplete}) {
+  SpeechStream openStream({
+    VoidCallback? onComplete,
+    SpeechProgressCallback? onSpeaking,
+  }) {
     final generation = ++_generation;
     final stream = _RemoteSpeechStream();
-    unawaited(_runStream(generation, stream, onComplete));
+    unawaited(_runStream(generation, stream, onComplete, onSpeaking));
     return stream;
+  }
+
+  /// Volume while ducked: low enough that echo stays under the barge-in
+  /// threshold, high enough that the user still hears where Luna was.
+  static const double duckedVolume = 0.25;
+  @override
+  Future<void> setDucked(bool ducked) async {
+    final sink = _sink;
+    if (sink is GaplessAudioSink) {
+      await sink.setVolume(ducked ? duckedVolume : 1.0);
+    }
   }
 
   Future<void> _runStream(
     int generation,
     _RemoteSpeechStream stream,
     VoidCallback? onComplete,
+    SpeechProgressCallback? onSpeaking,
   ) async {
     await _cancelCurrent();
     if (generation != _generation) {
@@ -107,7 +123,13 @@ class RemoteTtsProvider implements StreamingTtsProvider {
     }
 
     final client = http.Client();
-    final sink = GaplessAudioSink();
+    final sink = GaplessAudioSink(
+      audioContext: VoiceAudioRoute.ttsContext,
+      onClipStarted: (clip) {
+        final text = clip.text;
+        if (text != null && generation == _generation) onSpeaking?.call(text);
+      },
+    );
     final protocol = provider.ttsProtocol ?? VoiceApiProtocol.openAiSpeech;
     final pipeline = TtsPlaybackPipeline(
       synthesize: (chunk, index) => _synthesize(

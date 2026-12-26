@@ -5,12 +5,18 @@ import 'package:flutter/foundation.dart';
 
 /// A single synthesised piece of audio, ready for playback.
 class TtsAudioClip {
-  const TtsAudioClip(this.bytes, this.extension);
+  const TtsAudioClip(this.bytes, this.extension, {this.text});
 
   final Uint8List bytes;
 
   /// File extension without a dot, e.g. `wav` or `mp3`.
   final String extension;
+
+  /// The text this clip speaks, when known.
+  final String? text;
+
+  TtsAudioClip withText(String value) =>
+      TtsAudioClip(bytes, extension, text: value);
 
   String? get mimeType => switch (extension.toLowerCase()) {
         'wav' => 'audio/wav',
@@ -60,8 +66,28 @@ class GaplessAudioSink implements TtsAudioSink {
     AudioPlayerFactory playerFactory = _defaultPlayerFactory,
     this.fallbackDuration = const Duration(seconds: 120),
     this.watchdogGrace = const Duration(seconds: 15),
+    this.audioContext,
+    this.onClipStarted,
   })  : _playerFactory = playerFactory,
         _idSuffix = _nextPlayerSuffix++;
+
+  /// Applied to every player, e.g. call audio for echo cancellation.
+  final AudioContext? audioContext;
+
+  /// Called when a clip becomes audible.
+  final void Function(TtsAudioClip clip)? onClipStarted;
+
+  double _volume = 1.0;
+
+  /// Sets the playback volume (0..1) of the current and all later clips.
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0.0, 1.0);
+    for (final slot in _slots) {
+      try {
+        await slot.player?.setVolume(_volume);
+      } catch (_) {}
+    }
+  }
 
   /// Assumed clip length when the player cannot report one, used only to bound
   /// a stuck playback.
@@ -101,7 +127,7 @@ class GaplessAudioSink implements TtsAudioSink {
     }
 
     try {
-      await slot.load(clip);
+      await slot.load(clip, volume: _volume, audioContext: audioContext);
     } catch (e) {
       debugPrint('TTS: failed to buffer audio chunk: $e');
       _releaseSlot(slot);
@@ -188,6 +214,8 @@ class GaplessAudioSink implements TtsAudioSink {
     }
     final token = slot.beginPlayback();
     _playing = slot;
+    final clip = slot.clip;
+    if (clip != null) onClipStarted?.call(clip);
     // Subscribe before resuming so a very short clip cannot complete first.
     slot.completionSubscription =
         slot.events.listen((_) => _onSlotDone(slot, token));
@@ -265,7 +293,9 @@ class _Slot {
   _SlotState state = _SlotState.idle;
   Completer<void>? pending;
   Duration? duration;
+  TtsAudioClip? clip;
   int playToken = 0;
+  bool _contextApplied = false;
 
   bool get isIdle => state == _SlotState.idle;
 
@@ -291,11 +321,25 @@ class _Slot {
     return player;
   }
 
-  Future<void> load(TtsAudioClip clip) async {
+  Future<void> load(
+    TtsAudioClip clip, {
+    double volume = 1.0,
+    AudioContext? audioContext,
+  }) async {
     final token = playToken;
     state = _SlotState.loading;
     duration = null;
+    this.clip = clip;
     final player = _ensurePlayer();
+    if (audioContext != null && !_contextApplied) {
+      _contextApplied = true;
+      try {
+        await player.setAudioContext(audioContext);
+      } catch (e) {
+        debugPrint('TTS: audio context not applied: $e');
+      }
+    }
+    await player.setVolume(volume);
     await player.setSourceBytes(clip.bytes, mimeType: clip.mimeType);
     final reported = await player.getDuration();
     // The slot may have been invalidated (stop/dispose) while preparing.
@@ -314,6 +358,7 @@ class _Slot {
     cancelWatchdog();
     state = _SlotState.idle;
     duration = null;
+    clip = null;
     pending = null;
     playToken++;
     final subscription = _completionSubscription;

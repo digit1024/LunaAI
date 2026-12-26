@@ -283,6 +283,19 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
               '("…and", "so…"). Choose Long if it still cuts you off.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Interrupt by voice'),
+              subtitle: const Text(
+                'Just start talking while Luna speaks to cut in; a quick '
+                '"mhm" won\'t stop her. Works best with headphones. On the '
+                'speaker the phone switches to call audio so it does not hear '
+                'Luna herself, and you may need to speak up.',
+              ),
+              value: prefs.bargeIn,
+              onChanged: notifier.setBargeIn,
+            ),
           ],
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(

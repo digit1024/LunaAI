@@ -29,30 +29,56 @@ abstract class SpeechStream {
   Future<void> get done;
 }
 
+/// Reports the text that just became audible.
+typedef SpeechProgressCallback = void Function(String text);
+
 /// A provider that can start speaking before the whole text is known.
 abstract class StreamingTtsProvider implements TtsProvider {
   /// Starts a new utterance, superseding any current speech.
   ///
   /// [onComplete] runs once, when the stream finishes or is stopped.
-  SpeechStream openStream({VoidCallback? onComplete});
+  /// [onSpeaking] runs each time a new piece of text starts playing.
+  SpeechStream openStream({
+    VoidCallback? onComplete,
+    SpeechProgressCallback? onSpeaking,
+  });
+}
+
+/// A provider whose playback volume can be lowered while it keeps speaking,
+/// e.g. while checking whether the user is trying to cut in.
+abstract class DuckableTts {
+  Future<void> setDucked(bool ducked);
 }
 
 /// Opens a [SpeechStream] on any provider. Providers without native streaming
 /// get the queued text spoken in batches through [TtsProvider.speak].
-SpeechStream openSpeechStream(TtsProvider provider, {VoidCallback? onComplete}) {
+SpeechStream openSpeechStream(
+  TtsProvider provider, {
+  VoidCallback? onComplete,
+  SpeechProgressCallback? onSpeaking,
+}) {
   if (provider is StreamingTtsProvider) {
-    return provider.openStream(onComplete: onComplete);
+    return provider.openStream(onComplete: onComplete, onSpeaking: onSpeaking);
   }
-  return SequentialSpeechStream(provider, onComplete: onComplete);
+  return SequentialSpeechStream(
+    provider,
+    onComplete: onComplete,
+    onSpeaking: onSpeaking,
+  );
 }
 
 /// [SpeechStream] fallback: whatever text is pending when the previous batch
 /// finishes is spoken as the next [TtsProvider.speak] call.
 class SequentialSpeechStream implements SpeechStream {
-  SequentialSpeechStream(this._provider, {VoidCallback? onComplete})
-      : _onComplete = onComplete;
+  SequentialSpeechStream(
+    this._provider, {
+    VoidCallback? onComplete,
+    SpeechProgressCallback? onSpeaking,
+  })  : _onComplete = onComplete,
+        _onSpeaking = onSpeaking;
 
   final TtsProvider _provider;
+  final SpeechProgressCallback? _onSpeaking;
   VoidCallback? _onComplete;
   final List<String> _pending = [];
   final Completer<void> _done = Completer<void>();
@@ -90,6 +116,7 @@ class SequentialSpeechStream implements SpeechStream {
     final text = _pending.join(' ');
     _pending.clear();
     _speaking = true;
+    _onSpeaking?.call(text);
     unawaited(_provider.speak(text, onComplete: () {
       _speaking = false;
       // A stop() on the provider reports completion too; once abandoned we

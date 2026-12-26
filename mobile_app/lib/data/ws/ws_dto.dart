@@ -634,6 +634,8 @@ class ClientCommand {
     required String content,
     List<String>? attachmentIds,
     bool? internal,
+    bool voiceMode = false,
+    String? interruptedReply,
   }) =>
       ClientCommand('send_message', {
         if (conversationId != null) 'conversation_id': conversationId,
@@ -641,6 +643,10 @@ class ClientCommand {
         if (attachmentIds != null && attachmentIds.isNotEmpty)
           'attachment_ids': attachmentIds,
         if (internal != null) 'internal': internal,
+        // Spoken in voice mode: the server asks for a speech-friendly reply.
+        if (voiceMode) 'voice_mode': true,
+        // The user cut into the previous spoken reply after hearing this.
+        if (interruptedReply != null) 'interrupted_reply': interruptedReply,
       });
   static ClientCommand changeProfile(String profile) =>
       ClientCommand('change_profile', {'profile': profile});

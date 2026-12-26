@@ -9,11 +9,13 @@ import '../application/app_state.dart';
 import '../services/tts_provider.dart';
 import '../tts/message_speech.dart';
 import 'audio_chunker.dart';
+import 'barge_in.dart';
 import 'earcons.dart';
 import 'mic_stream.dart';
 import 'spoken_reply_tracker.dart';
 import 'stt_service.dart';
 import 'turn_detector.dart';
+import 'voice_audio_route.dart';
 import 'voice_models.dart';
 import 'voice_preferences.dart';
 import 'voice_recorder.dart' show VoiceRecorderException;
@@ -40,7 +42,9 @@ class VoiceConversation {
   final VoicePreferences Function() readPrefs;
   final void Function(VoiceModeState state) setMode;
   final void Function(String message) setError;
-  final Future<void> Function(String text) sendPrompt;
+  /// Sends what the user said. `interruptedReply` is the end of the spoken
+  /// reply they heard before cutting in, or null.
+  final Future<void> Function(String text, String? interruptedReply) sendPrompt;
 
   /// Cancels a reply that is still being generated.
   final void Function() stopStreaming;
@@ -56,7 +60,7 @@ class VoiceConversation {
   /// The last thing the user said.
   final ValueNotifier<String?> userTranscript = ValueNotifier(null);
 
-  /// The piece of the reply most recently handed to TTS.
+  /// The piece of the reply that is audible right now.
   final ValueNotifier<String?> caption = ValueNotifier(null);
 
   /// True while the user holds the orb to keep the turn open.
@@ -94,6 +98,19 @@ class VoiceConversation {
   Timer? _workingTimer;
   DateTime _lastActivityAt = DateTime.now();
 
+  // Barge-in: listening while Luna speaks.
+  final VoiceAudioRoute _route = VoiceAudioRoute.instance;
+  bool _headset = false;
+  BargeInGate? _gate;
+  bool _monitoring = false;
+  bool _ducked = false;
+
+  /// Text that became audible in the current reply, in order.
+  final List<String> _heard = [];
+
+  /// What the user heard of the reply they cut into; sent with their turn.
+  String? _pendingInterruption;
+
   bool get isActive => _active;
 
   VoiceInputMode get _inputMode => readPrefs().inputMode;
@@ -110,6 +127,8 @@ class VoiceConversation {
     userTranscript.value = null;
     caption.value = null;
     activity.value = null;
+    _pendingInterruption = null;
+    await _prepareRoute();
     if (_handsFree) {
       await beginListening();
     } else {
@@ -129,9 +148,25 @@ class VoiceConversation {
     holding.value = false;
     hearingSpeech.value = false;
     level.value = 0;
+    _monitoring = false;
+    _gate = null;
     await _mic.stop();
     _mic.clear();
     await _stopSpeech();
+    await _route.exitCall();
+  }
+
+  /// Picks the audio route for the next exchange. On the loudspeaker with
+  /// barge-in on, call audio lets the echo canceller remove Luna's voice;
+  /// with headphones, normal media audio keeps full quality.
+  Future<void> _prepareRoute() async {
+    final prefs = readPrefs();
+    _headset = await _route.isHeadsetConnected();
+    if (_handsFree && prefs.bargeIn && !_headset) {
+      await _route.enterCall();
+    } else {
+      await _route.exitCall();
+    }
   }
 
   Future<void> dispose() async {
@@ -154,6 +189,8 @@ class VoiceConversation {
     if (!_active || _starting || _listening) return;
     _starting = true;
     final session = _session;
+    _monitoring = false;
+    _gate = null;
     try {
       await _stopSpeech();
       if (!_active || session != _session) return;
@@ -169,7 +206,7 @@ class VoiceConversation {
       unawaited(_earcons.play(Earcon.listen));
       unawaited(HapticFeedback.selectionClick());
 
-      await _mic.start(_onAudio);
+      await _mic.start(_onAudio, source: _route.micSource);
       if (!_active || session != _session) {
         await _mic.stop();
         return;
@@ -200,10 +237,21 @@ class VoiceConversation {
   /// Stops speaking and listens instead.
   Future<void> interrupt() async {
     if (!_active) return;
+    _pendingInterruption = _captureInterruption() ?? _pendingInterruption;
     await beginListening();
   }
 
+  /// What the user heard of the current reply, or null if nothing was spoken.
+  String? _captureInterruption() {
+    if (!_spokeThisTurn) return null;
+    return _heard.join(' ');
+  }
+
   void _onAudio(Uint8List chunk) {
+    if (_monitoring) {
+      _onMonitorAudio(chunk);
+      return;
+    }
     if (!_listening) return;
     final signals = _detector.addPcm(chunk);
     level.value = _detector.level;
@@ -223,6 +271,99 @@ class VoiceConversation {
           unawaited(_commit(manual: false));
       }
     }
+  }
+
+  // ── Barge-in ─────────────────────────────────────────────────────────────
+
+  /// Opens the mic while Luna speaks so the user can cut in by talking.
+  /// Starts when the first audio plays, so the noise floor is calibrated with
+  /// whatever echo is left after cancellation.
+  Future<void> _startMonitoring() async {
+    if (!_active || !_handsFree || !readPrefs().bargeIn) return;
+    if (_monitoring || _listening || _starting || _committing) return;
+    final remoteTts = tts() is DuckableTts;
+    final config = _headset
+        ? BargeInConfig.headset
+        : (_route.inCall && remoteTts)
+            ? BargeInConfig.speaker
+            : BargeInConfig.speakerNoEchoCancel;
+    _gate = BargeInGate(
+      config: config,
+      initialNoiseFloorDb: _detectorFloor,
+      timing: TurnTiming.forPatience(readPrefs().turnPatience),
+    );
+    _monitoring = true;
+    hearingSpeech.value = false;
+    try {
+      await _mic.start(_onAudio, source: _route.micSource);
+    } catch (e) {
+      debugPrint('Voice: barge-in monitoring unavailable: $e');
+      _monitoring = false;
+      _gate = null;
+    }
+  }
+
+  Future<void> _stopMonitoring() async {
+    if (!_monitoring) return;
+    _monitoring = false;
+    _gate = null;
+    hearingSpeech.value = false;
+    _setDucked(false);
+    await _mic.stop();
+    _mic.clear();
+  }
+
+  void _onMonitorAudio(Uint8List chunk) {
+    final gate = _gate;
+    if (gate == null) return;
+    for (final event in gate.addPcm(chunk)) {
+      switch (event) {
+        case BargeInEvent.suspect:
+          hearingSpeech.value = true;
+          _setDucked(true);
+        case BargeInEvent.cancel:
+          hearingSpeech.value = false;
+          _setDucked(false);
+        case BargeInEvent.confirm:
+          unawaited(_bargeIn(gate));
+      }
+    }
+  }
+
+  /// The user is talking over Luna: stop her and turn the monitoring audio
+  /// into their turn, keeping what they already said.
+  Future<void> _bargeIn(BargeInGate gate) async {
+    if (!_monitoring || _gate != gate) return;
+    _pendingInterruption = _captureInterruption() ?? '';
+    _monitoring = false;
+    _gate = null;
+    _detector = gate.detector;
+    _detector.hold = false;
+    _cancelSpeculation();
+    hearingSpeech.value = true;
+    holding.value = false;
+    // From here audio feeds the turn detector; the mic keeps running.
+    _listening = true;
+    _startElapsed();
+    setMode(VoiceModeState.listening);
+    unawaited(HapticFeedback.lightImpact());
+    _ducked = false;
+    await _stopSpeech();
+  }
+
+  void _setDucked(bool ducked) {
+    if (_ducked == ducked) return;
+    _ducked = ducked;
+    if (tts() case final DuckableTts duckable) {
+      unawaited(duckable.setDucked(ducked));
+    }
+  }
+
+  /// Plays an earcon; while monitoring, the gate ignores it so Luna's own
+  /// sounds never count as the user cutting in.
+  void _playEarcon(Earcon earcon, {ToolFamily family = ToolFamily.other}) {
+    _gate?.ignoreFor(earcon == Earcon.working ? 900 : 450);
+    unawaited(_earcons.play(earcon, family: family));
   }
 
   /// Audio worth sending to STT: from just before speech began to now.
@@ -343,8 +484,12 @@ class VoiceConversation {
         }
         if (!_active || session != _session) return;
       }
+      await _prepareRoute();
+      if (!_active || session != _session) return;
+      final interrupted = _pendingInterruption;
+      _pendingInterruption = null;
       _armTurn();
-      await sendPrompt(trimmed);
+      await sendPrompt(trimmed, interrupted);
     } on SttException catch (e) {
       if (!_active || session != _session) return;
       if (_handsFree && e.message == 'No speech detected') {
@@ -402,6 +547,7 @@ class VoiceConversation {
     _turnSnapshot = readState().chatMessages.map((m) => m.id).toSet();
     _tracker.reset();
     _spokeThisTurn = false;
+    _heard.clear();
     _toolStatus.clear();
     _lastActivityAt = DateTime.now();
     _workingTimer = Timer.periodic(
@@ -455,12 +601,12 @@ class VoiceConversation {
       // One blip per tool, when it first shows up (planned → running is the
       // same call).
       if (previous == null && !quiet) {
-        unawaited(_earcons.play(Earcon.toolStart, family: family));
+        _playEarcon(Earcon.toolStart, family: family);
       }
     } else if (status == 'done') {
-      if (!quiet) unawaited(_earcons.play(Earcon.toolDone, family: family));
+      if (!quiet) _playEarcon(Earcon.toolDone, family: family);
     } else if (status == 'error') {
-      if (!quiet) unawaited(_earcons.play(Earcon.toolError, family: family));
+      if (!quiet) _playEarcon(Earcon.toolError, family: family);
     }
     _refreshActivity(m.toolName);
   }
@@ -487,7 +633,12 @@ class VoiceConversation {
     var stream = _stream;
     if (stream == null) {
       final id = ++_streamId;
-      stream = openSpeechStream(tts(), onComplete: () => _onSpeechDone(id));
+      _ducked = false;
+      stream = openSpeechStream(
+        tts(),
+        onComplete: () => _onSpeechDone(id),
+        onSpeaking: (text) => _onSpeaking(id, text),
+      );
       _stream = stream;
     }
     stream.add(speakable);
@@ -498,8 +649,14 @@ class VoiceConversation {
     _speechBusyUntil = start.add(
       Duration(milliseconds: 600 + speakable.length * 1000 ~/ 14),
     );
-    caption.value = speakable;
     if (_mode == VoiceModeState.thinking) setMode(VoiceModeState.speaking);
+  }
+
+  void _onSpeaking(int id, String text) {
+    if (id != _streamId || !_active) return;
+    _heard.add(text);
+    caption.value = text;
+    if (!_monitoring) unawaited(_startMonitoring());
   }
 
   /// The server finished the turn: speak what is left and close the stream.
@@ -531,7 +688,7 @@ class VoiceConversation {
       // Interrupted mid-turn by a stop elsewhere; the next piece reopens it.
       return;
     }
-    _afterReply();
+    unawaited(_stopMonitoring().then((_) => _afterReply()));
   }
 
   void _afterReply() {
@@ -561,7 +718,7 @@ class VoiceConversation {
         const Duration(milliseconds: 1800)) {
       return;
     }
-    unawaited(_earcons.play(Earcon.working));
+    _playEarcon(Earcon.working);
   }
 
   void _endTurnTracking() {

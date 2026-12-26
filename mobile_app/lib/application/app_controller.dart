@@ -529,7 +529,16 @@ class AppController extends Notifier<AppState> {
     ));
   }
 
-  Future<void> sendPrompt(String text) async {
+  /// Sends [text] as a user message. [voiceMode] marks a message spoken in
+  /// voice mode, so the server asks the model for a reply suited to speech.
+  ///
+  /// [interruptedReply] is what the user heard of the previous spoken reply
+  /// before cutting in, so the model knows they missed the rest.
+  Future<void> sendPrompt(
+    String text, {
+    bool voiceMode = false,
+    String? interruptedReply,
+  }) async {
     final trimmed = text.trim();
     final stagedFiles = List<FileAttachment>.from(state.attachedFiles);
     final hasText = trimmed.isNotEmpty;
@@ -570,6 +579,8 @@ class AppController extends Notifier<AppState> {
       content: content,
       attachmentIds: hasFiles ? stagedFiles.map((f) => f.fileId).toList() : null,
       internal: conversationId == null && state.newChatInternal ? true : null,
+      voiceMode: voiceMode,
+      interruptedReply: interruptedReply,
     ));
   }
 

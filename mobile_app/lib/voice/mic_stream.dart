@@ -29,6 +29,16 @@ class MicStream {
   /// Bytes captured in this turn so far.
   int get length => _buffer.length;
 
+  Future<void> _lastOp = Future<void>.value();
+
+  /// Runs recorder operations one at a time: monitoring and listening may
+  /// start and stop the mic in quick succession.
+  Future<T> _serial<T>(Future<T> Function() op) {
+    final result = _lastOp.then((_) => op());
+    _lastOp = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
   Future<void> _ensureOpen() async {
     if (_opened) return;
     await _recorder.openRecorder();
@@ -36,13 +46,22 @@ class MicStream {
   }
 
   /// Starts capturing. [onAudio] receives every chunk as it arrives.
-  Future<void> start(void Function(Uint8List chunk) onAudio) async {
+  Future<void> start(
+    void Function(Uint8List chunk) onAudio, {
+    AudioSource source = AudioSource.microphone,
+  }) =>
+      _serial(() => _start(onAudio, source));
+
+  Future<void> _start(
+    void Function(Uint8List chunk) onAudio,
+    AudioSource source,
+  ) async {
     final status = await Permission.microphone.request();
     if (!status.isGranted) {
       throw VoiceRecorderException('Microphone permission denied');
     }
     await _ensureOpen();
-    await stop();
+    await _stop();
     _buffer.clear();
     _snapshot = null;
     _snapshotLength = -1;
@@ -62,7 +81,7 @@ class MicStream {
         numChannels: 1,
         // Small buffers keep end-of-turn detection responsive.
         bufferSize: 2048,
-        audioSource: AudioSource.microphone,
+        audioSource: source,
         enableNoiseSuppression: true,
         enableEchoCancellation: true,
       );
@@ -87,7 +106,9 @@ class MicStream {
   }
 
   /// Stops capturing; the captured audio stays available through [pcm].
-  Future<void> stop() async {
+  Future<void> stop() => _serial(_stop);
+
+  Future<void> _stop() async {
     try {
       if (_opened && _recorder.isRecording) {
         await _recorder.stopRecorder();

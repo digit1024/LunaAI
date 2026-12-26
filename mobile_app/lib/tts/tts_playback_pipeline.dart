@@ -133,7 +133,7 @@ class TtsPlaybackPipeline {
         if (clip == null) {
           onChunkFailed?.call(position);
         } else {
-          await _sink.add(clip);
+          await _sink.add(clip.text == null ? clip.withText(feed[position]) : clip);
         }
         position++;
       }

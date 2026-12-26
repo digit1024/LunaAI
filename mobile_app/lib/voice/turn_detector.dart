@@ -93,6 +93,7 @@ class TurnDetector {
     this.sampleRate = 16000,
     this.frameMs = 20,
     double? initialNoiseFloorDb,
+    this.startMarginDb = defaultStartMarginDb,
   })  : _timing = timing,
         _noiseFloorDb = initialNoiseFloorDb ?? _defaultFloorDb,
         _floorKnown = initialNoiseFloorDb != null,
@@ -101,8 +102,11 @@ class TurnDetector {
   static const double _defaultFloorDb = -55;
   static const double _silenceDb = -90;
 
-  /// Speech must be this far above the noise floor.
-  static const double startMarginDb = 11;
+  static const double defaultStartMarginDb = 11;
+
+  /// Speech must be this far above the noise floor. Raised while Luna is
+  /// speaking, so leftover echo is not mistaken for the user.
+  double startMarginDb;
 
   /// Below this margin above the floor, audio counts as a pause.
   static const double pauseMarginDb = 6;
@@ -132,6 +136,7 @@ class TurnDetector {
   bool _timedOut = false;
   int? _speechStartMs;
   int _lastVoicedMs = 0;
+  int _totalVoicedMs = 0;
   double _level = 0;
 
   /// While true the turn never ends on a pause (press-and-hold).
@@ -165,6 +170,9 @@ class TurnDetector {
   /// End of the last voiced frame, in ms from the start of the turn.
   int get lastVoicedMs => _lastVoicedMs;
 
+  /// Voiced audio so far this turn, in ms.
+  int get totalVoicedMs => _totalVoicedMs;
+
   /// Starts a new turn, keeping the learned noise floor.
   void reset() {
     _carry.clear();
@@ -177,6 +185,7 @@ class TurnDetector {
     _timedOut = false;
     _speechStartMs = null;
     _lastVoicedMs = 0;
+    _totalVoicedMs = 0;
     _level = 0;
     hold = false;
     requiredSilenceMs = _timing.incompleteSilenceMs;
@@ -260,6 +269,7 @@ class TurnDetector {
 
     if (voiced) {
       _voicedRunMs += frameMs;
+      _totalVoicedMs += frameMs;
       _lastVoicedMs = _elapsedMs;
     } else {
       _voicedRunMs = math.max(0, _voicedRunMs - frameMs * 2);

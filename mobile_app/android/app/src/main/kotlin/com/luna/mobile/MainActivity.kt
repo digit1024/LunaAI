@@ -1,7 +1,11 @@
 package com.luna.mobile
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognizerIntent
@@ -17,6 +21,7 @@ class MainActivity : FlutterActivity() {
     private val WEAR_SYNC_CHANNEL = "com.luna.mobile/wear_sync"
     // Receives config pushed from the phone — used when this APK runs on the watch
     private val CONFIG_SYNC_CHANNEL = "com.luna.mobile.wear/config_sync"
+    private val VOICE_AUDIO_CHANNEL = "com.luna.mobile/voice_audio"
     private val SPEECH_REQUEST_CODE = 100
     private var pendingResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -58,6 +63,22 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOICE_AUDIO_CHANNEL).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "isHeadsetConnected" -> result.success(isHeadsetConnected())
+                    "enterCommunicationMode" -> result.success(enterCommunicationMode())
+                    "exitCommunicationMode" -> {
+                        exitCommunicationMode()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) {
+                result.error("VOICE_AUDIO_ERROR", e.message, null)
+            }
+        }
+
         // EventChannel for receiving config from phone — active when this APK runs on the watch
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, CONFIG_SYNC_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -78,6 +99,59 @@ class MainActivity : FlutterActivity() {
     override fun onPause() {
         super.onPause()
         Wearable.getMessageClient(this).removeListener(messageListener)
+    }
+
+    private val audioManager: AudioManager
+        get() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    /** Headphones of any kind: no echo to cancel, so no call mode is needed. */
+    private fun isHeadsetConnected(): Boolean {
+        val headsetTypes = mutableSetOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            headsetTypes.add(AudioDeviceInfo.TYPE_USB_HEADSET)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            headsetTypes.add(AudioDeviceInfo.TYPE_HEARING_AID)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            headsetTypes.add(AudioDeviceInfo.TYPE_BLE_HEADSET)
+        }
+        return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .any { it.type in headsetTypes }
+    }
+
+    /**
+     * Call audio mode on the loudspeaker. In this mode the platform echo
+     * canceller uses what the app plays as its reference, so Luna's own voice
+     * is removed from the microphone and the user can talk over her.
+     */
+    private fun enterCommunicationMode(): Boolean {
+        val am = audioManager
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val speaker = am.availableCommunicationDevices
+                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            return if (speaker != null) am.setCommunicationDevice(speaker) else false
+        }
+        @Suppress("DEPRECATION")
+        am.isSpeakerphoneOn = true
+        return true
+    }
+
+    private fun exitCommunicationMode() {
+        val am = audioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            am.clearCommunicationDevice()
+        } else {
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = false
+        }
+        am.mode = AudioManager.MODE_NORMAL
     }
 
     private fun isSpeechRecognitionAvailable(): Boolean {

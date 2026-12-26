@@ -14,6 +14,7 @@ class VoicePreferences {
     this.ttsEnabled = false,
     this.inputMode = VoiceInputMode.handsFree,
     this.turnPatience = VoiceTurnPatience.balanced,
+    this.bargeIn = true,
     this.language = 'en-US',
     this.stt = const SttConfig(),
     this.tts = const TtsConfig(),
@@ -25,6 +26,9 @@ class VoicePreferences {
 
   /// How long hands-free mode waits through a pause before replying.
   final VoiceTurnPatience turnPatience;
+
+  /// Hands-free only: start talking while Luna speaks to cut in.
+  final bool bargeIn;
   final String language;
   final SttConfig stt;
   final TtsConfig tts;
@@ -34,6 +38,7 @@ class VoicePreferences {
     bool? ttsEnabled,
     VoiceInputMode? inputMode,
     VoiceTurnPatience? turnPatience,
+    bool? bargeIn,
     String? language,
     SttConfig? stt,
     TtsConfig? tts,
@@ -43,6 +48,7 @@ class VoicePreferences {
       ttsEnabled: ttsEnabled ?? this.ttsEnabled,
       inputMode: inputMode ?? this.inputMode,
       turnPatience: turnPatience ?? this.turnPatience,
+      bargeIn: bargeIn ?? this.bargeIn,
       language: language ?? this.language,
       stt: stt ?? this.stt,
       tts: tts ?? this.tts,
@@ -54,6 +60,7 @@ class VoicePreferences {
         'ttsEnabled': ttsEnabled,
         'inputMode': inputMode.name,
         'turnPatience': turnPatience.name,
+        'bargeIn': bargeIn,
         'language': language,
         'stt': stt.toJson(),
         'tts': tts.toJson(),
@@ -78,6 +85,7 @@ class VoicePreferences {
       ttsEnabled: json['ttsEnabled'] as bool? ?? false,
       inputMode: mode,
       turnPatience: patience,
+      bargeIn: json['bargeIn'] as bool? ?? true,
       language: json['language'] as String? ?? 'en-US',
       stt: json['stt'] is Map<String, dynamic>
           ? SttConfig.fromJson(json['stt'] as Map<String, dynamic>)
@@ -185,6 +193,11 @@ class VoicePreferencesNotifier extends Notifier<VoicePreferences> {
 
   Future<void> setTurnPatience(VoiceTurnPatience value) async {
     state = state.copyWith(turnPatience: value);
+    await _save();
+  }
+
+  Future<void> setBargeIn(bool value) async {
+    state = state.copyWith(bargeIn: value);
     await _save();
   }
 

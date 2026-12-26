@@ -64,6 +64,17 @@ void main() {
     });
   });
 
+  test('SequentialSpeechStream reports each batch as it starts', () {
+    final tts = _FakeTts();
+    final heard = <String>[];
+    final stream = openSpeechStream(tts, onSpeaking: heard.add);
+    stream.add('One.');
+    stream.add('Two.');
+    expect(heard, ['One.']);
+    tts.finish();
+    expect(heard, ['One.', 'Two.']);
+  });
+
   group('Earcons', () {
     test('every earcon renders as a short valid WAV', () {
       for (final earcon in Earcon.values) {

@@ -190,7 +190,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       readPrefs: () => ref.read(voicePreferencesProvider),
       setMode: controller.setVoiceModeState,
       setError: controller.setVoiceModeError,
-      sendPrompt: controller.sendPrompt,
+      sendPrompt: (text, interruptedReply) => controller.sendPrompt(
+        text,
+        voiceMode: true,
+        interruptedReply: interruptedReply,
+      ),
       stopStreaming: () => controller.stopStreaming(
         conversationId: ref.read(appControllerProvider).activeConversation?.id,
       ),
@@ -795,6 +799,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 VoiceModeOverlay(
                   state: state.voiceModeState,
                   inputMode: ref.watch(voicePreferencesProvider).inputMode,
+                  bargeIn: ref.watch(voicePreferencesProvider).bargeIn,
                   conversation: _voice,
                   errorMessage: state.voiceModeError,
                   onClose: controller.stopVoiceMode,

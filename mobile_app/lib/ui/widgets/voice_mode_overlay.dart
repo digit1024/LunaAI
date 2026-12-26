@@ -11,6 +11,7 @@ class VoiceModeOverlay extends StatefulWidget {
     super.key,
     required this.state,
     required this.inputMode,
+    this.bargeIn = false,
     required this.conversation,
     required this.errorMessage,
     required this.onClose,
@@ -20,6 +21,9 @@ class VoiceModeOverlay extends StatefulWidget {
 
   final VoiceModeState state;
   final VoiceInputMode inputMode;
+
+  /// Interrupting by voice is on (hands-free only).
+  final bool bargeIn;
   final VoiceConversation conversation;
   final String? errorMessage;
   final VoidCallback onClose;
@@ -265,7 +269,8 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
       case VoiceModeState.thinking:
         return 'Thinking…';
       case VoiceModeState.speaking:
-        return 'Speaking';
+        // Barge-in heard something and turned Luna down to check.
+        return _voice.hearingSpeech.value ? 'Listening…' : 'Speaking';
       case VoiceModeState.error:
         return 'Voice mode error';
     }
@@ -277,9 +282,10 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
         return switch (widget.state) {
           VoiceModeState.listening =>
             'Pause to send · tap to send now · hold to keep talking',
-          VoiceModeState.speaking ||
-          VoiceModeState.thinking =>
-            'Tap the orb to interrupt',
+          VoiceModeState.speaking || VoiceModeState.thinking =>
+            widget.bargeIn
+                ? 'Just start talking to interrupt · or tap the orb'
+                : 'Tap the orb to interrupt',
           _ => '',
         };
       case VoiceInputMode.tap:
