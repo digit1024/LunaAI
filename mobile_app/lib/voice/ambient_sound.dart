@@ -5,28 +5,51 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 
 import 'audio_chunker.dart';
-import 'earcons.dart';
+import 'voice_audio_route.dart';
 
 /// A soft, slowly breathing sound that plays while Luna works and says
 /// nothing, so the silence does not feel like a dropped connection.
 class AmbientSound {
   static const int _rate = 24000;
   static const double _breathSeconds = 3.5;
-  static const double _volume = 0.5;
+  static const double _volume = 0.7;
   static const Duration _fadeStep = Duration(milliseconds: 40);
 
   AudioPlayer? _player;
+  AudioContext? _context;
   Timer? _fade;
   double _level = 0;
   bool _on = false;
 
   bool get isOn => _on;
 
+  /// Plays on the same volume as Luna's voice, [voice]: interface sounds would
+  /// be muted while the phone is on vibrate. Never pauses other audio.
+  @visibleForTesting
+  static AudioContext contextFor(AudioContext? voice) {
+    final android = voice?.android ?? const AudioContextAndroid();
+    return AudioContext(
+      android: AudioContextAndroid(
+        audioMode: android.audioMode,
+        isSpeakerphoneOn: android.isSpeakerphoneOn,
+        contentType: android.contentType,
+        usageType: android.usageType,
+        audioFocus: AndroidAudioFocus.none,
+      ),
+      iOS: AudioContextIOS(
+        category: voice?.iOS.category ?? AVAudioSessionCategory.playback,
+        options: {
+          ...?voice?.iOS.options,
+          AVAudioSessionOptions.mixWithOthers,
+        },
+      ),
+    );
+  }
+
   Future<void> init() async {
     final player = AudioPlayer(playerId: 'voice_ambient');
     try {
       await player.setReleaseMode(ReleaseMode.loop);
-      await player.setAudioContext(EarconPlayer.audioContext);
       await player.setVolume(0);
       await player.setSourceBytes(synthesize(), mimeType: 'audio/wav');
       _player = player;
@@ -41,8 +64,18 @@ class AmbientSound {
     _on = true;
     final player = _player;
     if (player == null) return;
-    unawaited(_guard(player.resume()));
-    _fadeTo(_volume, const Duration(milliseconds: 900));
+    unawaited(_guard(_play(player)));
+    _fadeTo(_volume, const Duration(milliseconds: 300));
+  }
+
+  Future<void> _play(AudioPlayer player) async {
+    // The voice switches between call and media audio with the route.
+    final context = contextFor(VoiceAudioRoute.ttsContext);
+    if (context != _context) {
+      await player.setAudioContext(context);
+      _context = context;
+    }
+    if (_on) await player.resume();
   }
 
   void stop() {
@@ -90,15 +123,15 @@ class AmbientSound {
   @visibleForTesting
   static Uint8List synthesize() {
     const chords = [
-      [220.0, 329.63, 493.88],
-      [196.0, 293.66, 440.0],
+      [329.63, 493.88, 659.26],
+      [293.66, 440.0, 587.33],
     ];
     final perBreath = (_breathSeconds * _rate).round();
     final data = ByteData(perBreath * chords.length * 2);
     for (var c = 0; c < chords.length; c++) {
       for (var i = 0; i < perBreath; i++) {
         final t = i / _rate;
-        final swell = math.pow(math.sin(math.pi * i / perBreath), 2);
+        final swell = math.sin(math.pi * i / perBreath);
         var tone = 0.0;
         for (final f in chords[c]) {
           // A second, slightly detuned voice makes it shimmer.
@@ -107,7 +140,7 @@ class AmbientSound {
         }
         data.setInt16(
           (c * perBreath + i) * 2,
-          (tone / 6 * swell * 0.16 * 32767).round(),
+          (tone / 6 * swell * 0.5 * 32767).round(),
           Endian.little,
         );
       }
