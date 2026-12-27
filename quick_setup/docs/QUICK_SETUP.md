@@ -23,10 +23,10 @@ One-shot, **opinionated** setup so a user can quickly start using **full Luna**:
 5. **Personality** – Luna / Vera / Jude; installs system + profile prompts.
 6. **Temperature / max tokens / profile name** – Writes preset + profile (tools policy placeholder).
 7. **Server** – Host, port, API key; thin UI `server_config.toml`.
-8. **Skills** – Installs `self_config` skill for the skills MCP server.
+8. **Skills** – Installs `self_config` skill for the embedded skills tool.
 9. **MCP** – Pick catalog servers (`[all]` default); Luna memory server **`[Y/n]` default yes** (auto-download binary).
 10. **Full Luna** – Memory RAG + deep sleep + auto titles **`[Y/n]` default yes**; for Claude/Gemini chat, prompts for OpenAI embedding API key.
-11. **Finalize** – Sets `tools_policies.default.enabled_mcp` to selected server ids (+ `cosmic-llm-memory` if chosen); writes `[embedding]`, `[deep_sleep]`, `[title_summary]` when full Luna is on.
+11. **Finalize** – Sets `tools_policies.default.enabled_mcp` to the embedded `filesystem` and `skills` plus the selected server ids (+ `cosmic-llm-memory` if chosen); writes `[embedding]`, `[deep_sleep]`, `[title_summary]` when full Luna is on.
 12. **Systemd** – Optional user service install/start.
 13. **Summary** – Checklist of profile, MCP policy, embedding/deep sleep, paths, smoke commands.
 
@@ -101,16 +101,15 @@ sqlite_busy_timeout_ms = 5000
 
 | Server | Purpose |
 |--------|--------|
-| filesystem | Home directory access via `npx @modelcontextprotocol/server-filesystem` |
 | fetch | URL → markdown via `uvx mcp-server-fetch` |
-| skills | Agent skills via `uvx agent-skills-mcp` (`SKILL_FOLDER` under cosmic_llm) |
 | markitdown | PDF/Office/URL → markdown via `npx markitdown-mcp-npx` |
 | search | Web search (no API key) via `uvx free-search-mcp` (DuckDuckGo / Mojeek / Startpage) |
 
-Embedded tools (`shell_execute`, `get_current_time`, `convert_time`) are compiled into the server — they
-are not MCP servers. Configure their whitelist under `[embedded_tools.shell]` / `[embedded_tools.time]` in
-`config.toml`.
 | cosmic-llm-memory | *(separate prompt, default on)* Luna history MCP binary |
+
+Embedded tools (shell, time, filesystem, skills) are compiled into the server — they are not MCP servers.
+Configure them under `[embedded_tools.*]` in `config.toml`. The file and skill tools also need
+`"filesystem"` / `"skills"` in `enabled_mcp`; quick setup adds both and allows your home directory.
 
 ## Architecture (modular)
 

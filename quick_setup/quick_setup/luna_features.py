@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from . import paths
 from .profile_creator import load_config, save_config
 
 # Align with src/config/mod.rs defaults
@@ -14,6 +15,8 @@ EMBEDDING_ENDPOINT = "https://api.openai.com/v1/embeddings"
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 1536
 LUNA_MEMORY_SERVER_ID = "cosmic-llm-memory"
+# Embedded tools that a policy grants through enabled_mcp, like MCP servers.
+EMBEDDED_SCOPES = ["filesystem", "skills"]
 
 # Baseline command whitelist for the embedded shell tool. Commands here are
 # matched on basename; interpreters/indirection are rejected by the built-in
@@ -27,8 +30,16 @@ DEFAULT_SHELL_ALLOW_COMMANDS = [
 
 
 def build_embedded_tools_config() -> dict[str, Any]:
-    """Embedded shell + time tools (formerly external MCP servers)."""
+    """Embedded tools (formerly external MCP servers)."""
     return {
+        "filesystem": {
+            "enabled": True,
+            "allowed_directories": [str(paths.home())],
+        },
+        "skills": {
+            "enabled": True,
+            "folder": str(paths.skills_dir()),
+        },
         "shell": {
             "enabled": True,
             "allow_commands": list(DEFAULT_SHELL_ALLOW_COMMANDS),
@@ -51,10 +62,10 @@ def enabled_mcp_for_selection(
     selected_ids: list[str],
     add_luna_memory: bool,
 ) -> list[str]:
-    """Deduped MCP server ids for tools_policies.default.enabled_mcp."""
+    """Deduped ids for tools_policies.default.enabled_mcp: embedded scopes, then MCP servers."""
     out: list[str] = []
     seen: set[str] = set()
-    for sid in selected_ids:
+    for sid in [*EMBEDDED_SCOPES, *selected_ids]:
         if sid and sid not in seen:
             seen.add(sid)
             out.append(sid)

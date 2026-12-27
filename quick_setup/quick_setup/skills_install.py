@@ -1,5 +1,5 @@
 """
-Install bundled skills (e.g. self_config) into Luna skills dir for agent-skills-mcp.
+Install bundled skills (e.g. self_config) into Luna skills dir.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ def _self_config_source_dir(project_root: Path) -> Path:
 def install_self_config_skill(project_root: Path | None = None) -> tuple[bool, str]:
     """
     Copy self_config skill from quick_setup/self_config to
-    ~/.local/share/cosmic_llm/skills/self_config/ so the skills MCP server can use it.
+    ~/.local/share/cosmic_llm/skills/self_config/ so the embedded skills tool can use it.
     Returns (success, message).
     """
     root = project_root or Path(__file__).resolve().parents[1]

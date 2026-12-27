@@ -10,8 +10,8 @@
 3. **Profile** – Temperature, max tokens, profile name → `[model_presets]` + `[profiles]` in `config.toml`.
 4. **Server** – `[server]` + thin UI `server_config.toml` (`0.0.0.0` → thin UI uses `localhost`).
 4b. **Skills** – Installs **self_config** into `~/.local/share/cosmic_llm/skills/self_config/`.
-5. **MCP** – Catalog: shell, filesystem, fetch, skills, markitdown (`[all]` default). Luna memory MCP **`[Y/n]` default yes** (binary auto-download).
-5b. **Full Luna** – Memory RAG, deep sleep, auto titles **`[Y/n]` default yes**; sets `enabled_mcp` to match your MCP picks; writes `[embedding]`, `[deep_sleep]`, `[title_summary]`.
+5. **MCP** – Catalog: fetch, markitdown, search (`[all]` default). Luna memory MCP **`[Y/n]` default yes** (binary auto-download).
+5b. **Full Luna** – Memory RAG, deep sleep, auto titles **`[Y/n]` default yes**; sets `enabled_mcp` to the embedded file and skill tools plus your MCP picks; writes `[embedding]`, `[deep_sleep]`, `[title_summary]`.
 6. **Systemd** – Optional `luna-server.service` enable + start. Use `loginctl enable-linger $USER` for boot without login.
 
 ## Quick run
@@ -37,7 +37,7 @@ luna-quick-setup
 ## Catalog & sample data
 
 - **Providers/models**: `catalog/providers_models.json`
-- **MCP servers**: `catalog/mcp_servers.json` – shell, filesystem, fetch, skills, markitdown (no API keys). Luna memory (`cosmic-llm-memory`) added separately, **on by default**. See `docs/MCP_SERVERS_CURATED.md`.
+- **MCP servers**: `catalog/mcp_servers.json` – fetch, markitdown, search (no API keys). Luna memory (`cosmic-llm-memory`) added separately, **on by default**. See `docs/MCP_SERVERS_CURATED.md`.
 - **Personas**: `sample_data/personas/` – `luna.md`, `vera.md`, `jude.md`
 
 ## Project layout

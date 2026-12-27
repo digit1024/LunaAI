@@ -8,7 +8,7 @@ Analysis of [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-server
 
 | Server | No-setup? | Notes |
 |--------|-----------|--------|
-| **modelcontextprotocol/server-filesystem** | Yes | `npx -y @modelcontextprotocol/server-filesystem <path>`. **In catalog.** |
+| **modelcontextprotocol/server-filesystem** | Yes | Replaced by the embedded file tools. |
 | **microsoft/markitdown** | Yes | PDF/Office/URLs → Markdown. `npx -y markitdown-mcp-npx`. **In catalog.** |
 | **j0hanz/filesystem-context-mcp-server** | Yes | Read-only exploration. |
 | **efforthye/fast-filesystem-mcp** | Yes | Large files, streaming. |
@@ -23,9 +23,7 @@ Analysis of [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-server
 
 | id | Purpose | Command |
 |----|---------|---------|
-| filesystem | Home directory RW | `npx @modelcontextprotocol/server-filesystem` |
 | fetch | URL → markdown | `uvx mcp-server-fetch` |
-| skills | Agent skills folder | `uvx agent-skills-mcp` |
 | markitdown | Files/URLs → markdown | `npx markitdown-mcp-npx` |
 | search | Web search (no API key) | `uvx free-search-mcp` |
 
@@ -50,7 +48,7 @@ Analysis of [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-server
 
 - **In JSON:** No API keys, no OAuth, no connection strings.
 - **Placeholders:** `{{HOME}}`, `{{COSMIC_LLM_DIR}}` expanded at setup time.
-- **Policy wiring:** `finalize_full_luna_config` sets `enabled_mcp` to selected ids (+ `cosmic-llm-memory` when opted in).
+- **Policy wiring:** `finalize_full_luna_config` sets `enabled_mcp` to the embedded `filesystem` and `skills` plus the selected ids (+ `cosmic-llm-memory` when opted in).
 
 ---
 

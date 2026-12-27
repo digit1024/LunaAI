@@ -477,7 +477,7 @@ def run() -> None:
         print("  (Thin UI uses localhost → same-machine only; for remote access edit server_config.toml host.)")
         print("  WARNING: binding 0.0.0.0 exposes the privileged agent on the LAN — keep api_key secret.")
 
-    # 4b) Install self_config skill (for skills MCP server)
+    # 4b) Install self_config skill (for the embedded skills tool)
     ok, msg = install_self_config_skill(_project_root())
     if ok:
         print(f"  {msg}")

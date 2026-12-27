@@ -108,7 +108,7 @@ def _check_mcp_config():
         assert "servers" in cat
         with tempfile.TemporaryDirectory() as d:
             servers = build_servers_from_catalog(
-                ["fetch", "filesystem"],
+                ["fetch", "markitdown"],
                 cosmic_llm_dir=Path(d),
                 catalog_path=cat_path,
             )

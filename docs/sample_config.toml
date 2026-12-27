@@ -82,7 +82,8 @@ temperature = 0.7
 # Empty enabled_mcp = no MCP servers in scope. Empty enabled_tools = no tools allowed.
 
 [tools_policies.default]
-# Server ids must match mcp_config.json keys; empty = no MCP tools allowed
+# Server ids must match mcp_config.json keys; empty = no MCP tools allowed.
+# "filesystem" and "skills" are embedded (see below) but are granted here too.
 enabled_mcp = ["filesystem", "fetch", "skills", "markitdown", "search", "cosmic-llm-memory"]
 enabled_tools = ["*"]
 disabled_tools = []
@@ -90,6 +91,18 @@ disabled_tools = []
 # ── Embedded tools: compiled-in tools (formerly external MCP servers) ──
 # `shell_execute` and the time tools are always available to profiles whose
 # `enabled_tools` matches them; they do not appear in `enabled_mcp`.
+# The file and skill tools also need "filesystem" / "skills" in `enabled_mcp`.
+[embedded_tools.filesystem]
+enabled = true
+# Directories the file tools may read and write. Empty = no file tools.
+allowed_directories = ["/home/youruser", "/tmp"]
+# read_limit_bytes = 1048576       # longest text one call returns
+
+[embedded_tools.skills]
+enabled = true
+# Searched for SKILL.md files; each becomes a get_skill_<name> tool.
+# folder = "~/.local/share/cosmic_llm/skills"   # default
+
 [embedded_tools.shell]
 enabled = true
 # Basename whitelist for argv[0]. Empty = deny all commands. Interpreters
@@ -112,7 +125,7 @@ local_timezone = "local"           # "local" or an IANA name (e.g. "Europe/Warsa
 
 [tools_policies.restricted]
 enabled_mcp = ["filesystem"]
-enabled_tools = ["read_file", "write_file", "list_dir", "schedule_task", "store_memory", "search_memory"]
+enabled_tools = ["read_file", "write_file", "list_directory", "schedule_task", "store_memory", "search_memory"]
 disabled_tools = ["*_delete*"]
 
 # ── Profiles: reference preset + policy + prompts (paths relative to config dir) ──

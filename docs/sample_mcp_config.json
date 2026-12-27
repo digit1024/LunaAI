@@ -1,23 +1,10 @@
 {
   "_comment": "Remote entries use Streamable HTTP. TLS uses bundled webpki roots (corporate/self-signed CAs unsupported for now). Update desktop/mobile clients alongside the server. OAuth entries (\"auth\": {}, see linear) sign in via POST /api/mcp-servers/{name}/oauth/start; optional auth fields: client_id, client_secret (use ${env:VAR}), scope, redirect_uris.",
   "mcpServers": {
-    "filesystem": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/youruser"],
-      "env": {}
-    },
     "fetch": {
       "command": "uvx",
       "args": ["mcp-server-fetch"],
       "env": { "PYTHONIOENCODING": "utf-8" }
-    },
-    "skills": {
-      "command": "uvx",
-      "args": ["agent-skills-mcp"],
-      "env": {
-        "SKILL_FOLDER": "/home/youruser/.local/share/cosmic_llm/skills",
-        "MODE": "tool"
-      }
     },
     "markitdown": {
       "command": "npx",

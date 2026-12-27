@@ -46,7 +46,7 @@ def profiles_dir() -> Path:
 
 
 def skills_dir() -> Path:
-    """Luna skills directory (used by agent-skills-mcp MCP server)."""
+    """Luna skills directory (used by the embedded skills tool)."""
     return cosmic_llm_dir() / "skills"
 
 

@@ -57,10 +57,15 @@ language you're speaking.
 
 ### Plugins (MCP)
 
-Luna ships a curated set of no-setup MCP servers: **filesystem**, **fetch**,
-keyless web **search**, **MarkItDown** (PDFs and Word docs → markdown), agent
-**skills**, and her own conversation-history server. A whitelisted shell and a
-clock are compiled in.
+File tools, agent **skills**, a whitelisted shell, and a clock are compiled in;
+configure them under `[embedded_tools]` in `config.toml`
+([sample](docs/sample_config.toml)). On top of that, Luna ships a curated set of
+no-setup MCP servers: **fetch**, keyless web **search**, **MarkItDown** (PDFs and
+Word docs → markdown), and her own conversation-history server.
+
+> **Upgrading?** Remove `filesystem` and `skills` from `mcp_config.json`, but keep
+> both names in the policy's `enabled_mcp`. The file tools stay off until
+> `[embedded_tools.filesystem] allowed_directories` is set.
 
 Remote servers speak Streamable HTTP, with static-header auth or full OAuth 2.1
 + PKCE (Linear, Notion, GitHub, …). There's a gallery of a dozen presets, or

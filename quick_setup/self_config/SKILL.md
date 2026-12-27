@@ -31,7 +31,7 @@ Modify Luna's **configuration** (not Rust source), manage the **user systemd ser
 Fresh installs should run **`luna_ai_quick_setup`** (or `python -m quick_setup.main` from `quick_setup/`). That writes:
 
 - `[model_presets.*]`, `[profiles.*]`, `[server]`
-- `[tools_policies.default]` with **`enabled_mcp`** matching selected MCP servers
+- `[tools_policies.default]` with **`enabled_mcp`** listing `filesystem`, `skills` and the selected MCP servers
 - `[embedding]`, `[deep_sleep]`, `[title_summary]` when Full Luna is enabled (default **yes**)
 - `mcp_config.json` + optional `cosmic-llm-memory` binary
 - `self_config` skill (this file) under `skills/self_config/`
@@ -144,13 +144,11 @@ Thin UI: `$HOME/.config/luna_thin_ui/server_config.toml`
 
 | id | Purpose |
 |----|---------|
-| `filesystem` | Home directory (`npx @modelcontextprotocol/server-filesystem`) |
 | `fetch` | URL → markdown |
-| `skills` | `skills/` folder (`agent-skills-mcp`) |
 | `markitdown` | Office/PDF/URL → markdown |
 | `cosmic-llm-memory` | Luna history binary (`mcp_luna_history`, `COSMIC_LLM_DB_PATH`) |
 
-`shell_execute` and the time tools are **embedded** (no MCP server); configure them under `[embedded_tools]` in `config.toml`.
+The shell, time, file (`read_text_file`, `write_file`, …) and skill (`get_skill_*`) tools are **embedded** (no MCP server); configure them under `[embedded_tools]` in `config.toml`. The file and skill tools also need `"filesystem"` / `"skills"` in the policy's `enabled_mcp`, and the file tools need `[embedded_tools.filesystem] allowed_directories`.
 
 Example:
 
