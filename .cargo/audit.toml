@@ -6,7 +6,15 @@
 
 [advisories]
 ignore = [
-    # No active ignores. RUSTSEC-2026-0628 (calamine 0.38.0 DoS via crafted
+    # RUSTSEC-2026-0724 (zbus < 6.9.0: a message with an unknown header field
+    # can cut the program off from D-Bus; medium DoS, desktop client only).
+    # The 6.x line is patched in Cargo.lock (6.9.0). zbus 5.19.0 remains only
+    # via the pinned COSMIC accessibility stack: pop-os/winit ->
+    # wash2/accesskit@6c20249 -> atspi 0.13 -> zbus 5. No patched 5.x exists;
+    # unpinning means bumping the libcosmic/iced fork revision.
+    # Added 2026-12-27 — remove when libcosmic moves its accesskit pin.
+    "RUSTSEC-2026-0724",
+    # No other active ignores. RUSTSEC-2026-0628 (calamine 0.38.0 DoS via crafted
     # .xls/.xlsb/.ods files) was cleared on 2026-12-25 by markdownify 0.3.11,
     # which ships calamine 0.39.0.
 ]
