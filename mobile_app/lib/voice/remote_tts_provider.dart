@@ -64,7 +64,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
 
   /// Volume while ducked: low enough that echo stays under the barge-in
   /// threshold, high enough that the user still hears where Luna was.
-  static const double duckedVolume = 0.25;
+  static const double duckedVolume = 0.2;
   @override
   Future<void> setDucked(bool ducked) async {
     final sink = _sink;

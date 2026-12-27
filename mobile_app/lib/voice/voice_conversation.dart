@@ -111,6 +111,9 @@ class VoiceConversation {
   bool _monitoring = false;
   bool _ducked = false;
 
+  /// What was learned about Luna's echo in this voice session.
+  LearnedEcho _echo = LearnedEcho();
+
   /// Text that became audible in the current reply, in order.
   final List<String> _heard = [];
 
@@ -135,6 +138,7 @@ class VoiceConversation {
     activity.value = null;
     _pendingInterruption = null;
     locked.value = false;
+    _echo = LearnedEcho();
     await _prepareRoute();
     if (_handsFree) {
       await beginListening();
@@ -315,11 +319,12 @@ class VoiceConversation {
     final remoteTts = tts() is DuckableTts;
     final config = _headset
         ? BargeInConfig.headset
-        : (_route.inCall && remoteTts)
+        : remoteTts
             ? BargeInConfig.speaker
-            : BargeInConfig.speakerNoEchoCancel;
+            : BargeInConfig.speakerNoDuck;
     _gate = BargeInGate(
       config: config,
+      echo: _echo,
       initialNoiseFloorDb: _detectorFloor,
       timing: TurnTiming.forPatience(readPrefs().turnPatience),
     );

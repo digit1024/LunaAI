@@ -108,6 +108,17 @@ class TurnDetector {
   /// speaking, so leftover echo is not mistaken for the user.
   double startMarginDb;
 
+  /// Speech must also reach this level, e.g. that of Luna's own echo.
+  /// Compared with the loudest of the last frames: between syllables even a
+  /// loud voice drops for a moment.
+  double minSpeechDb = double.negativeInfinity;
+
+  /// Receives that level for every frame, before it is judged.
+  void Function(double db)? onFrame;
+
+  static const int _peakMs = 120;
+  final List<double> _lastFrames = [];
+
   /// Below this margin above the floor, audio counts as a pause.
   static const double pauseMarginDb = 6;
 
@@ -244,6 +255,10 @@ class TurnDetector {
 
   void _processFrame(double db, List<TurnSignal> signals) {
     _elapsedMs += frameMs;
+    _lastFrames.add(db);
+    if (_lastFrames.length > _peakMs ~/ frameMs) _lastFrames.removeAt(0);
+    final peakDb = _lastFrames.reduce(math.max);
+    onFrame?.call(peakDb);
 
     if (_elapsedMs <= _timing.calibrationMs) {
       _calibrationSum += db;
@@ -262,9 +277,12 @@ class TurnDetector {
       return;
     }
 
-    final voiced = db > math.max(_noiseFloorDb + startMarginDb, absoluteSpeechDb);
+    final loud =
+        db > math.max(_noiseFloorDb + startMarginDb, absoluteSpeechDb);
+    final voiced = loud && peakDb > minSpeechDb;
     final paused = db < _noiseFloorDb + pauseMarginDb;
-    _adaptFloor(db, voiced);
+    // Echo is no speech, but no background noise either.
+    _adaptFloor(db, loud);
     _updateLevel(db);
 
     if (voiced) {

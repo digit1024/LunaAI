@@ -33,8 +33,8 @@ void main() {
   group('BargeInGate', () {
     test('sustained speech is suspected, then confirmed', () {
       final gate = BargeInGate(config: BargeInConfig.speaker);
-      feed(gate, quiet(500));
-      final events = feed(gate, tone(1000, amplitude: 0.4));
+      feed(gate, quiet(1500));
+      final events = feed(gate, tone(1300, amplitude: 0.4));
       expect(events, [BargeInEvent.suspect, BargeInEvent.confirm]);
       expect(gate.isConfirmed, isTrue);
       // The detector carries on as the user's turn.
@@ -45,7 +45,7 @@ void main() {
 
     test('a short "mhm" is suspected, then dropped', () {
       final gate = BargeInGate(config: BargeInConfig.speaker);
-      feed(gate, quiet(500));
+      feed(gate, quiet(1500));
       final events = [
         ...feed(gate, tone(400, amplitude: 0.4)),
         ...feed(gate, quiet(1500)),
@@ -69,7 +69,7 @@ void main() {
             ...tone(1200, amplitude: 0.02, noise: 0.004),
           ]);
       final headset = BargeInGate(config: BargeInConfig.headset);
-      final speaker = BargeInGate(config: BargeInConfig.speakerNoEchoCancel);
+      final speaker = BargeInGate(config: BargeInConfig.speakerNoDuck);
       expect(feed(headset, scene()), contains(BargeInEvent.confirm));
       expect(feed(speaker, scene()), isNot(contains(BargeInEvent.confirm)));
     });
