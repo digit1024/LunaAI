@@ -8,9 +8,11 @@ import 'package:http/http.dart' as http;
 import '../application/app_state.dart';
 import '../services/tts_provider.dart';
 import '../tts/message_speech.dart';
+import 'ambient_sound.dart';
 import 'audio_chunker.dart';
 import 'barge_in.dart';
 import 'earcons.dart';
+import 'echo_words.dart';
 import 'mic_stream.dart';
 import 'spoken_reply_tracker.dart';
 import 'stt_service.dart';
@@ -80,6 +82,7 @@ class VoiceConversation {
 
   final MicStream _mic;
   final EarconPlayer _earcons = EarconPlayer();
+  final AmbientSound _ambient = AmbientSound();
   final SpokenReplyTracker _tracker = SpokenReplyTracker();
   TurnDetector _detector = TurnDetector();
 
@@ -107,6 +110,13 @@ class VoiceConversation {
   // Barge-in: listening while Luna speaks.
   final VoiceAudioRoute _route = VoiceAudioRoute.instance;
   bool _headset = false;
+
+  /// Luna's voice reached the mic although headphones seemed connected, e.g.
+  /// because they are really a Bluetooth speaker.
+  bool _headsetEchoes = false;
+
+  /// Runs while the words of a possible interruption are being checked.
+  Future<void>? _wordCheck;
   BargeInGate? _gate;
   bool _monitoring = false;
   bool _ducked = false;
@@ -127,7 +137,10 @@ class VoiceConversation {
 
   VoiceModeState get _mode => readState().voiceModeState;
 
-  Future<void> init() => _earcons.init();
+  Future<void> init() async {
+    await _earcons.init();
+    await _ambient.init();
+  }
 
   /// Called once voice mode passed its configuration checks.
   Future<void> start() async {
@@ -139,6 +152,7 @@ class VoiceConversation {
     _pendingInterruption = null;
     locked.value = false;
     _echo = LearnedEcho();
+    _headsetEchoes = false;
     await _prepareRoute();
     if (_handsFree) {
       await beginListening();
@@ -178,12 +192,14 @@ class VoiceConversation {
     } else {
       await _route.exitCall();
     }
+    await _route.logState();
   }
 
   Future<void> dispose() async {
     await stop();
     await _mic.dispose();
     await _earcons.dispose();
+    await _ambient.dispose();
     level.dispose();
     activity.dispose();
     userTranscript.dispose();
@@ -300,6 +316,7 @@ class VoiceConversation {
   /// Hands-free listens again by itself; the other modes, and hands-free
   /// while locked, wait for the user.
   Future<void> _listenOrWait() async {
+    _ambient.stop();
     if (_handsFree && !locked.value) {
       await beginListening();
     } else {
@@ -317,7 +334,7 @@ class VoiceConversation {
     if (locked.value) return;
     if (_monitoring || _listening || _starting || _committing) return;
     final remoteTts = tts() is DuckableTts;
-    final config = _headset
+    final config = _headset && !_headsetEchoes
         ? BargeInConfig.headset
         : remoteTts
             ? BargeInConfig.speaker
@@ -361,8 +378,45 @@ class VoiceConversation {
           hearingSpeech.value = false;
           _setDucked(false);
         case BargeInEvent.confirm:
-          unawaited(_bargeIn(gate));
+          _wordCheck = _checkWords(gate);
       }
+    }
+  }
+
+  /// Transcribes a possible interruption: Luna's own words mean the mic heard
+  /// her, anything else is the user. She keeps talking quietly meanwhile.
+  Future<void> _checkWords(BargeInGate gate) async {
+    final wav = _turnAudio(gate.detector);
+    final client = http.Client();
+    String? heard;
+    try {
+      heard = await stt
+          .transcribeWav(wav, client: client)
+          .timeout(const Duration(seconds: 5));
+    } catch (e) {
+      // Nothing was said, or it can't be told. Then she had better go on.
+      debugPrint('Barge-in: no words: $e');
+    } finally {
+      client.close();
+    }
+    if (!_monitoring || _gate != gate) return;
+
+    // She may have moved on to the next piece since the audio was recorded.
+    final spoken = _heard.skip(math.max(0, _heard.length - 3)).join(' ');
+    final echo = heard != null && isOwnVoice(heard: heard, spoken: spoken);
+    if (heard != null && !echo && heard.trim().isNotEmpty) {
+      debugPrint('Barge-in: the user is talking');
+      await _bargeIn(gate);
+      return;
+    }
+    if (echo) debugPrint("Barge-in: that was Luna's own voice");
+    hearingSpeech.value = false;
+    _setDucked(false);
+    gate.reject(echo: echo);
+    if (echo && _headset && !_headsetEchoes) {
+      _headsetEchoes = true;
+      await _stopMonitoring();
+      if (_stream != null) await _startMonitoring();
     }
   }
 
@@ -373,8 +427,8 @@ class VoiceConversation {
     _pendingInterruption = _captureInterruption() ?? '';
     _monitoring = false;
     _gate = null;
+    gate.accept();
     _detector = gate.detector;
-    _detector.hold = false;
     _cancelSpeculation();
     hearingSpeech.value = true;
     holding.value = false;
@@ -382,6 +436,8 @@ class VoiceConversation {
     _listening = true;
     _startElapsed();
     setMode(VoiceModeState.listening);
+    // They may have paused while the words were being checked.
+    if (_detector.silenceMs >= _detector.timing.speculateAfterMs) _speculate();
     unawaited(HapticFeedback.lightImpact());
     _ducked = false;
     await _stopSpeech();
@@ -398,13 +454,13 @@ class VoiceConversation {
   /// Plays an earcon; while monitoring, the gate ignores it so Luna's own
   /// sounds never count as the user cutting in.
   void _playEarcon(Earcon earcon, {ToolFamily family = ToolFamily.other}) {
-    _gate?.ignoreFor(earcon == Earcon.working ? 900 : 450);
+    _gate?.ignoreFor(450);
     unawaited(_earcons.play(earcon, family: family));
   }
 
   /// Audio worth sending to STT: from just before speech began to now.
-  Uint8List _turnAudio() {
-    final start = _detector.speechStartMs;
+  Uint8List _turnAudio([TurnDetector? detector]) {
+    final start = (detector ?? _detector).speechStartMs;
     final fromMs = start == null ? 0 : math.max(0, start - 300);
     return AudioChunker.pcm16ToWav(_mic.pcm(fromMs: fromMs));
   }
@@ -475,6 +531,7 @@ class VoiceConversation {
       unawaited(_earcons.play(Earcon.captured));
       unawaited(HapticFeedback.lightImpact());
       setMode(VoiceModeState.transcribing);
+      _startAmbient();
 
       String? text;
       if (spec != null && !manual) {
@@ -550,7 +607,12 @@ class VoiceConversation {
     setMode(VoiceModeState.idle);
   }
 
+  void _startAmbient() {
+    if (readPrefs().ambientSound) _ambient.start();
+  }
+
   void _fail(String message) {
+    _ambient.stop();
     unawaited(_earcons.play(Earcon.error));
     setError(message);
   }
@@ -583,7 +645,7 @@ class VoiceConversation {
     _toolStatus.clear();
     _lastActivityAt = DateTime.now();
     _workingTimer = Timer.periodic(
-      const Duration(milliseconds: 2400),
+      const Duration(milliseconds: 500),
       (_) => _workingTick(),
     );
   }
@@ -686,6 +748,7 @@ class VoiceConversation {
 
   void _onSpeaking(int id, String text) {
     if (id != _streamId || !_active) return;
+    _ambient.stop();
     _heard.add(text);
     caption.value = text;
     if (!_monitoring) unawaited(_startMonitoring());
@@ -720,11 +783,21 @@ class VoiceConversation {
       // Interrupted mid-turn by a stop elsewhere; the next piece reopens it.
       return;
     }
-    unawaited(_stopMonitoring().then((_) => _afterReply()));
+    unawaited(_finishReply());
+  }
+
+  Future<void> _finishReply() async {
+    final session = _session;
+    // The user may have cut in just before Luna finished.
+    await _wordCheck;
+    if (!_active || session != _session || _stream != null) return;
+    await _stopMonitoring();
+    _afterReply();
   }
 
   void _afterReply() {
     if (!_active) return;
+    _ambient.stop();
     final mode = _mode;
     if (mode == VoiceModeState.listening ||
         mode == VoiceModeState.transcribing ||
@@ -740,15 +813,17 @@ class VoiceConversation {
     if (!_active || !_inTurn) return;
     final mode = _mode;
     if (mode != VoiceModeState.thinking && mode != VoiceModeState.speaking) {
+      _ambient.stop();
       return;
     }
     if (_isSpeechBusy) return;
     // Something audible happened recently; no need to fill the silence yet.
-    if (DateTime.now().difference(_lastActivityAt) <
+    if (mode == VoiceModeState.speaking &&
+        DateTime.now().difference(_lastActivityAt) <
         const Duration(milliseconds: 1800)) {
       return;
     }
-    _playEarcon(Earcon.working);
+    _startAmbient();
   }
 
   void _endTurnTracking() {
@@ -761,6 +836,7 @@ class VoiceConversation {
     final stream = _stream;
     _stream = null;
     _streamId++;
+    _ambient.stop();
     _endTurnTracking();
     activity.value = null;
     if (stream is SequentialSpeechStream) stream.abandon();

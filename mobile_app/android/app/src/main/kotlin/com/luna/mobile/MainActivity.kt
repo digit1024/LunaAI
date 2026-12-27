@@ -3,8 +3,10 @@ package com.luna.mobile
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.audiofx.AcousticEchoCanceler
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -67,6 +69,7 @@ class MainActivity : FlutterActivity() {
             try {
                 when (call.method) {
                     "isHeadsetConnected" -> result.success(isHeadsetConnected())
+                    "describe" -> result.success(describeRoute())
                     "enterCommunicationMode" -> result.success(enterCommunicationMode())
                     "exitCommunicationMode" -> {
                         exitCommunicationMode()
@@ -104,13 +107,40 @@ class MainActivity : FlutterActivity() {
     private val audioManager: AudioManager
         get() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    /**
+     * Where Luna's voice plays. A connected device alone means little: a watch
+     * shows up as a Bluetooth output too, while the sound comes from the phone.
+     */
+    private fun mediaOutputTypes(): List<Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val media = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            return audioManager.getAudioDevicesForAttributes(media).map { it.type }
+        }
+        // Call-only Bluetooth (watches, some cars) does not play media.
+        return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .map { it.type }
+            .filter { it != AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+    }
+
+    private fun describeRoute(): String {
+        val am = audioManager
+        val call = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            am.communicationDevice?.type
+        } else null
+        val connected = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+        return "mode=${am.mode} call output=$call media outputs=${mediaOutputTypes()} " +
+            "connected=$connected echo canceller=${AcousticEchoCanceler.isAvailable()}"
+    }
+
     /** Headphones of any kind: no echo to cancel, so no call mode is needed. */
     private fun isHeadsetConnected(): Boolean {
         val headsetTypes = mutableSetOf(
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             headsetTypes.add(AudioDeviceInfo.TYPE_USB_HEADSET)
@@ -121,8 +151,7 @@ class MainActivity : FlutterActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             headsetTypes.add(AudioDeviceInfo.TYPE_BLE_HEADSET)
         }
-        return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .any { it.type in headsetTypes }
+        return mediaOutputTypes().any { it in headsetTypes }
     }
 
     /**

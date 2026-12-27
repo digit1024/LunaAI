@@ -292,13 +292,22 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
               subtitle: const Text(
                 'Just start talking while Luna speaks to cut in; a quick '
                 '"mhm" won\'t stop her. Works best with headphones. On the '
-                'speaker the phone switches to call audio so it does not hear '
-                'Luna herself, and you may need to speak up.',
+                'speaker you may need to speak up. What sounds like you is '
+                'transcribed first, to tell it from Luna\'s own voice.',
               ),
               value: prefs.bargeIn,
               onChanged: notifier.setBargeIn,
             ),
           ],
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Sound while working'),
+            subtitle: const Text(
+              'A soft background sound while Luna thinks or uses tools.',
+            ),
+            value: prefs.ambientSound,
+            onChanged: notifier.setAmbientSound,
+          ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             value: currentLanguage,

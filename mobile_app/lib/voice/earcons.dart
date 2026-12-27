@@ -14,9 +14,6 @@ enum Earcon {
   /// End of your turn was detected; Luna is on it.
   captured,
 
-  /// Quiet heartbeat while Luna works without saying anything.
-  working,
-
   /// A tool call started.
   toolStart,
 
@@ -87,7 +84,7 @@ class EarconPlayer {
   bool _disposed = false;
   double volume = 1.0;
 
-  static final AudioContext _context = AudioContext(
+  static final AudioContext audioContext = AudioContext(
     android: const AudioContextAndroid(
       contentType: AndroidContentType.sonification,
       usageType: AndroidUsageType.assistanceSonification,
@@ -104,7 +101,7 @@ class EarconPlayer {
       final player = AudioPlayer(playerId: 'voice_earcon_$i');
       await player.setReleaseMode(ReleaseMode.stop);
       try {
-        await player.setAudioContext(_context);
+        await player.setAudioContext(audioContext);
       } catch (e) {
         debugPrint('Earcons: audio context not applied: $e');
       }
@@ -154,10 +151,6 @@ class EarconPlayer {
           const _Note(0.075, 1175, 0.22, 0.30),
         ],
       Earcon.captured => [const _Note(0, 1319, 0.10, 0.26, glide: -0.06)],
-      Earcon.working => [
-          const _Note(0, 220, 0.70, 0.10, attack: 0.25, harmonic: 0.5),
-          const _Note(0, 330, 0.70, 0.07, attack: 0.25),
-        ],
       Earcon.toolStart => [_Note(0, base, 0.07, 0.16)],
       Earcon.toolDone => [
           _Note(0, base, 0.09, 0.18),
@@ -196,7 +189,7 @@ class EarconPlayer {
     for (final note in notes) {
       final startSample = (note.start * _rate).round();
       final count = (note.duration * _rate).round();
-      final attackSamples = math.max(1, (note.attack * _rate).round());
+      final attackSamples = math.max(1, (_Note.attack * _rate).round());
       var phase = 0.0;
       for (var i = 0; i < count && startSample + i < total; i++) {
         final t = i / _rate;
@@ -228,7 +221,6 @@ class _Note {
     this.freq,
     this.duration,
     this.gain, {
-    this.attack = 0.005,
     this.glide = 0,
     this.harmonic = 0.15,
   });
@@ -237,7 +229,7 @@ class _Note {
   final double freq;
   final double duration;
   final double gain;
-  final double attack;
+  static const double attack = 0.005;
   final double glide;
   final double harmonic;
 }

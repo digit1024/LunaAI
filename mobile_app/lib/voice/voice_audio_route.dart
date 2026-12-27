@@ -43,6 +43,15 @@ class VoiceAudioRoute {
     }
   }
 
+  /// Logs mode, output and echo canceller; visible in `adb logcat`.
+  Future<void> logState() async {
+    if (!Platform.isAndroid) return;
+    try {
+      debugPrint(
+          'Voice route: ${await _channel.invokeMethod<String>('describe')}');
+    } catch (_) {}
+  }
+
   /// Switches to call audio on the loudspeaker. Returns false where it is
   /// unavailable; voice mode then falls back to stricter barge-in thresholds.
   Future<bool> enterCall() async {

@@ -12,7 +12,8 @@ enum BargeInEvent {
   /// It was not the user (a cough, "mhm", leftover echo): restore volume.
   cancel,
 
-  /// The user is talking: stop speaking and take their turn.
+  /// It sounds like the user. The caller checks the words, then calls
+  /// [BargeInGate.accept] or [BargeInGate.reject].
   confirm,
 }
 
@@ -105,7 +106,7 @@ class BargeInGate {
             incompleteSilenceMs: timing.incompleteSilenceMs,
             // Monitoring lasts as long as the reply; it never times out.
             noSpeechTimeoutMs: 1 << 30,
-            maxTurnMs: timing.maxTurnMs,
+            maxTurnMs: 1 << 30,
           ),
           initialNoiseFloorDb: initialNoiseFloorDb,
           startMarginDb: config.startMarginDb,
@@ -214,8 +215,8 @@ class BargeInGate {
 
   List<BargeInEvent> addPcm(Uint8List bytes) {
     final events = <BargeInEvent>[];
-    if (_confirmed) return events;
     final signals = detector.addPcm(bytes);
+    if (_confirmed) return events;
     final now = detector.elapsedMs;
 
     if (now < _ignoreUntilMs) {
@@ -248,30 +249,57 @@ class BargeInGate {
           : detector.totalVoicedMs - _voicedAtSuspectMs;
       if (heardMs >= config.confirmMs) {
         _confirmed = true;
-        _log('user cuts in', heardMs);
-        // Luna is quiet from here on; ordinary thresholds apply again.
+        _log('sounds like the user', heardMs);
+        // Follow what is said with ordinary thresholds, but don't end the turn
+        // before it is known to be one.
         detector
+          ..hold = true
           ..onFrame = null
           ..minSpeechDb = double.negativeInfinity
           ..startMarginDb = TurnDetector.defaultStartMarginDb;
         events.add(BargeInEvent.confirm);
       } else if (now - _suspectAtMs >= config.windowMs) {
         _log('not the user', heardMs);
-        _suspected = false;
-        if (_hearsEcho) {
-          if (_echo.extraMarginDb < _maxExtraEchoMarginDb) {
-            _echo.extraMarginDb += 1.5;
-          }
-          // It was her echo, so its level is known now.
-          _echo.levelDb ??= _suspectLevelDb;
-          // Judge nothing while her voice is still coming back up.
-          _ignoreUntilMs = now + _duckLatencyMs + config.minSpeechMs;
-        }
-        detector.discardSpeech();
+        _dismiss(echo: _hearsEcho);
         events.add(BargeInEvent.cancel);
       }
     }
     return events;
+  }
+
+  /// The words were the user's: [detector] carries on with their turn.
+  void accept() => detector.hold = false;
+
+  /// The words were not the user's: keep watching.
+  void reject({required bool echo}) {
+    if (!_confirmed) return;
+    _confirmed = false;
+    detector
+      ..hold = false
+      ..startMarginDb = config.startMarginDb;
+    if (_hearsEcho) {
+      detector
+        ..onFrame = _onFrame
+        ..minSpeechDb = double.infinity;
+    }
+    _dismiss(echo: echo);
+  }
+
+  void _dismiss({required bool echo}) {
+    _suspected = false;
+    if (echo) {
+      if (_echo.extraMarginDb < _maxExtraEchoMarginDb) {
+        _echo.extraMarginDb += 1.5;
+      }
+      // It was her echo, so its level is known now.
+      _echo.levelDb ??= _suspectLevelDb;
+    }
+    // Judge nothing while her voice is still coming back up.
+    if (_hearsEcho) {
+      _ignoreUntilMs =
+          detector.elapsedMs + _duckLatencyMs + config.minSpeechMs;
+    }
+    detector.discardSpeech();
   }
 
   /// Visible in `adb logcat`, for tuning on real phones.
