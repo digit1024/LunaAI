@@ -196,6 +196,39 @@ impl Default for TimeToolConfig {
     }
 }
 
+fn default_filesystem_tool_enabled() -> bool {
+    true
+}
+
+fn default_filesystem_read_limit_bytes() -> usize {
+    1024 * 1024
+}
+
+/// File tools (`read_text_file`, `write_file`, ...). Also need `filesystem` in
+/// the policy's `enabled_mcp`.
+#[derive(Debug, Deserialize, Clone, Serialize)]
+pub struct FilesystemToolConfig {
+    #[serde(default = "default_filesystem_tool_enabled")]
+    pub enabled: bool,
+    /// Directories the tools may read and write, including everything below;
+    /// `~/` is expanded. Empty = the tools are not offered.
+    #[serde(default)]
+    pub allowed_directories: Vec<String>,
+    /// Longest text one call returns; the rest is truncated.
+    #[serde(default = "default_filesystem_read_limit_bytes")]
+    pub read_limit_bytes: usize,
+}
+
+impl Default for FilesystemToolConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_filesystem_tool_enabled(),
+            allowed_directories: Vec::new(),
+            read_limit_bytes: default_filesystem_read_limit_bytes(),
+        }
+    }
+}
+
 fn default_skills_tool_enabled() -> bool {
     true
 }
@@ -232,6 +265,8 @@ impl SkillsToolConfig {
 
 #[derive(Debug, Deserialize, Clone, Serialize, Default)]
 pub struct EmbeddedToolsConfig {
+    #[serde(default)]
+    pub filesystem: FilesystemToolConfig,
     #[serde(default)]
     pub skills: SkillsToolConfig,
     #[serde(default)]

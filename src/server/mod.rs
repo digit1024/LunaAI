@@ -399,6 +399,23 @@ pub(crate) fn convert_mcp_server_config(
     serde_json::to_value(config).ok().and_then(|v| serde_json::from_value(v).ok())
 }
 
+/// Point out MCP servers whose tools are now embedded: they still start, but
+/// the embedded tools of the same name are used instead.
+fn warn_replaced_mcp_servers(config: &crate::config::MCPConfig, app_config: &AppConfig) {
+    let scopes: std::collections::HashSet<_> = crate::tools::enabled_tool_names(&app_config.embedded_tools)
+        .into_iter()
+        .filter_map(|tool| tool.scope)
+        .collect();
+    for scope in scopes {
+        if config.servers.get(scope).is_some_and(|server| !server.disabled) {
+            tracing::warn!(
+                server = scope,
+                "MCP server is replaced by embedded tools; remove it from mcp_config.json (keep its name in enabled_mcp)"
+            );
+        }
+    }
+}
+
 /// Initialize MCP registry from config and log the connected servers (with
 /// how many tools the default profile's tools policy enables).
 async fn initialize_mcp_registry(
@@ -406,6 +423,7 @@ async fn initialize_mcp_registry(
     config: &crate::config::MCPConfig,
     app_config: &AppConfig,
 ) {
+    warn_replaced_mcp_servers(config, app_config);
     // Convert to agentic-loop config type and connect servers
     let agentic_config = convert_mcp_config(config);
     {

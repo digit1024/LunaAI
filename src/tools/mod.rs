@@ -5,6 +5,7 @@
 //! identical to the MCP servers they replace (`shell_execute`, `get_current_time`,
 //! `convert_time`, `get_skill_*`, file tools) so existing prompts/skills keep working.
 
+pub mod filesystem;
 pub mod shell;
 pub mod skills;
 pub mod time;
@@ -24,6 +25,8 @@ pub const TIME_GET_TOOL_NAME: &str = "get_current_time";
 /// Tool name exposed by the embedded time tool (timezone conversion).
 pub const TIME_CONVERT_TOOL_NAME: &str = "convert_time";
 
+/// Policy scope of the embedded file tools (id of the MCP server they replace).
+pub const FILESYSTEM_SCOPE: &str = "filesystem";
 /// Policy scope of the embedded skills tools (id of the MCP server they replace).
 pub const SKILLS_SCOPE: &str = "skills";
 
@@ -63,6 +66,9 @@ impl EmbeddedToolRegistry {
         }
         if cfg.time.enabled {
             tools.push(Box::new(time::TimeTool::new(cfg.time.clone())));
+        }
+        if cfg.filesystem.enabled {
+            tools.push(Box::new(filesystem::FilesystemTool::new(&cfg.filesystem)));
         }
         if cfg.skills.enabled {
             tools.push(Box::new(skills::SkillsTool::new(&cfg.skills)));

@@ -101,6 +101,10 @@ globset = "0.4"
 # Regex for embedded shell tool allow_patterns
 regex = "1"
 
+# Embedded filesystem tools: edit diffs, O_NOFOLLOW
+similar = "2.7"
+libc = "0.2"
+
 # Embedded skills tool: SKILL.md discovery and front matter
 walkdir = "2"
 yaml-rust2 = "0.11"
