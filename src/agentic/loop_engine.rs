@@ -305,9 +305,11 @@ impl AgenticLoop {
             schedule_service,
             storage: None,
             app_config: None,
-            embedded_tools: EmbeddedToolRegistry::from_config(
-                &crate::config::EmbeddedToolsConfig::default(),
-            ),
+            // Replaced in `with_app_config`; no skills folder is known yet.
+            embedded_tools: EmbeddedToolRegistry::from_config(&crate::config::EmbeddedToolsConfig {
+                skills: crate::config::SkillsToolConfig { enabled: false, folder: None },
+                ..Default::default()
+            }),
             tool_call_timeout_secs,
             auth_notified: std::sync::Mutex::new(std::collections::HashSet::new()),
         }

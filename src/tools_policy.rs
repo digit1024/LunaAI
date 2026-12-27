@@ -179,6 +179,7 @@ mod tests {
                     enabled: true,
                     ..TimeToolConfig::default()
                 },
+                ..EmbeddedToolsConfig::default()
             },
             ..Default::default()
         };
@@ -213,6 +214,7 @@ mod tests {
                     enabled: false,
                     ..TimeToolConfig::default()
                 },
+                ..EmbeddedToolsConfig::default()
             },
             ..Default::default()
         };
@@ -298,6 +300,7 @@ mod tests {
             embedded_tools: EmbeddedToolsConfig {
                 shell: ShellToolConfig::default(),
                 time: TimeToolConfig::default(),
+                ..EmbeddedToolsConfig::default()
             },
             ..Default::default()
         };

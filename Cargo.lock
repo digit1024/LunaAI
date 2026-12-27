@@ -1666,6 +1666,7 @@ dependencies = [
  "sqlite-vec",
  "subscription_llm",
  "subtle",
+ "tempfile",
  "thiserror 2.0.21",
  "tiktoken-rs",
  "tokio",
@@ -1680,6 +1681,8 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "walkdir",
+ "yaml-rust2",
 ]
 
 [[package]]

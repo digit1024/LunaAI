@@ -3,9 +3,10 @@
 //! Each tool implements [`EmbeddedTool`]; [`EmbeddedToolRegistry`] is built from
 //! `[embedded_tools]` config and wired into the agentic loop. Names are kept
 //! identical to the MCP servers they replace (`shell_execute`, `get_current_time`,
-//! `convert_time`) so existing prompts/skills keep working.
+//! `convert_time`, `get_skill_*`, file tools) so existing prompts/skills keep working.
 
 pub mod shell;
+pub mod skills;
 pub mod time;
 pub mod time_format;
 pub mod validator;
@@ -13,6 +14,7 @@ pub mod validator;
 use crate::config::EmbeddedToolsConfig;
 use crate::llm::{ToolCall, ToolDefinition, ToolResult};
 use async_trait::async_trait;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// Tool name exposed by the embedded shell tool.
@@ -21,6 +23,9 @@ pub const SHELL_TOOL_NAME: &str = "shell_execute";
 pub const TIME_GET_TOOL_NAME: &str = "get_current_time";
 /// Tool name exposed by the embedded time tool (timezone conversion).
 pub const TIME_CONVERT_TOOL_NAME: &str = "convert_time";
+
+/// Policy scope of the embedded skills tools (id of the MCP server they replace).
+pub const SKILLS_SCOPE: &str = "skills";
 
 /// A compiled-in tool. Implementations own their config and produce their own
 /// tool definitions and execution results.
@@ -58,6 +63,9 @@ impl EmbeddedToolRegistry {
         }
         if cfg.time.enabled {
             tools.push(Box::new(time::TimeTool::new(cfg.time.clone())));
+        }
+        if cfg.skills.enabled {
+            tools.push(Box::new(skills::SkillsTool::new(&cfg.skills)));
         }
         Self { tools }
     }
@@ -100,6 +108,15 @@ pub struct ScopedName {
 /// Convenience: names of enabled embedded tools for a config (used by policy).
 pub fn enabled_tool_names(cfg: &EmbeddedToolsConfig) -> Vec<ScopedName> {
     EmbeddedToolRegistry::from_config(cfg).scoped_names()
+}
+
+/// Expand a leading `~` to the home directory.
+pub(crate) fn expand_home(raw: &str) -> PathBuf {
+    let rest = if raw == "~" { Some("") } else { raw.strip_prefix("~/") };
+    match (rest, dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(raw),
+    }
 }
 
 /// Success or error message as a [`ToolResult`].
@@ -185,6 +202,27 @@ enabled = false
         assert!(!time.is_error, "{}", time.content);
 
         assert!(registry.dispatch(&call("nope", serde_json::json!({})), LIMIT).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn skills_are_scoped_and_read_on_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("SKILL.md");
+        std::fs::write(&file, "---\nname: mail\ndescription: Reads mail\n---\nold").unwrap();
+        let mut cfg = EmbeddedToolsConfig::default();
+        cfg.skills.folder = Some(dir.path().display().to_string());
+        let registry = EmbeddedToolRegistry::from_config(&cfg);
+
+        let expected = ScopedName { scope: Some(SKILLS_SCOPE), name: "get_skill_mail".into() };
+        assert!(registry.scoped_names().contains(&expected));
+        let definitions = registry.definitions();
+        assert!(definitions.iter().any(|d| d.name == "get_skill_mail" && d.description.contains("Reads mail")));
+
+        std::fs::write(&file, "---\nname: mail\n---\nnew").unwrap();
+        let skill = call("get_skill_mail", serde_json::json!({}));
+        assert_eq!(registry.dispatch(&skill, LIMIT).await.unwrap().content, "new");
+        std::fs::remove_file(&file).unwrap();
+        assert!(registry.dispatch(&skill, LIMIT).await.unwrap().is_error);
     }
 
     /// Sleeps for a minute; `manages_timeout` is configurable.

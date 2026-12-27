@@ -196,8 +196,44 @@ impl Default for TimeToolConfig {
     }
 }
 
+fn default_skills_tool_enabled() -> bool {
+    true
+}
+
+/// Agent skills (`get_skill_<name>`). Also needs `skills` in the policy's
+/// `enabled_mcp`.
+#[derive(Debug, Deserialize, Clone, Serialize)]
+pub struct SkillsToolConfig {
+    #[serde(default = "default_skills_tool_enabled")]
+    pub enabled: bool,
+    /// Folder searched for `SKILL.md` files; `~/` is expanded.
+    /// Default: `<data_dir>/cosmic_llm/skills`.
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+
+impl Default for SkillsToolConfig {
+    fn default() -> Self {
+        Self { enabled: default_skills_tool_enabled(), folder: None }
+    }
+}
+
+impl SkillsToolConfig {
+    pub fn resolved_folder(&self) -> PathBuf {
+        match self.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+            Some(folder) => crate::tools::expand_home(folder),
+            None => dirs::data_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("cosmic_llm")
+                .join("skills"),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Clone, Serialize, Default)]
 pub struct EmbeddedToolsConfig {
+    #[serde(default)]
+    pub skills: SkillsToolConfig,
     #[serde(default)]
     pub shell: ShellToolConfig,
     #[serde(default)]

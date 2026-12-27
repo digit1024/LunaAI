@@ -101,12 +101,17 @@ globset = "0.4"
 # Regex for embedded shell tool allow_patterns
 regex = "1"
 
+# Embedded skills tool: SKILL.md discovery and front matter
+walkdir = "2"
+yaml-rust2 = "0.11"
+
 # Agentic loop library (MCP support)
 agentic-loop = { path = "agentic-loop" }
 
 
 [dev-dependencies]
 tokio-test = "0.4"
+tempfile = "3"
 
 [dependencies.subscription_llm]
 path = "subscription_llm"
