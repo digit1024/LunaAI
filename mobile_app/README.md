@@ -1,37 +1,119 @@
-# Luna Mobile Client
+# Luna Mobile
 
-Flutter implementation of the Luna AI companion. It connects to the desktop/server
-mode over a secure websocket, streams assistant/tool updates, and mirrors the
-WhatsApp-like layout requested in the product brief.
+The Flutter client for Luna. It connects to the Luna server over WebSocket,
+streams replies and tool calls as they happen, and carries the full feature
+set: chat, hands-free voice, memories, plugins, scheduled tasks, and themes.
 
-## Getting Started
+Android is the primary target. A Wear OS watch app lives in [`wear/`](wear/README.md)
+and shares most of this code; iOS and desktop platform folders exist in the
+repo as well.
 
-1. Install Flutter 3.24+ and run `flutter doctor`.
-2. Add an `android/local.properties` file that points `sdk.dir` to your Android
-   SDK and `flutter.sdk` to your Flutter install (standard Flutter requirement).
-3. Install dependencies:
+## What's in the app
+
+**Chat.** Streaming markdown with inline tool calls and their results, file
+attachments (picked and uploaded from the device), generated images rendered
+in place, copyable text, per-conversation profile switching, and a
+read-aloud toggle. When a plugin needs a sign-in mid-run, an "Authorize to
+continue" card appears in the chat and opens the OAuth flow in a browser.
+
+**Voice mode.** A full-screen overlay with an orb that listens, thinks, and
+speaks. Three input modes — hands-free, tap, and hold — with live captions of
+what you said. Barge-in interruption (just start talking), echo cancellation so
+the loudspeaker doesn't interrupt Luna herself, and a Lock button that freezes
+interruptions for noisy rooms. Recognition and voice language follow whatever
+you're speaking; earcons and an ambient sound mark working states.
+
+**History.** Conversation list with search, swipe actions, rename, and
+load-more paging.
+
+**Memories.** Browse what Luna remembers, with importance and date; edit or
+delete entries.
+
+**Plugins.** Every MCP server with its live status and tool count. Add from
+the curated gallery or by URL (the server probes it first), sign in through
+OAuth, edit headers, disable, or remove.
+
+**Scheduled tasks.** Next and last run at a glance, run-now and pause, and an
+editor covering once / hourly / daily / weekly / monthly / raw cron. Each run's
+chat can be opened and continued.
+
+**Appearance.** Light, dark, or system; a pure-black option for AMOLED; and 12
+colour themes — Lagoon is hand-tuned, the rest are generated from seed colours
+so contrast holds in both light and dark.
+
+**Settings.** Connection (host, port, API key, profile), voice configuration
+(below), and a vocabulary list that hints the STT model toward names and terms
+it would otherwise mangle.
+
+## Voice providers
+
+Speech runs directly against provider APIs from the device; keys are kept in
+the platform secure storage, not in the Luna server.
+
+| | Options |
+|---|---|
+| **STT** | Qwen3 ASR Flash (DashScope) · Groq Whisper Large v3 / Turbo · ElevenLabs Scribe v2, Voxtral, Deepgram Nova 3 (via OpenRouter) · custom OpenAI-compatible or DashScope endpoint |
+| **TTS** | Built-in device TTS · OpenRouter (ElevenLabs, Microsoft MAI Voice, Gemini TTS) · Groq · Qwen / DashScope · custom endpoint |
+
+Vocabulary hints work with Qwen3 ASR and Groq Whisper. The voice settings
+screen has a 3-second microphone test and a voice preview so you can check a
+setup without starting a conversation.
+
+## Getting started
+
+1. Install Flutter 3.24+ (Dart ≥ 3.4) and run `flutter doctor`.
+2. Point `android/local.properties` at your SDKs (`sdk.dir`, `flutter.sdk`) —
+   the usual Flutter requirement.
+3. Install dependencies and run:
+
    ```bash
    flutter pub get
-   ```
-4. Update `lib/core/config/server_config.dart` if your server host/api key
-   deviates from the defaults.
-5. Run on a device/emulator:
-   ```bash
    flutter run
    ```
 
+No code edits needed for configuration: on first launch a setup screen asks
+for the server host, port, and API key (the emulator default, `10.0.2.2:8080`,
+reaches a server on the host machine). The same screen can push the connection
+config to a paired watch. Everything is changeable later under
+Settings → Connection.
 
+For a release build on a connected device, use the repo-root script:
 
-## Key Features
+```bash
+./deploy_mobile.sh            # auto-detects the device
+./deploy_mobile.sh --android  # or --ios
+```
 
-- Websocket client that mirrors the desktop streaming protocol (health check,
-  list/search conversations, tool streaming, markdown rendering).
-- WhatsApp-style conversation list and chat window with user bubbles on the
-  right, assistant/tool bubbles on the left (~70% width).
-- Foreground service (declared in `android/app/src/main/AndroidManifest.xml`)
-  keeps websocket + notifications alive while the app is backgrounded or the
-  screen is off.
-- Local notifications when a response finishes while the app is inactive.
-- Markdown rendering for final assistant messages (headers, lists, code blocks).
-- Bottom action bar: `Conversations`, `+ Start New`, `⚙ Settings`.
+Tests:
 
+```bash
+flutter test
+```
+
+## Background behaviour
+
+A foreground service keeps the WebSocket alive while the app is backgrounded
+or the screen is off, and a local notification fires when a reply finishes
+while you're away. Voice mode holds a wakelock so a conversation doesn't die
+mid-sentence when the screen times out.
+
+## The watch app
+
+[`wear/`](wear/README.md) is a voice-first Wear OS 5+ client built from the same
+`lib/` code — WebSocket client, state management, and speech services are
+shared; only the UI and ambient-mode handling are watch-specific. When the
+screen dims, TTS/STT pause to save battery. Connection config can be sent from
+the phone's setup screen.
+
+## Code layout
+
+| Path | What's in it |
+|---|---|
+| `lib/application/` | `AppController` / state, plugin add & OAuth flows |
+| `lib/core/` | Server config, theme system, STT/TTS preferences |
+| `lib/data/` | WebSocket client & DTOs, HTTP clients (files, plugins, tasks) |
+| `lib/services/` | TTS pipeline, device TTS engine, notifications, foreground guard |
+| `lib/tts/` | Markdown → speech chunking and playback |
+| `lib/voice/` | Mic streaming, STT, barge-in, turn detection, language detection, earcons, voice catalog |
+| `lib/ui/` | Screens and widgets (chat, voice overlay, orb, drawers, cards) |
+| `wear/` | Wear OS entry point and watch-specific UI |
