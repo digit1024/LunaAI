@@ -15,13 +15,14 @@ import 'tts_provider.dart';
 class BuiltInTtsProvider implements TtsProvider {
   BuiltInTtsProvider({
     required DeviceTtsEngine engine,
-    required String Function() getLanguage,
+    required String Function(String text) getLanguage,
     this.watchdogGrace = const Duration(seconds: 30),
   })  : _engine = engine,
         _getLanguage = getLanguage;
 
   final DeviceTtsEngine _engine;
-  final String Function() _getLanguage;
+  /// Locale to speak a given text in.
+  final String Function(String text) _getLanguage;
 
   /// Extra time allowed on top of the estimated speech duration before a
   /// session whose engine callbacks never arrive is given up on.
@@ -50,7 +51,7 @@ class BuiltInTtsProvider implements TtsProvider {
     _cancelWatchdog();
     _abandonSession();
     await _engine.stop();
-    await _engine.setLanguage(_getLanguage());
+    await _engine.setLanguage(_getLanguage(trimmed));
 
     final chunks = chunkTextForTts(
       trimmed,

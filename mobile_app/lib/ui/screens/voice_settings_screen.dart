@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/tts_provider_resolver.dart';
+import '../../voice/language_detector.dart';
 import '../../voice/stt_service.dart';
 import '../../voice/turn_detector.dart';
 import '../../voice/voice_catalog.dart';
@@ -12,6 +13,7 @@ import '../../voice/voice_preferences.dart';
 import '../../voice/voice_recorder.dart';
 
 const _languages = <String, String>{
+  kAutoLanguage: 'Automatic',
   'en-US': 'English (US)',
   'en-GB': 'English (UK)',
   'pl-PL': 'Polish',
@@ -300,10 +302,12 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             value: currentLanguage,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Language',
-              helperText: 'Shared by speech recognition and synthesis',
-              border: OutlineInputBorder(),
+              helperText: currentLanguage == kAutoLanguage
+                  ? 'Detected from what you say and what Luna answers'
+                  : 'Used to understand you and to speak',
+              border: const OutlineInputBorder(),
             ),
             isExpanded: true,
             items: _languages.entries
@@ -502,6 +506,7 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           if (prefs.tts.providerId == 'qwen' &&
+              prefs.language != kAutoLanguage &&
               VoicePreferencesNotifier.languageToQwenName(prefs.language) ==
                   'Auto') ...[
             const SizedBox(height: 6),

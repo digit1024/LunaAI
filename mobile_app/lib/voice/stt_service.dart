@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../voice/audio_chunker.dart';
+import '../voice/language_detector.dart';
 import '../voice/voice_catalog.dart';
 import '../voice/voice_models.dart';
 import '../voice/voice_preferences.dart';
@@ -114,6 +115,8 @@ class SttService {
     if (merged.trim().isEmpty) {
       throw SttException('No speech detected');
     }
+    // The reply will most likely be in the same language.
+    _ref.read(languageGuessProvider).localeFor(merged);
     return merged.trim();
   }
 
@@ -133,12 +136,18 @@ class SttService {
       request.headers['Authorization'] = 'Bearer $apiKey';
     }
     request.fields['model'] = model;
-    request.fields['language'] =
-        VoicePreferencesNotifier.languageToIso(language);
+    // Left out, the service detects the language itself.
+    final auto = language == kAutoLanguage;
+    if (!auto) {
+      request.fields['language'] =
+          VoicePreferencesNotifier.languageToIso(language);
+    }
     request.fields['response_format'] = 'json';
     request.fields['temperature'] = '0';
     if (supportsVocabularyHint && vocabulary.isNotEmpty) {
-      request.fields['prompt'] = 'Expected vocabulary: ${vocabulary.join(', ')}';
+      // English words in the prompt would bias the detection.
+      final words = vocabulary.join(', ');
+      request.fields['prompt'] = auto ? words : 'Expected vocabulary: $words';
     }
     for (final entry in _parseExtraParams(extraParams).entries) {
       final value = entry.value;
@@ -202,7 +211,8 @@ class SttService {
       'messages': messages,
       'stream': false,
       'asr_options': {
-        'language': VoicePreferencesNotifier.languageToIso(language),
+        if (language != kAutoLanguage)
+          'language': VoicePreferencesNotifier.languageToIso(language),
         'enable_itn': false,
       },
       ..._parseExtraParams(extraParams),

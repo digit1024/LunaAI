@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../voice/language_detector.dart';
 import '../voice/remote_tts_provider.dart';
 import '../voice/voice_preferences.dart';
 import 'built_in_tts_provider.dart';
@@ -14,7 +15,12 @@ final ttsProviderResolver = Provider<TtsProvider>((ref) {
   if (prefs.tts.providerId == 'builtin') {
     return BuiltInTtsProvider(
       engine: ttsService,
-      getLanguage: () => ref.read(voicePreferencesProvider).language,
+      getLanguage: (text) {
+        final language = ref.read(voicePreferencesProvider).language;
+        return language == kAutoLanguage
+            ? ref.read(languageGuessProvider).localeFor(text)
+            : language;
+      },
     );
   }
 

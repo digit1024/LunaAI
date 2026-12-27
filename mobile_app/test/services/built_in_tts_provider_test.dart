@@ -67,7 +67,7 @@ void main() {
       final engine = FakeEngine();
       final provider = BuiltInTtsProvider(
         engine: engine,
-        getLanguage: () => 'pl-PL',
+        getLanguage: (_) => 'pl-PL',
       );
       var completed = 0;
 
@@ -101,7 +101,7 @@ void main() {
       final engine = FakeEngine();
       final provider = BuiltInTtsProvider(
         engine: engine,
-        getLanguage: () => 'en-US',
+        getLanguage: (_) => 'en-US',
       );
       var completed = 0;
 
@@ -120,7 +120,7 @@ void main() {
       final engine = FakeEngine(supportsUtteranceQueue: false);
       final provider = BuiltInTtsProvider(
         engine: engine,
-        getLanguage: () => 'en-US',
+        getLanguage: (_) => 'en-US',
       );
       var completed = 0;
 
@@ -143,7 +143,7 @@ void main() {
       final engine = FakeEngine();
       final provider = BuiltInTtsProvider(
         engine: engine,
-        getLanguage: () => 'en-US',
+        getLanguage: (_) => 'en-US',
       );
       var completed = 0;
 
@@ -164,7 +164,7 @@ void main() {
       final engine = FakeEngine();
       final provider = BuiltInTtsProvider(
         engine: engine,
-        getLanguage: () => 'en-US',
+        getLanguage: (_) => 'en-US',
       );
       var firstCompleted = 0;
       var secondCompleted = 0;
@@ -196,7 +196,7 @@ void main() {
       final engine = FakeEngine();
       final provider = BuiltInTtsProvider(
         engine: engine,
-        getLanguage: () => 'en-US',
+        getLanguage: (_) => 'en-US',
         watchdogGrace: Duration.zero,
       );
       var completed = 0;
@@ -213,7 +213,7 @@ void main() {
       final engine = FakeEngine();
       final provider = BuiltInTtsProvider(
         engine: engine,
-        getLanguage: () => 'en-US',
+        getLanguage: (_) => 'en-US',
       );
       var completed = 0;
 

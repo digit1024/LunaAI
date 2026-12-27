@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'language_detector.dart';
 import 'turn_detector.dart';
 import 'voice_catalog.dart';
 import 'voice_models.dart';
@@ -15,7 +16,7 @@ class VoicePreferences {
     this.inputMode = VoiceInputMode.handsFree,
     this.turnPatience = VoiceTurnPatience.balanced,
     this.bargeIn = true,
-    this.language = 'en-US',
+    this.language = kAutoLanguage,
     this.stt = const SttConfig(),
     this.tts = const TtsConfig(),
     this.vocabulary = const [],
@@ -29,6 +30,7 @@ class VoicePreferences {
 
   /// Hands-free only: start talking while Luna speaks to cut in.
   final bool bargeIn;
+  /// A locale such as `pl-PL`, or [kAutoLanguage].
   final String language;
   final SttConfig stt;
   final TtsConfig tts;
@@ -86,7 +88,7 @@ class VoicePreferences {
       inputMode: mode,
       turnPatience: patience,
       bargeIn: json['bargeIn'] as bool? ?? true,
-      language: json['language'] as String? ?? 'en-US',
+      language: json['language'] as String? ?? kAutoLanguage,
       stt: json['stt'] is Map<String, dynamic>
           ? SttConfig.fromJson(json['stt'] as Map<String, dynamic>)
           : const SttConfig(),
@@ -139,7 +141,7 @@ class VoicePreferencesNotifier extends Notifier<VoicePreferences> {
     final enabled = prefs.getBool('tts_enabled') ?? false;
     final language = prefs.getString('tts_language') ??
         prefs.getString('stt_language') ??
-        'en-US';
+        kAutoLanguage;
     final legacyProvider = prefs.getString('tts_provider_type');
     final legacyVoice = prefs.getString('qween_tts_voice');
 
