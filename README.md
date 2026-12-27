@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="res/luna_avatar.png" alt="Luna" width="110"/>
+  <img src="res/luna_icon.png" alt="Luna" width="110"/>
 </p>
 
 <h1 align="center">Luna AI</h1>
@@ -48,9 +48,11 @@ interruptions for noisy rooms, and both recognition and voice follow the
 language you're speaking.
 
 <p align="center">
-  <img src="res/screenshots/mobile_voice_mode.gif" alt="Luna voice mode: listening, thinking, speaking" width="280"/>
+  <a href="https://youtube.com/shorts/TOp28K2xNQQ">
+    <img src="res/screenshots/voice_mode_preview.jpg" alt="Luna voice mode: the listening orb" width="280"/>
+  </a>
   <br/>
-  <em>Listening → thinking → speaking. Full recording: <a href="res/screenshots/mobile_voice_mode.mp4">mobile_voice_mode.mp4</a></em>
+  <em>Watch voice mode in action on <a href="https://youtube.com/shorts/TOp28K2xNQQ">YouTube Shorts</a></em>
 </p>
 
 ### Plugins (MCP)
