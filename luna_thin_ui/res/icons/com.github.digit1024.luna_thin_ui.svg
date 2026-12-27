@@ -2,9 +2,9 @@
 <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
                 <defs>
                     <linearGradient id="grad3" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" style="stop-color:#a78bfa;stop-opacity:1"></stop>
-                        <stop offset="50%" style="stop-color:#8b5cf6;stop-opacity:1"></stop>
-                        <stop offset="100%" style="stop-color:#6d28d9;stop-opacity:1"></stop>
+                        <stop offset="0%" style="stop-color:#6aabfe;stop-opacity:1"></stop>
+                        <stop offset="50%" style="stop-color:#2f7ff7;stop-opacity:1"></stop>
+                        <stop offset="100%" style="stop-color:#0e7490;stop-opacity:1"></stop>
                     </linearGradient>
                     <linearGradient id="wave-grad" x1="0%" y1="0%" x2="0%" y2="100%">
                         <stop offset="0%" style="stop-color:#fff;stop-opacity:0.9"></stop>
