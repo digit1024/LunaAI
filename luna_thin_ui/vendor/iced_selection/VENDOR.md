@@ -13,6 +13,7 @@ Upstream: [iced_selection](https://git.sr.ht/~pml68/iced_selection) (MIT).
 - **`cosmic_catalog.rs`** — COSMIC theme selection style (accent @ 55% alpha). Should match `luna_thin_ui/src/ui/widgets/selectable_text.rs` (`accent_highlight` / `bubble_text_style`).
 - **`Cargo.toml`** — `edition`, description, optional `libcosmic` for `cosmic` feature; iced comes from workspace patch.
 - Any **iced API alignment** fixes applied when libcosmic bumps iced (search vendor for `ellipsize` / widget API diffs).
+- **`text/rich.rs`** — `and_then` → `filter` + `is_some_and` for the hovered-link hit test (clippy `manual_filter`, newer toolchains; semantics unchanged).
 
 ## Upgrading
 

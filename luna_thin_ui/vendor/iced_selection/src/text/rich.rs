@@ -580,14 +580,13 @@ where
         state.is_hovered = click_position.is_some();
 
         if let Some(position) = click_position {
-            state.hovered_link =
-                state.paragraph.hit_span(position).and_then(|span| {
-                    if self.spans.as_ref().as_ref().get(span)?.link.is_some() {
-                        Some(span)
-                    } else {
-                        None
-                    }
-                });
+            state.hovered_link = state.paragraph.hit_span(position).filter(|&span| {
+                self.spans
+                    .as_ref()
+                    .as_ref()
+                    .get(span)
+                    .is_some_and(|s| s.link.is_some())
+            });
         } else {
             state.hovered_link = None;
         }

@@ -248,8 +248,8 @@ fn replace_bounded(haystack: &str, needle: &str) -> String {
     while let Some(i) = rest.find(needle) {
         let before = rest[..i].chars().next_back();
         let after = rest[i + needle.len()..].chars().next();
-        let bounded = !(is_word(before) && is_word(needle.chars().next()))
-            && !(is_word(after) && is_word(needle.chars().next_back()));
+        let bounded = !(is_word(before) && is_word(needle.chars().next())
+            || is_word(after) && is_word(needle.chars().next_back()));
         out.push_str(&rest[..i]);
         out.push_str(if bounded { MASK } else { needle });
         rest = &rest[i + needle.len()..];

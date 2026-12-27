@@ -54,15 +54,11 @@ pub fn message_list<'a>(app: &'a LunaThinApp) -> Element<'a, Message> {
             let content_empty = msg.content.trim().is_empty();
             let reasoning_empty = msg.reasoning_content.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true);
             match msg.bubble_type {
-                BubbleType::User => {
-                    if content_empty {
-                        continue; // User has no reasoning
-                    }
-                }
-                BubbleType::Assistant | BubbleType::Summary => {
-                    if content_empty && reasoning_empty {
-                        continue; // Skip only when both content and reasoning are empty
-                    }
+                BubbleType::User if content_empty => continue, // User has no reasoning
+                BubbleType::Assistant | BubbleType::Summary
+                    if content_empty && reasoning_empty =>
+                {
+                    continue; // Skip only when both content and reasoning are empty
                 }
                 _ => {}
             }

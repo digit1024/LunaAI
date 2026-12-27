@@ -50,7 +50,7 @@ fn has_utf16_bom(bytes: &[u8]) -> bool {
 /// or an older 8-bit encoding (no NUL and no unusual control characters).
 pub fn looks_like_text(bytes: &[u8]) -> bool {
     if has_utf16_bom(bytes) {
-        return bytes.len() % 2 == 0;
+        return bytes.len().is_multiple_of(2);
     }
     let head = &bytes[..bytes.len().min(8192)];
     if head.contains(&0) {
