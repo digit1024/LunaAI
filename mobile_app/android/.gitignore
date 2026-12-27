@@ -1,6 +1,8 @@
 # Misc
 *.iml
 *.keystore
+*.jks
+key.properties
 .gradle/
 /local.properties
 .idea/

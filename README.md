@@ -120,6 +120,10 @@ with different permissions.
 
 ## Getting started
 
+Prebuilt packages are on the [Releases page](https://github.com/digit1024/LunaAI/releases):
+`.deb` packages for the server, setup wizard, and desktop client (x86_64), and
+a signed APK for the phone. Or build from source:
+
 You'll need Linux (the dependency script targets Pop!_OS / Ubuntu), Rust, and
 Python 3.10+. The MCP catalog uses `npx` and `uvx`; the wizard installs `uv` if
 it's missing.

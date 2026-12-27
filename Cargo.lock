@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-loop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -317,26 +317,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6"
 dependencies = [
  "num-traits",
-]
-
-[[package]]
-name = "arboard"
-version = "3.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
-dependencies = [
- "clipboard-win",
- "image",
- "log",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "parking_lot",
- "percent-encoding",
- "windows-sys 0.61.2",
- "x11rb",
 ]
 
 [[package]]
@@ -1652,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic_llm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "agentic-loop",
  "anyhow",
@@ -4245,17 +4225,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "license"
-version = "3.9.0+3.29.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cf4fbb34524ab9d20724673c635e1b65f45f6745f469ac7192abece1a8f745"
-dependencies = [
- "reword",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "lilt"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4375,10 +4344,9 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "luna_thin_ui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
- "arboard",
  "async-stream",
  "async-trait",
  "base64 0.23.1",
@@ -4388,7 +4356,6 @@ dependencies = [
  "futures",
  "iced_selection",
  "libcosmic",
- "license",
  "mime_guess",
  "pulldown-cmark 0.13.6",
  "reqwest",
@@ -4970,7 +4937,6 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
- "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-uniform-type-identifiers",
 ]
@@ -5056,11 +5022,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
 dependencies = [
  "bitflags 2.13.2",
- "dispatch2",
  "libc",
- "objc2 0.6.5",
  "objc2-core-foundation",
- "objc2-io-surface",
 ]
 
 [[package]]
@@ -5123,17 +5086,6 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
  "libc",
- "objc2 0.6.5",
- "objc2-core-foundation",
-]
-
-[[package]]
-name = "objc2-io-surface"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
-dependencies = [
- "bitflags 2.13.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -6226,15 +6178,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "reword"
-version = "7.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2de73ec80cfacafa51b73b0db31d6c3a4718fc6b0d479ef445609704020c1b0"
-dependencies = [
- "unicode-segmentation",
-]
-
-[[package]]
 name = "rfd"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7203,7 +7146,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "subscription_llm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aho-corasick",
  "anyhow",

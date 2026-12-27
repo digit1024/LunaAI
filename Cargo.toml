@@ -1,6 +1,6 @@
 [package]
 name = "cosmic_llm"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 
 [dependencies]
@@ -116,7 +116,7 @@ tokio-test = "0.4"
 
 [dependencies.subscription_llm]
 path = "subscription_llm"
-version = "0.1.0"
+version = "1.0.0"
 
 [features]
 default = ["openai", "anthropic"]

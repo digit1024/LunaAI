@@ -57,7 +57,9 @@ cp "$REPO_ROOT/luna_thin_ui/res/com.github.digit1024.luna.svg" "$UI_ICONS/"
 # --- Build .deb packages ---
 echo "=== Creating .deb files ==="
 for pkg in luna-ai-server luna-ai-quick-setup luna-thin-ui; do
-    dpkg-deb -b "$PACKAGING/$pkg" "$OUT/${pkg}_0.1.0_amd64.deb"
-    echo "  -> $OUT/${pkg}_0.1.0_amd64.deb"
+    ver="$(grep -m1 '^Version:' "$PACKAGING/$pkg/DEBIAN/control" | cut -d' ' -f2)"
+    arch="$(grep -m1 '^Architecture:' "$PACKAGING/$pkg/DEBIAN/control" | cut -d' ' -f2)"
+    dpkg-deb -b "$PACKAGING/$pkg" "$OUT/${pkg}_${ver}_${arch}.deb"
+    echo "  -> $OUT/${pkg}_${ver}_${arch}.deb"
 done
 echo "Done. Output in $OUT"

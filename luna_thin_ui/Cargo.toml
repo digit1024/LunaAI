@@ -1,8 +1,9 @@
 [package]
 name = "luna_thin_ui"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "Luna AI Thin Client - connects to Luna server via WebSocket"
+license = "MIT"
 
 [[bin]]
 name = "luna-thin"
@@ -56,9 +57,6 @@ dirs = "7.0.0"
 # Web browser
 webbrowser = "1.2.4"
 
-# License handling
-license = "3.7.0"
-
 # MIME type detection
 mime_guess = "2.0"
 
@@ -71,9 +69,6 @@ zbus = "6"
 # Audio support
 rodio = "0.23"
 rust-embed = "8.1"
-
-# Clipboard support
-arboard = "3.2"
 
 # Markdown parsing for TTS
 pulldown-cmark = "0.13"
