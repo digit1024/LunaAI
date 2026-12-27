@@ -169,14 +169,17 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
                   padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
                   child: Row(
                     children: [
-                      if (widget.inputMode == VoiceInputMode.handsFree)
-                        Flexible(
-                          child: InterruptionLockButton(
-                            locked: _voice.locked,
-                            onChanged: _voice.setLocked,
-                          ),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: widget.inputMode == VoiceInputMode.handsFree
+                              ? InterruptionLockButton(
+                                  locked: _voice.locked,
+                                  onChanged: _voice.setLocked,
+                                )
+                              : null,
                         ),
-                      const Spacer(),
+                      ),
                       IconButton(
                         icon: const Icon(Icons.close, size: 30),
                         color: Colors.white70,

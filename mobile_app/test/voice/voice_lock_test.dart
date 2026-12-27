@@ -9,6 +9,7 @@ import 'package:luna_mobile/ui/widgets/voice_mode_overlay.dart';
 import 'package:luna_mobile/voice/mic_stream.dart';
 import 'package:luna_mobile/voice/stt_service.dart';
 import 'package:luna_mobile/voice/voice_conversation.dart';
+import 'package:luna_mobile/voice/voice_models.dart';
 import 'package:luna_mobile/voice/voice_preferences.dart';
 
 class _FakeMic implements MicStream {
@@ -176,4 +177,31 @@ void main() {
     expect(find.text('Locked'), findsOneWidget);
     expect(find.byIcon(Icons.lock), findsOneWidget);
   });
+
+  for (final mode in VoiceInputMode.values) {
+    testWidgets('close button sits in the top right corner (${mode.name})',
+        (tester) async {
+      tester.view.physicalSize = const Size(384, 832);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        home: VoiceModeOverlay(
+          state: VoiceModeState.idle,
+          inputMode: mode,
+          conversation: voice,
+          errorMessage: null,
+          onClose: () {},
+          onRetry: () {},
+          onOpenSettings: () {},
+        ),
+      ));
+      expect(tester.getTopRight(find.byTooltip('Leave voice mode')).dx,
+          greaterThan(384 - 20));
+      if (mode == VoiceInputMode.handsFree) {
+        expect(tester.getTopLeft(find.byType(InterruptionLockButton)).dx,
+            lessThan(20));
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }
