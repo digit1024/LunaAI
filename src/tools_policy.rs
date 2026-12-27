@@ -10,6 +10,7 @@
 //! Multiple sessions/profiles can therefore coexist without trampling each other.
 
 use crate::config::{AppConfig, LlmProfile, ToolsPolicy};
+use crate::tools::ScopedName;
 use agentic_loop::mcp_servers_registry::MCPServerRegistry;
 use anyhow::Result;
 use std::collections::HashSet;
@@ -59,9 +60,6 @@ fn name_matches_any(name: &str, patterns: &[String]) -> bool {
     false
 }
 
-/// Pure policy computation: given registry guard and policy, returns the full allowed tool name set
-/// (MCP tools + internal tools + enabled embedded tools, after enabled_mcp / enabled_tools /
-/// disabled_tools filtering).
 /// Whether MCP server `server_name` is in scope of tools policy
 /// `policy_name`: matched by its `enabled_mcp` globs, or granted by the
 /// server entry's `tools_policies` list (servers added from the apps with
@@ -70,21 +68,20 @@ pub fn server_in_policy_scope(server_name: &str, server_grants: &[String], polic
     name_matches_any(server_name, &policy.enabled_mcp) || server_grants.iter().any(|p| p == policy_name)
 }
 
+/// Pure policy computation: given registry guard and policy, returns the full allowed tool name set
+/// (MCP tools + internal tools + enabled embedded tools, after enabled_mcp / enabled_tools /
+/// disabled_tools filtering).
 async fn compute_policy_result(
     guard: &MCPServerRegistry,
     policy_name: &str,
     policy: &ToolsPolicy,
-    embedded_tool_names: &[String],
+    embedded_tools: &[ScopedName],
 ) -> Result<HashSet<String>> {
-    let allowed_servers: Vec<String> = guard
-        .servers
-        .keys()
-        .filter(|name| {
-            let grants = guard.server_config(name).map(|c| c.tools_policies.as_slice()).unwrap_or_default();
-            server_in_policy_scope(name, grants, policy_name, policy)
-        })
-        .cloned()
-        .collect();
+    let in_scope = |name: &str| {
+        let grants = guard.server_config(name).map(|c| c.tools_policies.as_slice()).unwrap_or_default();
+        server_in_policy_scope(name, grants, policy_name, policy)
+    };
+    let allowed_servers: Vec<String> = guard.servers.keys().filter(|name| in_scope(name)).cloned().collect();
 
     // Tool snapshots only: nothing here waits on a connection lock, so the
     // registry read guard is held for map lookups alone. A server that is
@@ -102,14 +99,22 @@ async fn compute_policy_result(
         }
     }
 
-    let mut candidates: HashSet<String> = mcp_tool_names.into_iter().collect();
+    // Names of embedded tools are reserved: dispatch prefers the embedded tool,
+    // so an MCP tool of the same name must not grant access to it.
+    let mut candidates: HashSet<String> = mcp_tool_names
+        .into_iter()
+        .filter(|name| !embedded_tools.iter().any(|t| t.name == *name))
+        .collect();
     for &name in INTERNAL_TOOL_NAMES {
         candidates.insert(name.to_string());
     }
-    // Embedded tools (compiled-in, formerly MCP servers) behave like internal tools:
-    // they are candidates whenever enabled, gated only by enabled_tools/disabled_tools.
-    for name in embedded_tool_names {
-        candidates.insert(name.clone());
+    // Embedded tools (compiled-in, formerly MCP servers) without a scope behave like
+    // internal tools: gated only by enabled_tools/disabled_tools. Scoped ones also need
+    // their scope id in enabled_mcp, exactly like the MCP server they replace.
+    for tool in embedded_tools {
+        if tool.scope.is_none_or(in_scope) {
+            candidates.insert(tool.name.clone());
+        }
     }
 
     let after_allow: HashSet<String> = if policy.enabled_tools.is_empty() {
@@ -144,9 +149,9 @@ pub async fn compute_allowed_tool_names(
         .get(&profile.tools_policy)
         .cloned()
         .unwrap_or_else(ToolsPolicy::default);
-    let embedded_names = crate::tools::enabled_tool_names(&app_config.embedded_tools);
+    let embedded_tools = crate::tools::enabled_tool_names(&app_config.embedded_tools);
     let guard = registry.read().await;
-    compute_policy_result(&guard, &profile.tools_policy, &policy, &embedded_names).await
+    compute_policy_result(&guard, &profile.tools_policy, &policy, &embedded_tools).await
 }
 
 #[cfg(test)]
@@ -248,6 +253,42 @@ mod tests {
         let q = compute_allowed_tool_names(&registry, &app_config, &profile_with_policy("q")).await.unwrap();
         assert!(p.contains("added_tool"));
         assert!(!q.contains("added_tool"));
+    }
+
+    fn registry_with_tool(server: &str, tool: &str) -> MCPServerRegistry {
+        use agentic_loop::mcp::Tool;
+        use agentic_loop::mcp_connection::MCPConnection;
+        let conn = MCPConnection::new(server.into(), Default::default());
+        *conn.tools_handle().write().unwrap() = std::sync::Arc::new(vec![Tool::new(tool.to_string(), "t", serde_json::Map::new())]);
+        let mut reg = MCPServerRegistry::new();
+        reg.insert_connection(server.into(), conn);
+        reg
+    }
+
+    #[tokio::test]
+    async fn scoped_embedded_tools_need_their_scope_in_enabled_mcp() {
+        let reg = MCPServerRegistry::new();
+        let tools = [ScopedName { scope: Some("filesystem"), name: "write_file".into() }];
+        for (enabled_mcp, expected) in [(vec![], false), (vec!["other"], false), (vec!["filesystem"], true), (vec!["*"], true)] {
+            let policy = ToolsPolicy {
+                enabled_mcp: enabled_mcp.iter().map(|s| s.to_string()).collect(),
+                enabled_tools: vec!["*".into()],
+                disabled_tools: Vec::new(),
+            };
+            let allowed = compute_policy_result(&reg, "p", &policy, &tools).await.unwrap();
+            assert_eq!(allowed.contains("write_file"), expected, "{enabled_mcp:?}");
+        }
+    }
+
+    /// Another server's `write_file` must not unlock the embedded one.
+    #[tokio::test]
+    async fn mcp_tool_cannot_unlock_embedded_tool_of_the_same_name() {
+        let reg = registry_with_tool("other", "write_file");
+        let policy = ToolsPolicy { enabled_mcp: vec!["other".into()], enabled_tools: vec!["*".into()], disabled_tools: Vec::new() };
+        let tools = [ScopedName { scope: Some("filesystem"), name: "write_file".into() }];
+        assert!(!compute_policy_result(&reg, "p", &policy, &tools).await.unwrap().contains("write_file"));
+        // With the embedded tool off, the MCP tool is available as usual.
+        assert!(compute_policy_result(&reg, "p", &policy, &[]).await.unwrap().contains("write_file"));
     }
 
     #[tokio::test]

@@ -834,55 +834,7 @@ impl AgenticLoop {
                     }).await;
                 }
 
-                let result = if !Self::is_tool_allowed(run_context_clone.as_ref(), &tool_call.name) {
-                    tracing::warn!(
-                        tool = %tool_call.name,
-                        "Rejecting tool call: not in run's allowed_tool_names (policy violation)"
-                    );
-                    ToolResult {
-                        content: format!(
-                            "Tool '{}' is not allowed by the current profile's tools policy.",
-                            tool_call.name
-                        ),
-                        is_error: true,
-                    }
-                } else if crate::tools_policy::INTERNAL_TOOL_NAMES.contains(&tool_call.name.as_str())
-                {
-                    let internal_timeout = self.internal_tool_timeout(&tool_call.name);
-                    match timeout(
-                        internal_timeout,
-                        self.dispatch_internal_tool(&tool_call, run_context_clone.as_ref()),
-                    )
-                    .await
-                    {
-                        Ok(Some(r)) => r,
-                        // Name is in INTERNAL_TOOL_NAMES but the chain did not
-                        // handle it (defensive): fall through to the MCP path.
-                        Ok(None) => {
-                            self.execute_tool_with_retry(tool_call.clone(), agent_tx.as_ref())
-                                .await
-                        }
-                        Err(_) => {
-                            tracing::error!(
-                                tool = %tool_call.name,
-                                timeout_secs = internal_timeout.as_secs(),
-                                "Internal tool call timed out"
-                            );
-                            ToolResult {
-                                content: format!(
-                                    "Internal tool '{}' timed out after {}s",
-                                    tool_call.name,
-                                    internal_timeout.as_secs()
-                                ),
-                                is_error: true,
-                            }
-                        }
-                    }
-                } else if let Some(r) = self.embedded_tools.dispatch(&tool_call).await {
-                    r
-                } else {
-                    self.execute_tool_with_retry(tool_call.clone(), agent_tx.as_ref()).await
-                };
+                let result = self.run_tool_call(&tool_call, run_context_clone.as_ref(), agent_tx.as_ref()).await;
 
                 if let Some(tx) = agent_tx.as_ref() {
                     let _ = tx.send(AgentUpdate::ToolResult {
@@ -899,6 +851,49 @@ impl AgenticLoop {
                 ));
             }
         }
+    }
+
+    /// Run one planned tool call: policy check, then internal, embedded or MCP
+    /// dispatch. Shared by the streaming and non-streaming loops.
+    async fn run_tool_call(
+        &self,
+        tool_call: &ToolCall,
+        run_context: Option<&RunContext>,
+        agent_tx: Option<&tokio::sync::mpsc::Sender<AgentUpdate>>,
+    ) -> ToolResult {
+        let name = tool_call.name.as_str();
+        if !Self::is_tool_allowed(run_context, name) {
+            tracing::warn!(
+                tool = %name,
+                "Rejecting tool call: not in run's allowed_tool_names (policy violation)"
+            );
+            return ToolResult {
+                content: format!("Tool '{name}' is not allowed by the current profile's tools policy."),
+                is_error: true,
+            };
+        }
+        if crate::tools_policy::INTERNAL_TOOL_NAMES.contains(&name) {
+            let limit = self.internal_tool_timeout(name);
+            match timeout(limit, self.dispatch_internal_tool(tool_call, run_context)).await {
+                Ok(Some(r)) => return r,
+                // Name is in INTERNAL_TOOL_NAMES but the chain did not
+                // handle it (defensive): fall through to the MCP path.
+                Ok(None) => {}
+                Err(_) => {
+                    tracing::error!(tool = %name, timeout_secs = limit.as_secs(), "Internal tool call timed out");
+                    return ToolResult {
+                        content: format!("Internal tool '{name}' timed out after {}s", limit.as_secs()),
+                        is_error: true,
+                    };
+                }
+            }
+        } else {
+            let limit = Duration::from_secs(self.tool_call_timeout_secs);
+            if let Some(r) = self.embedded_tools.dispatch(tool_call, limit).await {
+                return r;
+            }
+        }
+        self.execute_tool_with_retry(tool_call.clone(), agent_tx).await
     }
 
     /// Per-call timeout for internal tools. `spawn_worker` gets the (longer)
@@ -2177,53 +2172,7 @@ impl AgenticLoop {
                     }).await;
                 }
 
-                let result = if !Self::is_tool_allowed(run_context.as_ref(), &tool_call.name) {
-                    tracing::warn!(
-                        tool = %tool_call.name,
-                        "Rejecting tool call: not in run's allowed_tool_names (policy violation)"
-                    );
-                    ToolResult {
-                        content: format!(
-                            "Tool '{}' is not allowed by the current profile's tools policy.",
-                            tool_call.name
-                        ),
-                        is_error: true,
-                    }
-                } else if crate::tools_policy::INTERNAL_TOOL_NAMES.contains(&tool_call.name.as_str())
-                {
-                    let internal_timeout = self.internal_tool_timeout(&tool_call.name);
-                    match timeout(
-                        internal_timeout,
-                        self.dispatch_internal_tool(&tool_call, run_context.as_ref()),
-                    )
-                    .await
-                    {
-                        Ok(Some(r)) => r,
-                        Ok(None) => {
-                            self.execute_tool_with_retry(tool_call.clone(), agent_tx.as_ref())
-                                .await
-                        }
-                        Err(_) => {
-                            tracing::error!(
-                                tool = %tool_call.name,
-                                timeout_secs = internal_timeout.as_secs(),
-                                "Internal tool call timed out"
-                            );
-                            ToolResult {
-                                content: format!(
-                                    "Internal tool '{}' timed out after {}s",
-                                    tool_call.name,
-                                    internal_timeout.as_secs()
-                                ),
-                                is_error: true,
-                            }
-                        }
-                    }
-                } else if let Some(r) = self.embedded_tools.dispatch(&tool_call).await {
-                    r
-                } else {
-                    self.execute_tool_with_retry(tool_call.clone(), agent_tx.as_ref()).await
-                };
+                let result = self.run_tool_call(&tool_call, run_context.as_ref(), agent_tx.as_ref()).await;
 
                 if let Some(tx) = agent_tx.as_ref() {
                     let _ = tx.send(AgentUpdate::ToolResult {

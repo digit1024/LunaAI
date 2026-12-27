@@ -331,8 +331,13 @@ impl super::EmbeddedTool for ShellTool {
         vec![self.definition()]
     }
 
-    fn names(&self) -> Vec<&'static str> {
-        vec![SHELL_TOOL_NAME]
+    fn names(&self) -> Vec<String> {
+        vec![SHELL_TOOL_NAME.to_string()]
+    }
+
+    /// `max_timeout_secs` may exceed the agent loop's per-call timeout.
+    fn manages_timeout(&self) -> bool {
+        true
     }
 
     async fn execute(&self, call: &ToolCall) -> ToolResult {

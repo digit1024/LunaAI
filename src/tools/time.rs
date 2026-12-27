@@ -179,8 +179,8 @@ impl super::EmbeddedTool for TimeTool {
         ]
     }
 
-    fn names(&self) -> Vec<&'static str> {
-        vec![TIME_GET_TOOL_NAME, TIME_CONVERT_TOOL_NAME]
+    fn names(&self) -> Vec<String> {
+        vec![TIME_GET_TOOL_NAME.to_string(), TIME_CONVERT_TOOL_NAME.to_string()]
     }
 
     async fn execute(&self, call: &ToolCall) -> ToolResult {
