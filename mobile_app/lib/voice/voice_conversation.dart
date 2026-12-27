@@ -12,7 +12,6 @@ import 'ambient_sound.dart';
 import 'audio_chunker.dart';
 import 'barge_in.dart';
 import 'earcons.dart';
-import 'echo_words.dart';
 import 'mic_stream.dart';
 import 'spoken_reply_tracker.dart';
 import 'stt_service.dart';
@@ -110,13 +109,6 @@ class VoiceConversation {
   // Barge-in: listening while Luna speaks.
   final VoiceAudioRoute _route = VoiceAudioRoute.instance;
   bool _headset = false;
-
-  /// Luna's voice reached the mic although headphones seemed connected, e.g.
-  /// because they are really a Bluetooth speaker.
-  bool _headsetEchoes = false;
-
-  /// Runs while the words of a possible interruption are being checked.
-  Future<void>? _wordCheck;
   BargeInGate? _gate;
   bool _monitoring = false;
   bool _ducked = false;
@@ -152,7 +144,6 @@ class VoiceConversation {
     _pendingInterruption = null;
     locked.value = false;
     _echo = LearnedEcho();
-    _headsetEchoes = false;
     await _prepareRoute();
     if (_handsFree) {
       await beginListening();
@@ -334,7 +325,7 @@ class VoiceConversation {
     if (locked.value) return;
     if (_monitoring || _listening || _starting || _committing) return;
     final remoteTts = tts() is DuckableTts;
-    final config = _headset && !_headsetEchoes
+    final config = _headset
         ? BargeInConfig.headset
         : remoteTts
             ? BargeInConfig.speaker
@@ -373,50 +364,15 @@ class VoiceConversation {
       switch (event) {
         case BargeInEvent.suspect:
           hearingSpeech.value = true;
+          // If the ambient sound was what it heard, this gives it away.
+          _ambient.stop();
           _setDucked(true);
         case BargeInEvent.cancel:
           hearingSpeech.value = false;
           _setDucked(false);
         case BargeInEvent.confirm:
-          _wordCheck = _checkWords(gate);
+          unawaited(_bargeIn(gate));
       }
-    }
-  }
-
-  /// Transcribes a possible interruption: Luna's own words mean the mic heard
-  /// her, anything else is the user. She keeps talking quietly meanwhile.
-  Future<void> _checkWords(BargeInGate gate) async {
-    final wav = _turnAudio(gate.detector);
-    final client = http.Client();
-    String? heard;
-    try {
-      heard = await stt
-          .transcribeWav(wav, client: client)
-          .timeout(const Duration(seconds: 5));
-    } catch (e) {
-      // Nothing was said, or it can't be told. Then she had better go on.
-      debugPrint('Barge-in: no words: $e');
-    } finally {
-      client.close();
-    }
-    if (!_monitoring || _gate != gate) return;
-
-    // She may have moved on to the next piece since the audio was recorded.
-    final spoken = _heard.skip(math.max(0, _heard.length - 3)).join(' ');
-    final echo = heard != null && isOwnVoice(heard: heard, spoken: spoken);
-    if (heard != null && !echo && heard.trim().isNotEmpty) {
-      debugPrint('Barge-in: the user is talking');
-      await _bargeIn(gate);
-      return;
-    }
-    if (echo) debugPrint("Barge-in: that was Luna's own voice");
-    hearingSpeech.value = false;
-    _setDucked(false);
-    gate.reject(echo: echo);
-    if (echo && _headset && !_headsetEchoes) {
-      _headsetEchoes = true;
-      await _stopMonitoring();
-      if (_stream != null) await _startMonitoring();
     }
   }
 
@@ -427,8 +383,8 @@ class VoiceConversation {
     _pendingInterruption = _captureInterruption() ?? '';
     _monitoring = false;
     _gate = null;
-    gate.accept();
     _detector = gate.detector;
+    _detector.hold = false;
     _cancelSpeculation();
     hearingSpeech.value = true;
     holding.value = false;
@@ -436,8 +392,6 @@ class VoiceConversation {
     _listening = true;
     _startElapsed();
     setMode(VoiceModeState.listening);
-    // They may have paused while the words were being checked.
-    if (_detector.silenceMs >= _detector.timing.speculateAfterMs) _speculate();
     unawaited(HapticFeedback.lightImpact());
     _ducked = false;
     await _stopSpeech();
@@ -459,8 +413,8 @@ class VoiceConversation {
   }
 
   /// Audio worth sending to STT: from just before speech began to now.
-  Uint8List _turnAudio([TurnDetector? detector]) {
-    final start = (detector ?? _detector).speechStartMs;
+  Uint8List _turnAudio() {
+    final start = _detector.speechStartMs;
     final fromMs = start == null ? 0 : math.max(0, start - 300);
     return AudioChunker.pcm16ToWav(_mic.pcm(fromMs: fromMs));
   }
@@ -783,16 +737,7 @@ class VoiceConversation {
       // Interrupted mid-turn by a stop elsewhere; the next piece reopens it.
       return;
     }
-    unawaited(_finishReply());
-  }
-
-  Future<void> _finishReply() async {
-    final session = _session;
-    // The user may have cut in just before Luna finished.
-    await _wordCheck;
-    if (!_active || session != _session || _stream != null) return;
-    await _stopMonitoring();
-    _afterReply();
+    unawaited(_stopMonitoring().then((_) => _afterReply()));
   }
 
   void _afterReply() {
@@ -816,7 +761,7 @@ class VoiceConversation {
       _ambient.stop();
       return;
     }
-    if (_isSpeechBusy) return;
+    if (_isSpeechBusy || (_gate?.isSuspected ?? false)) return;
     // Something audible happened recently; no need to fill the silence yet.
     if (mode == VoiceModeState.speaking &&
         DateTime.now().difference(_lastActivityAt) <

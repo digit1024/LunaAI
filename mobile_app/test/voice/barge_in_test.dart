@@ -86,6 +86,27 @@ void main() {
       expect(gate.detector.isSpeaking, isFalse);
     });
 
+    test('ambient sound that stops when suspected is not the user', () {
+      for (final config in [
+        BargeInConfig.speaker,
+        BargeInConfig.speakerNoDuck,
+      ]) {
+        final gate = BargeInGate(config: config);
+        feed(gate, quiet(4500));
+        var heard = false;
+        for (var ms = 0; ms < 4000 && !heard; ms += 64) {
+          heard = feed(gate, tone(64, amplitude: 0.05))
+              .contains(BargeInEvent.suspect);
+        }
+        expect(heard, isTrue);
+        final events = [
+          ...feed(gate, tone(240, amplitude: 0.05)), // fading out
+          ...feed(gate, quiet(2000)),
+        ];
+        expect(events, [BargeInEvent.cancel]);
+      }
+    });
+
     test('nothing happens after confirmation', () {
       final gate = BargeInGate(config: BargeInConfig.headset);
       feed(gate, quiet(500));
