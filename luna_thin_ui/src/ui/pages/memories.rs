@@ -2,7 +2,7 @@
 
 use cosmic::{
     iced::{Background, Color, Length},
-    widget::{self, button, container, icon, scrollable, text, text_editor::{self, text_editor}, text_input, Column, Row, Space},
+    widget::{self, button, container, scrollable, text, text_editor::{self, text_editor}, text_input, Column, Row, Space},
     Element,
 };
 
@@ -33,7 +33,7 @@ pub fn memories_page(app: &LunaThinApp) -> Element<'_, Message> {
     content = content.push(
         container(
             Row::new()
-                .push(icon::from_name("search-symbolic").size(16))
+                .push(crate::ui::icons::get_icon("loupe-large-symbolic", 16))
                 .push(
                     text_input("Search memories...", &app.memories_search)
                         .on_input(Message::MemoriesSearchChanged)
@@ -50,7 +50,7 @@ pub fn memories_page(app: &LunaThinApp) -> Element<'_, Message> {
     if app.memories.is_empty() {
         let (icon_name, title, subtitle) = if searching {
             (
-                "search-symbolic",
+                "loupe-large-symbolic",
                 "No matching memories",
                 "Try a different search term",
             )
@@ -64,7 +64,7 @@ pub fn memories_page(app: &LunaThinApp) -> Element<'_, Message> {
         content = content.push(
             container(
                 Column::new()
-                    .push(icon::from_name(icon_name).size(48))
+                    .push(crate::ui::icons::get_icon(icon_name, 48))
                     .push(text(title).size(16))
                     .push(
                         text(subtitle).size(12).class(cosmic::style::Text::Color(
@@ -157,7 +157,7 @@ fn memory_card<'a>(
                         Row::new()
                             .push(
                                 button::icon(crate::ui::icons::get_handle(
-                                    "document-edit-symbolic",
+                                    "pencil-symbolic",
                                     16,
                                 ))
                                 .on_press(Message::BeginEditMemory(memory_id)),

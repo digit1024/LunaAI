@@ -61,10 +61,17 @@ pub enum Message {
 
     // History search & rename
     HistorySearchChanged(String),
+    LoadMoreConversations,
     BeginRenameConversation(String),
     RenameDraftChanged(String),
     ConfirmRenameConversation,
     CancelRenameConversation,
+    /// Open or close the "⋮" menu of a history row.
+    ToggleHistoryMenu(String),
+    CloseHistoryMenu,
+    /// Ask to confirm deleting a conversation; `DeleteConversation` does it.
+    AskDeleteConversation(String),
+    DismissDeleteConversation,
 
     // Transient (internal) conversations
     ToggleShowInternal,
@@ -536,6 +543,14 @@ pub struct LunaThinApp {
     pub history_search: String,
     pub history_search_results: Vec<SearchResult>,
     pub renaming_conversation: Option<(String, String)>,
+    /// How many conversations to list; "Load more" raises it, so refreshes keep the longer list.
+    pub conversations_limit: u32,
+    /// The server filled the last list completely, so there may be more.
+    pub conversations_has_more: bool,
+    /// History row whose "⋮" menu is open.
+    pub history_menu: Option<String>,
+    /// History row asking to confirm deletion.
+    pub history_confirm_delete: Option<String>,
     /// When true, history list/search includes internal (transient) conversations.
     pub show_internal: bool,
     /// Next new chat (first message) is created as internal/transient.
@@ -622,6 +637,8 @@ pub struct LunaThinApp {
 
 const MAX_NAV_CONVERSATIONS: usize = 11;
 const CONVERSATION_LIST_LIMIT: u32 = 20;
+/// Conversations added by each "Load more".
+pub(crate) const CONVERSATION_LIST_STEP: u32 = 50;
 const MEMORIES_LIST_LIMIT: u32 = 100;
 const CONVERSATION_TITLE_MAX_LEN: usize = 28;
 const CONVERSATION_TITLE_TRUNCATE_LEN: usize = 25;
@@ -661,6 +678,10 @@ impl LunaThinApp {
             history_search: String::new(),
             history_search_results: Vec::new(),
             renaming_conversation: None,
+            conversations_limit: CONVERSATION_LIST_LIMIT,
+            conversations_has_more: false,
+            history_menu: None,
+            history_confirm_delete: None,
             show_internal: false,
             new_chat_internal: false,
             current_conversation_internal: false,
@@ -1118,7 +1139,7 @@ impl LunaThinApp {
     pub(crate) fn list_conversations(&self) {
         self.send_command(ClientCommand::ListConversations {
             query: None,
-            limit: Some(CONVERSATION_LIST_LIMIT),
+            limit: Some(self.conversations_limit),
             offset: None,
             include_internal: Some(self.show_internal),
         });
@@ -1547,6 +1568,8 @@ impl LunaThinApp {
                 ));
             }
             ServerEvent::ConversationsList { conversations } => {
+                self.conversations_has_more =
+                    conversations.len() >= self.conversations_limit as usize;
                 self.conversations = conversations;
                 self.update_nav_model();
             }
@@ -1671,6 +1694,11 @@ impl LunaThinApp {
                     self.current_assistant_bubble_id = None;
                 }
                 self.conversations.retain(|c| c.id != conversation_id);
+                self.history_search_results
+                    .retain(|r| r.conversation_id != conversation_id);
+                if self.history_confirm_delete.as_ref() == Some(&conversation_id) {
+                    self.history_confirm_delete = None;
+                }
                 self.update_nav_model();
             }
             ServerEvent::ConversationRenamed {
@@ -1683,6 +1711,13 @@ impl LunaThinApp {
                     .find(|c| c.id == conversation_id)
                 {
                     conv.title = title.clone();
+                }
+                for hit in self
+                    .history_search_results
+                    .iter_mut()
+                    .filter(|r| r.conversation_id == conversation_id)
+                {
+                    hit.conversation_title = title.clone();
                 }
                 if self.renaming_conversation.as_ref().map(|(id, _)| id) == Some(&conversation_id) {
                     self.renaming_conversation = None;

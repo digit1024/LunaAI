@@ -118,7 +118,7 @@ fn chat_actions_menu(
     };
 
     let compact = menu_item(
-        "compress-symbolic",
+        "arrows-pointing-inward-symbolic",
         "Compact",
         chat_actions_enabled.then(|| Message::SummarizeConversation),
     );
@@ -140,9 +140,9 @@ fn chat_actions_menu(
     if has_conversation {
         items = items.push(menu_item(
             if is_internal {
-                "view-reveal-symbolic"
+                "eye-open-symbolic"
             } else {
-                "view-conceal-symbolic"
+                "eye-closed-symbolic"
             },
             internal_label,
             chat_actions_enabled.then(|| Message::SetConversationInternal {

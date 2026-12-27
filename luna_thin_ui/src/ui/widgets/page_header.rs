@@ -2,7 +2,7 @@
 
 use cosmic::{
     iced::{alignment, Length},
-    widget::{button, container, icon, text, Row, Space},
+    widget::{button, container, text, Row, Space},
     Element,
 };
 
@@ -23,7 +23,7 @@ pub fn subpage_header(
                 .padding(4),
         )
         .push(Space::new().width(8))
-        .push(icon::from_name(icon_name).size(20))
+        .push(icons::get_icon(icon_name, 20))
         .push(Space::new().width(8))
         .push(text(title.to_string()).size(20))
         .push(Space::new().width(Length::Fill))

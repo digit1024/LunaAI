@@ -20,13 +20,29 @@ pub fn handle_history_memories_messages(
             }
             None
         }
+        Message::LoadMoreConversations => {
+            if app.connection_status == crate::ui::app::ConnectionStatus::Connected {
+                app.conversations_limit += crate::ui::app::CONVERSATION_LIST_STEP;
+                app.list_conversations();
+            }
+            None
+        }
         Message::BeginRenameConversation(conv_id) => {
             let title = app
                 .conversations
                 .iter()
                 .find(|c| c.id == conv_id)
                 .map(|c| c.title.clone())
+                .or_else(|| {
+                    // Search also finds conversations outside the loaded list.
+                    app.history_search_results
+                        .iter()
+                        .find(|r| r.conversation_id == conv_id)
+                        .map(|r| r.conversation_title.clone())
+                })
                 .unwrap_or_default();
+            app.history_menu = None;
+            app.history_confirm_delete = None;
             app.renaming_conversation = Some((conv_id, title));
             None
         }
@@ -52,6 +68,28 @@ pub fn handle_history_memories_messages(
             app.renaming_conversation = None;
             None
         }
+        Message::ToggleHistoryMenu(conv_id) => {
+            app.history_menu = if app.history_menu.as_ref() == Some(&conv_id) {
+                None
+            } else {
+                Some(conv_id)
+            };
+            None
+        }
+        Message::CloseHistoryMenu => {
+            app.history_menu = None;
+            None
+        }
+        Message::AskDeleteConversation(conv_id) => {
+            app.history_menu = None;
+            app.renaming_conversation = None;
+            app.history_confirm_delete = Some(conv_id);
+            None
+        }
+        Message::DismissDeleteConversation => {
+            app.history_confirm_delete = None;
+            None
+        }
         Message::ToggleShowInternal => {
             app.show_internal = !app.show_internal;
             if app.history_search.trim().is_empty() {
@@ -70,6 +108,7 @@ pub fn handle_history_memories_messages(
             internal,
         } => {
             app.chat_menu_open = false;
+            app.history_menu = None;
             app.send_command(ClientCommand::SetConversationInternal {
                 conversation_id,
                 internal,
