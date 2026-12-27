@@ -23,29 +23,6 @@ class AmbientSound {
 
   bool get isOn => _on;
 
-  /// Plays on the same volume as Luna's voice, [voice]: interface sounds would
-  /// be muted while the phone is on vibrate. Never pauses other audio.
-  @visibleForTesting
-  static AudioContext contextFor(AudioContext? voice) {
-    final android = voice?.android ?? const AudioContextAndroid();
-    return AudioContext(
-      android: AudioContextAndroid(
-        audioMode: android.audioMode,
-        isSpeakerphoneOn: android.isSpeakerphoneOn,
-        contentType: android.contentType,
-        usageType: android.usageType,
-        audioFocus: AndroidAudioFocus.none,
-      ),
-      iOS: AudioContextIOS(
-        category: voice?.iOS.category ?? AVAudioSessionCategory.playback,
-        options: {
-          ...?voice?.iOS.options,
-          AVAudioSessionOptions.mixWithOthers,
-        },
-      ),
-    );
-  }
-
   Future<void> init() async {
     final player = AudioPlayer(playerId: 'voice_ambient');
     try {
@@ -70,8 +47,8 @@ class AmbientSound {
 
   Future<void> _play(AudioPlayer player) async {
     // The voice switches between call and media audio with the route.
-    final context = contextFor(VoiceAudioRoute.ttsContext);
-    if (context != _context) {
+    final context = VoiceAudioRoute.effectsContext;
+    if (!identical(context, _context)) {
       await player.setAudioContext(context);
       _context = context;
     }

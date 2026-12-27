@@ -29,6 +29,42 @@ class VoiceAudioRoute {
   /// Read by [GaplessAudioSink] whenever it creates a player.
   static AudioContext? ttsContext;
 
+  static AudioContext _effects = effectsContextFor(null);
+  static AudioContext? _effectsFor;
+
+  /// Audio context for chimes and the working sound. The same object is
+  /// returned until the route changes.
+  static AudioContext get effectsContext {
+    if (!identical(_effectsFor, ttsContext)) {
+      _effectsFor = ttsContext;
+      _effects = effectsContextFor(ttsContext);
+    }
+    return _effects;
+  }
+
+  /// Same channel as Luna's voice, [voice]: interface sounds would be muted
+  /// while the phone is on vibrate. Never pauses other audio.
+  @visibleForTesting
+  static AudioContext effectsContextFor(AudioContext? voice) {
+    final android = voice?.android ?? const AudioContextAndroid();
+    return AudioContext(
+      android: AudioContextAndroid(
+        audioMode: android.audioMode,
+        isSpeakerphoneOn: android.isSpeakerphoneOn,
+        contentType: android.contentType,
+        usageType: android.usageType,
+        audioFocus: AndroidAudioFocus.none,
+      ),
+      iOS: AudioContextIOS(
+        category: voice?.iOS.category ?? AVAudioSessionCategory.playback,
+        options: {
+          ...?voice?.iOS.options,
+          AVAudioSessionOptions.mixWithOthers,
+        },
+      ),
+    );
+  }
+
   /// Microphone source matching the current route.
   AudioSource get micSource =>
       _inCall ? AudioSource.voice_communication : AudioSource.microphone;

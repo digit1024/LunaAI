@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 
 import 'audio_chunker.dart';
+import 'voice_audio_route.dart';
 
 /// Short interface sounds for voice mode.
 enum Earcon {
@@ -80,31 +81,15 @@ class EarconPlayer {
 
   final Map<String, Uint8List> _cache = {};
   final List<AudioPlayer> _players = [];
+  final Map<AudioPlayer, AudioContext> _contexts = {};
   int _next = 0;
   bool _disposed = false;
   double volume = 1.0;
-
-  static final AudioContext audioContext = AudioContext(
-    android: const AudioContextAndroid(
-      contentType: AndroidContentType.sonification,
-      usageType: AndroidUsageType.assistanceSonification,
-      audioFocus: AndroidAudioFocus.none,
-    ),
-    iOS: AudioContextIOS(
-      category: AVAudioSessionCategory.playback,
-      options: const {AVAudioSessionOptions.mixWithOthers},
-    ),
-  );
 
   Future<void> init() async {
     for (var i = 0; i < 3; i++) {
       final player = AudioPlayer(playerId: 'voice_earcon_$i');
       await player.setReleaseMode(ReleaseMode.stop);
-      try {
-        await player.setAudioContext(audioContext);
-      } catch (e) {
-        debugPrint('Earcons: audio context not applied: $e');
-      }
       _players.add(player);
     }
     // Warm the cache so the first sound has no synthesis delay.
@@ -119,6 +104,12 @@ class EarconPlayer {
     _next = (_next + 1) % _players.length;
     try {
       await player.stop();
+      // The voice switches between call and media audio with the route.
+      final context = VoiceAudioRoute.effectsContext;
+      if (!identical(_contexts[player], context)) {
+        await player.setAudioContext(context);
+        _contexts[player] = context;
+      }
       await player.setVolume(volume.clamp(0.0, 1.0));
       await player.play(BytesSource(_bytes(earcon, family), mimeType: 'audio/wav'));
     } catch (e) {
@@ -134,6 +125,7 @@ class EarconPlayer {
       } catch (_) {}
     }
     _players.clear();
+    _contexts.clear();
   }
 
   Uint8List _bytes(Earcon earcon, ToolFamily family) {

@@ -4,14 +4,15 @@ import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:luna_mobile/voice/ambient_sound.dart';
+import 'package:luna_mobile/voice/voice_audio_route.dart';
 
 void main() {
-  test('plays like her voice, not as an interface sound', () {
-    final media = AmbientSound.contextFor(null).android;
+  test('chimes and working sound use the channel of her voice', () {
+    final media = VoiceAudioRoute.effectsContextFor(null).android;
     expect(media.usageType, AndroidUsageType.media);
     expect(media.audioFocus, AndroidAudioFocus.none);
 
-    final call = AmbientSound.contextFor(AudioContext(
+    final call = VoiceAudioRoute.effectsContextFor(AudioContext(
       android: const AudioContextAndroid(
         audioMode: AndroidAudioMode.inCommunication,
         isSpeakerphoneOn: true,
@@ -24,6 +25,22 @@ void main() {
     expect(call.isSpeakerphoneOn, isTrue);
     expect(call.usageType, AndroidUsageType.voiceCommunication);
     expect(call.audioFocus, AndroidAudioFocus.none);
+  });
+
+  test('the channel follows her voice when the route changes', () {
+    addTearDown(() => VoiceAudioRoute.ttsContext = null);
+    final media = VoiceAudioRoute.effectsContext;
+    expect(identical(VoiceAudioRoute.effectsContext, media), isTrue);
+    VoiceAudioRoute.ttsContext = AudioContext(
+      android: const AudioContextAndroid(
+        usageType: AndroidUsageType.voiceCommunication,
+      ),
+    );
+    expect(VoiceAudioRoute.effectsContext.android.usageType,
+        AndroidUsageType.voiceCommunication);
+    VoiceAudioRoute.ttsContext = null;
+    expect(VoiceAudioRoute.effectsContext.android.usageType,
+        AndroidUsageType.media);
   });
 
   test('is heard within a second, and loops without a click', () {
