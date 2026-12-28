@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../utils/platform_utils.dart';
 
@@ -163,10 +164,23 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
   static const _hostKey = 'server_host';
   static const _portKey = 'server_port';
   static const _apiKeyKey = 'server_api_key';
+
+  /// Set while a key is stored, to notice when it can no longer be read.
+  static const _apiKeySavedKey = 'server_api_key_saved';
   static const _profileKey = 'server_profile';
   static const _allowUnencryptedKey = 'server_allow_unencrypted';
 
+  static const _secureStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+
   late final Future<void> _loadFuture;
+  Future<void> _apiKeyWrites = Future<void>.value();
+
+  /// A key was saved, but the phone can't decrypt it: the user has to enter it
+  /// again.
+  bool get apiKeyLost => _apiKeyLost;
+  bool _apiKeyLost = false;
 
   @override
   ServerConfig build() {
@@ -182,7 +196,7 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
     final prefs = await SharedPreferences.getInstance();
     final host = prefs.getString(_hostKey);
     final port = prefs.getInt(_portKey);
-    final apiKey = prefs.getString(_apiKeyKey);
+    final apiKey = await _loadApiKey(prefs);
     final profile = prefs.getString(_profileKey);
     final allowUnencrypted = prefs.getBool(_allowUnencryptedKey);
 
@@ -201,11 +215,48 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
     }
   }
 
+  Future<String?> _loadApiKey(SharedPreferences prefs) async {
+    // Earlier versions kept the key in plain preferences.
+    final plain = prefs.getString(_apiKeyKey);
+    if (plain != null) {
+      // Kept until the encrypted copy is known to work.
+      if (await _storeApiKey(prefs, plain)) await prefs.remove(_apiKeyKey);
+      return plain;
+    }
+    String? key;
+    try {
+      key = await _secureStorage.read(key: _apiKeyKey);
+    } catch (e) {
+      debugPrint('Reading the server API key failed: ${e.runtimeType}');
+    }
+    if (key == null && (prefs.getBool(_apiKeySavedKey) ?? false)) {
+      _apiKeyLost = true;
+      return '';
+    }
+    return key;
+  }
+
+  /// Returns whether [key] can be read back.
+  Future<bool> _storeApiKey(SharedPreferences prefs, String key) async {
+    try {
+      if (key.isEmpty) {
+        await _secureStorage.delete(key: _apiKeyKey);
+        await prefs.remove(_apiKeySavedKey);
+        return true;
+      }
+      await prefs.setBool(_apiKeySavedKey, true);
+      await _secureStorage.write(key: _apiKeyKey, value: key);
+      return await _secureStorage.read(key: _apiKeyKey) == key;
+    } catch (e) {
+      debugPrint('Storing the server API key failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
   Future<void> _saveToPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_hostKey, state.host);
     await prefs.setInt(_portKey, state.port);
-    await prefs.setString(_apiKeyKey, state.apiKey);
     await prefs.setString(_profileKey, state.profile);
     await prefs.setBool(_allowUnencryptedKey, state.allowUnencrypted);
   }
@@ -221,8 +272,16 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
   }
 
   void updateApiKey(String value) {
-    state = state.copyWith(apiKey: value.trim());
-    _saveToPrefs();
+    final key = value.trim();
+    _apiKeyLost = false;
+    state = state.copyWith(apiKey: key);
+    _apiKeyWrites = _apiKeyWrites.then((_) async {
+      // Typing changes the key with every letter; store the latest one.
+      if (!ref.mounted || state.apiKey != key) return;
+      final prefs = await SharedPreferences.getInstance();
+      await _storeApiKey(prefs, key);
+      await prefs.remove(_apiKeyKey);
+    });
   }
 
   void updateAllowUnencrypted(bool value) {
