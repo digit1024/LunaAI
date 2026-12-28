@@ -69,6 +69,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- Icon of the foreground service notification. -->
+        <meta-data
+            android:name="luna_notification_icon"
+            android:resource="@drawable/ic_notification" />
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

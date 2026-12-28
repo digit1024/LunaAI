@@ -1,0 +1,11 @@
+# Upload key for Google Play. Copy to key.properties (gitignored) and fill in.
+#
+# Create the key once and back it up outside of the repository:
+#   keytool -genkeypair -v -keystore ~/luna-upload.jks -alias upload \
+#     -keyalg RSA -keysize 4096 -validity 10000
+#
+# storeFile: an absolute path, or relative to mobile_app/android.
+storeFile=/absolute/path/to/luna-upload.jks
+storePassword=
+keyAlias=upload
+keyPassword=

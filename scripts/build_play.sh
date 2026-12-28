@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Builds the phone app for Google Play (an .aab file). Uploads nothing.
+set -euo pipefail
+
+usage() {
+    cat <<USAGE
+Usage: PRIVACY_URL=https://... [REPORT_URL=https://...] $0 [--unsigned-check]
+
+  PRIVACY_URL        Privacy policy, opened from Settings (docs/privacy.html)
+  REPORT_URL         Optional: receives reports about AI content
+                     (docs/report_api.md). Without it the app has no reporting.
+  --unsigned-check   Try the build without an upload key. The result is signed
+                     with the debug key or not at all: it can't be published.
+
+The upload key comes from mobile_app/android/key.properties, see
+key.properties.example. Raise the build number in pubspec.yaml for every upload.
+USAGE
+}
+
+fail() { echo "Error: $*" >&2; exit 1; }
+
+check_only=false
+case "${1:-}" in
+    "") ;;
+    --unsigned-check) check_only=true ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+android="$root/mobile_app/android"
+app_id="io.github.digit1024.luna"
+
+for name in PRIVACY_URL REPORT_URL; do
+    value="${!name:-}"
+    if [[ $name == REPORT_URL && -z "$value" ]]; then
+        echo "Warning: REPORT_URL is not set, so users can't report AI content from the app; Google Play asks for that." >&2
+        continue
+    fi
+    [[ "$value" =~ ^https://[^/[:space:]]+[^[:space:]]*$ ]] \
+        || fail "$name must be an https:// address."
+    if ! $check_only && [[ "$value" == *example.* || "$value" == *TODO* ]]; then
+        fail "$name is still a placeholder: $value"
+    fi
+done
+
+if ! $check_only; then
+    [[ -f "$android/key.properties" ]] \
+        || fail "mobile_app/android/key.properties is missing, see key.properties.example."
+fi
+
+java_bin="${JAVA_HOME:+$JAVA_HOME/bin/}"
+for tool in flutter unzip "${java_bin}jarsigner" "${java_bin}keytool"; do
+    command -v "$tool" >/dev/null || fail "$tool was not found."
+done
+
+built="$root/mobile_app/build/app/outputs/bundle/release/app-release.aab"
+rm -f "$built"
+(
+    cd "$root/mobile_app"
+    flutter build appbundle --release --target lib/main.dart \
+        --dart-define=WATCH_SYNC=false \
+        --dart-define="PRIVACY_URL=$PRIVACY_URL" \
+        --dart-define="REPORT_URL=${REPORT_URL:-}"
+)
+[[ -f "$built" ]] || fail "The build made no $built"
+
+# The manifest is binary; its strings are readable.
+manifest="$(unzip -p "$built" base/manifest/AndroidManifest.xml | tr -d '\0')"
+[[ "$manifest" == *"$app_id"* ]] || fail "The application id is not $app_id."
+[[ "$manifest" != *android.hardware.type.watch* ]] \
+    || fail "The bundle is marked as a watch app."
+
+if $check_only; then
+    result="$(dirname "$built")/luna-CHECK-ONLY-do-not-upload.aab"
+    mv "$built" "$result"
+    echo "Check build finished: $result"
+    echo "The signature was not checked. Do not upload this file."
+    exit 0
+fi
+
+signature="$("${java_bin}jarsigner" -J-Duser.language=en -verify "$built" 2>&1 || true)"
+[[ "$signature" == *"jar verified."* ]] || fail "The bundle is not signed."
+certificate="$("${java_bin}keytool" -J-Duser.language=en -printcert -jarfile "$built")"
+[[ "$certificate" == *"Owner:"* ]] || fail "Can't read the signing certificate."
+[[ "$certificate" != *"CN=Android Debug"* ]] \
+    || fail "The bundle is signed with the Android debug key."
+
+echo "Ready to upload: $built"
+grep -E "Owner:|SHA256:" <<<"$certificate"

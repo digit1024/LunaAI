@@ -3,6 +3,9 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import '../utils/platform_utils.dart';
 
 class ForegroundGuard {
+  /// The name of a meta-data entry in AndroidManifest.xml.
+  static const _icon = NotificationIcon(metaDataName: 'luna_notification_icon');
+
   bool _initialized = false;
   bool _running = false;
   bool _connectionGuardActive = false;
@@ -57,6 +60,7 @@ class ForegroundGuard {
     await FlutterForegroundTask.startService(
       notificationTitle: 'Luna is thinking…',
       notificationText: summary,
+      notificationIcon: _icon,
       callback: startLunaService,
     );
     _running = true;
@@ -79,6 +83,7 @@ class ForegroundGuard {
       await FlutterForegroundTask.startService(
         notificationTitle: 'Luna',
         notificationText: 'Connected to server',
+        notificationIcon: _icon,
         callback: startLunaService,
       );
       _running = true;

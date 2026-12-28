@@ -14,7 +14,7 @@ class NotificationService {
     // Initialize based on platform
     if (Platform.isAndroid) {
       const androidSettings =
-          AndroidInitializationSettings('@mipmap/ic_launcher');
+          AndroidInitializationSettings('ic_notification');
       const initializationSettings = InitializationSettings(
         android: androidSettings,
       );

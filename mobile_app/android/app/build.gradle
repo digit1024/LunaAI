@@ -26,13 +26,17 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
+// deploy_wear.sh builds the watch app from this module too.
+def isWatchBuild = (project.findProperty('target') ?: '').toString().endsWith('wear/lib/main.dart')
+
 android {
+    // The code keeps its original package; only the published id differs.
     namespace "com.luna.mobile"
     compileSdkVersion flutter.compileSdkVersion
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId "com.luna.mobile"
+        applicationId "io.github.digit1024.luna"
         minSdkVersion flutter.minSdkVersion
         targetSdkVersion flutter.targetSdkVersion
         versionCode flutterVersionCode.toInteger()
@@ -49,6 +53,10 @@ android {
                 storePassword keystoreProperties['storePassword']
             }
         }
+    }
+
+    if (!isWatchBuild) {
+        sourceSets.release.manifest.srcFile 'src/phone/AndroidManifest.xml'
     }
 
     buildTypes {

@@ -27,6 +27,12 @@ packaging/luna-ai-server/usr/
 packaging/luna-thin-ui/usr/bin/
 packaging/luna-thin-ui/usr/share/icons/
 
+# Signing keys
+*.jks
+*.keystore
+*.p12
+key.properties
+
 # Test artifacts
 quick_setup/test_result.txt
 

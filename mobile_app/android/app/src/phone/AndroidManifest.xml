@@ -1,0 +1,15 @@
+<!-- Release builds for the phone. The `wear` plugin marks every app that uses it
+     as a watch app, and Google Play would then offer this one to watches only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-feature
+        android:name="android.hardware.type.watch"
+        tools:node="remove" />
+
+    <application>
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            tools:node="remove" />
+    </application>
+</manifest>
