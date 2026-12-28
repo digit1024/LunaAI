@@ -133,6 +133,17 @@ enum AnthropicResponseBlock {
         name: String,
         input: serde_json::Value,
     },
+    /// `thinking`, `redacted_thinking` and future block types. Current models think
+    /// by default; not sending the blocks back is allowed when all are dropped.
+    #[serde(other)]
+    Other,
+}
+
+/// Claude 4.7 and later reject any `temperature` except 1.
+pub(super) fn accepts_temperature(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    model.contains("claude-3")
+        || ["-4-0", "-4-1", "-4-5", "-4-6", "-4-2025"].iter().any(|version| model.contains(version))
 }
 
 #[derive(Debug, Serialize)]
@@ -387,7 +398,9 @@ impl LlmClient for AnthropicClient {
             model: self.preset.model.clone(),
             messages: anthropic_messages,
             max_tokens: max_tokens.or(self.preset.max_tokens),
-            temperature: temperature.or(self.preset.temperature),
+            temperature: temperature
+                .or(self.preset.temperature)
+                .filter(|_| accepts_temperature(&self.preset.model)),
             system: cached_system_prompt(system_prompt),
             tools,
             tool_choice: if has_tools {
@@ -460,6 +473,7 @@ impl LlmClient for AnthropicClient {
                         parameters: input,
                     });
                 }
+                AnthropicResponseBlock::Other => {}
             }
         }
 
@@ -501,6 +515,30 @@ impl LlmClient for AnthropicClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn response_with_thinking_blocks_parses() {
+        let response: AnthropicResponse = serde_json::from_value(json!({
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "abc"},
+                {"type": "text", "text": "Hi"},
+            ],
+            "stop_reason": "end_turn",
+        }))
+        .unwrap();
+        assert!(matches!(response.content[0], AnthropicResponseBlock::Other));
+        assert!(matches!(&response.content[1], AnthropicResponseBlock::Text { text } if text == "Hi"));
+    }
+
+    #[test]
+    fn temperature_only_for_models_that_take_it() {
+        for model in ["claude-3-7-sonnet-latest", "claude-sonnet-4-20250514", "claude-haiku-4-5", "claude-opus-4-6"] {
+            assert!(accepts_temperature(model), "{model}");
+        }
+        for model in ["claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"] {
+            assert!(!accepts_temperature(model), "{model}");
+        }
+    }
     use crate::llm::compaction::SUMMARY_MARKER;
 
     #[test]

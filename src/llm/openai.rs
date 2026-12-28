@@ -25,6 +25,8 @@ struct OpenAIRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     frequency_penalty: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     presence_penalty: Option<f32>,
@@ -348,16 +350,34 @@ struct OpenAIDelta {
     reasoning_content: Option<String>,
 }
 
+/// Client for OpenAI-compatible chat completions APIs, including Ollama's.
 pub struct OpenAIClient {
     client: Client,
     preset: ModelPreset,
+    /// Label for logs, errors and the `llm_calls` audit table.
+    provider: &'static str,
 }
 
 impl OpenAIClient {
     pub fn new(preset: ModelPreset) -> Self {
+        Self::with_provider(preset, "openai")
+    }
+
+    pub fn with_provider(preset: ModelPreset, provider: &'static str) -> Self {
         Self {
             client: super::observability::shared_http_client(),
             preset,
+            provider,
+        }
+    }
+
+    /// POST the request, authenticated only when a key is set (Ollama has none).
+    fn post(&self, request: &OpenAIRequest) -> reqwest::RequestBuilder {
+        let builder = self.client.post(&self.preset.endpoint).json(request);
+        if self.preset.api_key.is_empty() {
+            builder
+        } else {
+            builder.bearer_auth(&self.preset.api_key)
         }
     }
 
@@ -481,6 +501,7 @@ impl OpenAIClient {
         last_event: &mut Instant,
         body_capture: &SseBodyCapture,
         call_id: uuid::Uuid,
+        provider: &str,
         model_for_log: &str,
         tx: &mpsc::UnboundedSender<Result<ChatStreamEvent, LlmError>>,
     ) -> SseEventOutcome {
@@ -491,7 +512,7 @@ impl OpenAIClient {
                 log_response_body_on_failure(
                     body_capture,
                     call_id,
-                    "openai",
+                    provider,
                     model_for_log,
                     "utf8",
                 );
@@ -626,12 +647,13 @@ impl OpenAIClient {
     /// transient variants the agentic loop can retry. Everything else stays
     /// terminal so we never burn retries on bad auth / malformed requests.
     fn classify_http_error(
+        provider: &str,
         status: reqwest::StatusCode,
         retry_after: Option<Duration>,
         body: String,
     ) -> (LlmError, CallOutcome, String) {
         let code = status.as_u16();
-        let message = format!("OpenAI API error (HTTP {}): {}", code, body);
+        let message = format!("{provider} API error (HTTP {code}): {body}");
         match code {
             429 => (
                 LlmError::RateLimited {
@@ -726,12 +748,19 @@ impl OpenAIClient {
             .as_ref()
             .is_some_and(|tools| !tools.is_empty());
 
+        // OpenAI's reasoning models reject the deprecated `max_tokens`; other
+        // OpenAI-compatible servers often know only that one.
+        let limit = sanitize_max_tokens(params.max_tokens.or(self.preset.max_tokens));
+        let (max_tokens, max_completion_tokens) =
+            if self.preset.endpoint.starts_with("https://api.openai.com/") { (None, limit) } else { (limit, None) };
+
         OpenAIRequest {
             model: self.preset.model.clone(),
             messages: params.messages,
             temperature: params.temperature.or(self.preset.temperature),
             top_p: self.preset.top_p,
-            max_tokens: sanitize_max_tokens(params.max_tokens.or(self.preset.max_tokens)),
+            max_tokens,
+            max_completion_tokens,
             frequency_penalty: self.preset.frequency_penalty,
             presence_penalty: self.preset.presence_penalty,
             seed: self.preset.seed,
@@ -760,7 +789,7 @@ impl LlmClient for OpenAIClient {
         temperature: Option<f32>,
         max_tokens: Option<u32>,
     ) -> Result<ChatResponse, LlmError> {
-        let mut span = LlmCallSpan::start("openai", self.preset.model.clone(), false);
+        let mut span = LlmCallSpan::start(self.provider, self.preset.model.clone(), false);
         let messages_in = messages.len();
         let tool_count = available_tools.len();
         let context_tokens = Self::estimate_context_tokens(&messages);
@@ -799,15 +828,7 @@ impl LlmClient for OpenAIClient {
             tracing::debug!(target: "llm.body", payload = %payload, "OpenAI tool request");
         }
 
-        let response = match self
-            .client
-            .post(&self.preset.endpoint)
-            .header("Authorization", format!("Bearer {}", self.preset.api_key))
-            .header("Content-Type", "application/json")
-            .json(&request)
-            .send()
-            .await
-        {
+        let response = match self.post(&request).send().await {
             Ok(r) => r,
             Err(e) => {
                 let (outcome, kind) = classify_reqwest_error(&e);
@@ -823,7 +844,7 @@ impl LlmClient for OpenAIClient {
 
         if !status.is_success() {
             let error_text = response.text().await.unwrap_or_default();
-            let (err, outcome, kind) = Self::classify_http_error(status, retry_after, error_text);
+            let (err, outcome, kind) = Self::classify_http_error(self.provider, status, retry_after, error_text);
             span.finish_error(outcome, kind, err.to_string());
             return Err(err);
         }
@@ -844,7 +865,7 @@ impl LlmClient for OpenAIClient {
         let choice = match response_data.choices.first() {
             Some(c) => c,
             None => {
-                let msg = "No response from OpenAI".to_string();
+                let msg = format!("No response from {}", self.provider);
                 span.finish_error(CallOutcome::Parse, "empty_choices", msg.clone());
                 return Err(LlmError::Api(msg));
             }
@@ -962,7 +983,7 @@ impl LlmClient for OpenAIClient {
         max_tokens: Option<u32>,
     ) -> Result<Pin<Box<dyn Stream<Item = Result<ChatStreamEvent, LlmError>> + Send>>, LlmError>
     {
-        let mut span = LlmCallSpan::start("openai", self.preset.model.clone(), true);
+        let mut span = LlmCallSpan::start(self.provider, self.preset.model.clone(), true);
         let messages_in = messages.len();
         let tool_count = available_tools.len();
         let context_tokens = Self::estimate_context_tokens(&messages);
@@ -1001,15 +1022,7 @@ impl LlmClient for OpenAIClient {
             tracing::debug!(target: "llm.body", payload = %payload, "OpenAI streaming tool request");
         }
 
-        let response = match self
-            .client
-            .post(&self.preset.endpoint)
-            .header("Authorization", format!("Bearer {}", self.preset.api_key))
-            .header("Content-Type", "application/json")
-            .json(&request)
-            .send()
-            .await
-        {
+        let response = match self.post(&request).send().await {
             Ok(r) => r,
             Err(e) => {
                 let (outcome, kind) = classify_reqwest_error(&e);
@@ -1025,7 +1038,7 @@ impl LlmClient for OpenAIClient {
 
         if !status.is_success() {
             let error_text = response.text().await.unwrap_or_default();
-            let (err, outcome, kind) = Self::classify_http_error(status, retry_after, error_text);
+            let (err, outcome, kind) = Self::classify_http_error(self.provider, status, retry_after, error_text);
             span.finish_error(outcome, kind, err.to_string());
             return Err(err);
         }
@@ -1034,6 +1047,7 @@ impl LlmClient for OpenAIClient {
         let (tx, rx) = mpsc::unbounded_channel();
 
         let call_id = span.call_id();
+        let provider = self.provider;
         let model_for_log = self.preset.model.clone();
         tokio::spawn(async move {
             let mut tool_states: HashMap<usize, StreamedToolCallState> = HashMap::new();
@@ -1066,6 +1080,7 @@ impl LlmClient for OpenAIClient {
                                 &mut last_event,
                                 &body_capture,
                                 call_id,
+                                provider,
                                 &model_for_log,
                                 &tx,
                             ) {
@@ -1082,7 +1097,7 @@ impl LlmClient for OpenAIClient {
                         log_response_body_on_failure(
                             &body_capture,
                             call_id,
-                            "openai",
+                            provider,
                             &model_for_log,
                             "transport_error",
                         );
@@ -1109,6 +1124,7 @@ impl LlmClient for OpenAIClient {
                     &mut last_event,
                     &body_capture,
                     call_id,
+                    provider,
                     &model_for_log,
                     &tx,
                 ) {
@@ -1144,7 +1160,7 @@ impl LlmClient for OpenAIClient {
                 log_response_body_on_failure(
                     &body_capture,
                     call_id,
-                    "openai",
+                    provider,
                     &model_for_log,
                     "stream_truncated",
                 );
@@ -1198,7 +1214,7 @@ impl LlmClient for OpenAIClient {
                 log_response_body_on_failure(
                     &body_capture,
                     call_id,
-                    "openai",
+                    provider,
                     &model_for_log,
                     "empty_tool_calls_completion",
                 );
@@ -1226,7 +1242,7 @@ impl LlmClient for OpenAIClient {
                 log_response_body_on_failure(
                     &body_capture,
                     call_id,
-                    "openai",
+                    provider,
                     &model_for_log,
                     "length_truncated",
                 );
@@ -1258,6 +1274,83 @@ impl LlmClient for OpenAIClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_limit_field_depends_on_the_server() {
+        let body = |endpoint: &str| {
+            let client = OpenAIClient::new(ModelPreset {
+                endpoint: endpoint.to_string(),
+                max_tokens: Some(100),
+                ..Default::default()
+            });
+            serde_json::to_value(client.build_request(OpenAIRequestParams {
+                messages: Vec::new(),
+                temperature: None,
+                max_tokens: None,
+                stream: false,
+                tools: None,
+            }))
+            .unwrap()
+        };
+        let openai = body("https://api.openai.com/v1/chat/completions");
+        assert_eq!(openai["max_completion_tokens"], 100);
+        assert!(openai.get("max_tokens").is_none());
+        let other = body("https://api.deepseek.com/chat/completions");
+        assert_eq!(other["max_tokens"], 100);
+        assert!(other.get("max_completion_tokens").is_none());
+    }
+
+    /// Serve one canned SSE response; returns its URL and the received request headers.
+    async fn sse_server(
+        body: &'static str,
+    ) -> (String, tokio::sync::oneshot::Receiver<axum::http::HeaderMap>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let tx = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |headers: axum::http::HeaderMap| async move {
+                if let Some(tx) = tx.lock().unwrap().take() {
+                    let _ = tx.send(headers);
+                }
+                ([("content-type", "text/event-stream")], body)
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}/v1/chat/completions"), rx)
+    }
+
+    #[tokio::test]
+    async fn ollama_backend_streams_reasoning_content_and_tool_calls() {
+        // Shapes as sent by Ollama 0.40: `reasoning`, and whole tool calls in one delta.
+        let (endpoint, headers) = sse_server(concat!(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning\":\"Okay\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ))
+        .await;
+        let client = crate::llm::build_llm_client(&ModelPreset {
+            backend: "ollama".to_string(),
+            endpoint,
+            ..Default::default()
+        });
+        let mut stream = client
+            .send_message_stream_with_tools(Vec::new(), Vec::new(), None, None)
+            .await
+            .expect("ollama streams");
+        let mut seen = Vec::new();
+        while let Some(event) = stream.next().await {
+            seen.push(match event.expect("no stream error") {
+                ChatStreamEvent::Reasoning(r) => format!("reasoning:{r}"),
+                ChatStreamEvent::Content(c) => format!("content:{c}"),
+                ChatStreamEvent::ToolCall(t) => format!("tool:{}", t.name),
+            });
+        }
+        assert_eq!(seen, ["reasoning:Okay", "content:Hi", "tool:get_time"]);
+        assert!(!headers.await.unwrap().contains_key("authorization"));
+    }
 
     fn tool_delta_event(
         id: Option<&str>,

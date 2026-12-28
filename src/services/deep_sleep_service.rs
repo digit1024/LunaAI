@@ -49,13 +49,21 @@ pub async fn reorganize_memory_vectors(
 ) -> Result<()> {
     tracing::info!("Reorganize: starting memory vector rebuild");
 
-    let memories = {
-        let guard = storage.clone();
-        guard.delete_all_memory_vec_rows().context("Failed to delete memory_vec rows")?;
-        guard.list_memory(REORGANIZE_MEMORY_LIMIT).context("Failed to list memories")?
-    };
+    // Don't throw away a working index for a provider that is down or misconfigured.
+    embedding_provider
+        .embed("test")
+        .await
+        .context("Embedding provider check failed; existing vectors left untouched")?;
 
-    tracing::info!(count = memories.len(), "Reorganize: deleted old vectors, re-embedding memories");
+    let memories = storage.list_memory(REORGANIZE_MEMORY_LIMIT).context("Failed to list memories")?;
+    let chunks = storage.list_attachment_doc_chunk_texts().context("Failed to list attachment chunks")?;
+    storage.reset_vector_tables().context("Failed to reset vector tables")?;
+
+    tracing::info!(
+        memories = memories.len(),
+        attachment_chunks = chunks.len(),
+        "Reorganize: cleared old vectors, re-embedding"
+    );
 
     let mut inserted = 0usize;
     let mut failed = 0usize;
@@ -80,11 +88,26 @@ pub async fn reorganize_memory_vectors(
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 
+    for (id, text) in &chunks {
+        let result = match embedding_provider.embed(text).await {
+            Ok(embedding) => storage.insert_attachment_doc_vec_row(*id, &embedding).map_err(anyhow::Error::from),
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(()) => inserted += 1,
+            Err(e) => {
+                tracing::warn!(id, error = %e, "Reorganize: failed to re-embed attachment chunk");
+                failed += 1;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
     tracing::info!(
         inserted,
         failed,
-        total = memories.len(),
-        "Reorganize: memory vector rebuild complete"
+        total = memories.len() + chunks.len(),
+        "Reorganize: vector rebuild complete"
     );
 
     Ok(())

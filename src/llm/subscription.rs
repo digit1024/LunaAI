@@ -71,6 +71,14 @@ impl SubscriptionClient {
         }
     }
 
+    /// Temperature to send, or `None` where the model would reject it.
+    fn temperature(&self, requested: Option<f32>) -> Option<f32> {
+        requested.or(self.preset.temperature).filter(|_| {
+            self.kind != SubscriptionBackend::ClaudePro
+                || super::anthropic::accepts_temperature(&self.preset.model)
+        })
+    }
+
     async fn ensure_provider(&self) -> Result<Arc<dyn sub::provider::LlmProvider>, LlmError> {
         let mut guard = self.provider.lock().await;
         if let Some(provider) = guard.as_ref() {
@@ -231,7 +239,7 @@ impl LlmClient for SubscriptionClient {
             Self::convert_messages(messages),
             Self::convert_tools(available_tools),
         );
-        request.temperature = temperature.or(self.preset.temperature);
+        request.temperature = self.temperature(temperature);
         request.max_tokens = max_tokens.or(self.preset.max_tokens);
 
         let response = match provider.complete_with_tools(request).await {
@@ -272,7 +280,7 @@ impl LlmClient for SubscriptionClient {
             Self::convert_messages(messages),
             Self::convert_tools(available_tools),
         );
-        request.temperature = temperature.or(self.preset.temperature);
+        request.temperature = self.temperature(temperature);
         request.max_tokens = max_tokens.or(self.preset.max_tokens);
 
         let (tx, rx) = mpsc::unbounded_channel();

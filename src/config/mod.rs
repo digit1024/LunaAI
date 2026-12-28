@@ -25,8 +25,7 @@ pub struct ModelPreset {
     pub model: String,
     /// Full URL we POST to (chat completions). No path appended.
     /// Optional: unused by subscription backends (`claude_pro`,
-    /// `chatgpt_plus`, `google_ai_pro`) and Ollama-style clients that build
-    /// their own URLs.
+    /// `chatgpt_plus`, `google_ai_pro`).
     #[serde(default)]
     pub endpoint: String,
     /// Optional: subscription backends authenticate via OAuth (preset value

@@ -17,7 +17,7 @@ pub fn vision_support(preset: &ModelPreset) -> Option<bool> {
         return Some(true);
     }
     if any(&[
-        "gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-4-vision", "gpt-5", "claude-", "gemini", "llava", "vision", "-vl",
+        "gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-4-vision", "gpt-5", "gpt-6", "deepseek-flash", "deepseek-v4.1", "claude-", "gemini", "llava", "vision", "-vl",
         "vl-", "2.5vl", "3vl", "pixtral", "minicpm-v", "moondream", "gemma3", "gemma-3", "llama4", "llama-4",
         "mistral-small3", "mistral-medium", "mistral-large-3",
     ]) || (preset.backend == "openai" && (model.starts_with("o3") || model.starts_with("o4")))
@@ -56,12 +56,15 @@ mod tests {
         assert!(supports_vision(&preset("openrouter", "qwen/qwen2-vl-7b")));
         assert!(supports_vision(&preset("claude_pro", "default")));
         assert!(supports_vision(&preset("openai", "gpt-5.5")));
+        assert!(supports_vision(&preset("openai", "gpt-6-luna")));
+        assert!(supports_vision(&preset("openai", "deepseek-flash")));
     }
 
     #[test]
     fn text_only_models_report_false() {
         assert!(!supports_vision(&preset("openai", "gpt-3.5-turbo")));
         assert!(!supports_vision(&preset("deepseek", "deepseek-reasoner")));
+        assert!(!supports_vision(&preset("openai", "deepseek-v4-pro")));
         assert!(!supports_vision(&preset("ollama", "llama3:8b")));
         // Unknown/blank model is conservative.
         assert!(!supports_vision(&preset("custom", "")));

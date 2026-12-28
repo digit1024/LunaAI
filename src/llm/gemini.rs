@@ -7,10 +7,15 @@ use crate::llm::observability::{classify_reqwest_error, CallOutcome, LlmCallSpan
 use crate::llm::tokenizer::TokenCounter;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::pin::Pin;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tracing;
+
+/// Gemini 3 and later reject function calls sent back without their thought
+/// signature. We don't store signatures, so send Google's documented placeholder.
+const PLACEHOLDER_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 
 #[derive(Debug, Serialize)]
 struct GeminiRequest {
@@ -47,6 +52,8 @@ enum GeminiPart {
     FunctionCall {
         #[serde(rename = "functionCall")]
         function_call: GeminiFunctionCall,
+        #[serde(rename = "thoughtSignature", default, skip_serializing_if = "Option::is_none")]
+        thought_signature: Option<String>,
     },
     FunctionResponse {
         #[serde(rename = "functionResponse")]
@@ -56,12 +63,15 @@ enum GeminiPart {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct GeminiFunctionCall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     name: String,
     args: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct GeminiFunctionResponse {
+    id: String,
     name: String,
     response: serde_json::Value,
 }
@@ -207,6 +217,8 @@ impl GeminiClient {
         let mut gemini_contents = Vec::new();
         let mut current_role: Option<String> = None;
         let mut current_parts: Vec<GeminiPart> = Vec::new();
+        // Results carry only the call id, but Gemini also wants the function name.
+        let mut call_names: HashMap<String, String> = HashMap::new();
 
         for msg in messages {
             tracing::debug!(
@@ -220,7 +232,7 @@ impl GeminiClient {
                 Role::User => "user",
                 Role::Assistant => "model",
                 Role::System => "user", // Gemini doesn't have system role, treat as user
-                Role::Tool => "function", // Tool results
+                Role::Tool => "user", // Tool results
             };
 
             // If role changes, push accumulated content
@@ -240,7 +252,8 @@ impl GeminiClient {
                 if let Some(tool_call_id) = msg.tool_call_id {
                     current_parts.push(GeminiPart::FunctionResponse {
                         function_response: GeminiFunctionResponse {
-                            name: tool_call_id,
+                            name: call_names.get(&tool_call_id).cloned().unwrap_or_else(|| tool_call_id.clone()),
+                            id: tool_call_id,
                             response: serde_json::json!({ "result": msg.content }),
                         },
                     });
@@ -248,11 +261,14 @@ impl GeminiClient {
             } else if let Some(tool_calls) = msg.tool_calls {
                 // Tool calls from assistant
                 for tc in tool_calls {
+                    call_names.insert(tc.id.clone(), tc.name.clone());
                     current_parts.push(GeminiPart::FunctionCall {
                         function_call: GeminiFunctionCall {
+                            id: Some(tc.id),
                             name: tc.name,
                             args: tc.parameters,
                         },
+                        thought_signature: Some(PLACEHOLDER_THOUGHT_SIGNATURE.to_string()),
                     });
                 }
             } else {
@@ -408,10 +424,10 @@ impl LlmClient for GeminiClient {
                 GeminiPart::Text { text } => {
                     content.push_str(text);
                 }
-                GeminiPart::FunctionCall { function_call } => {
+                GeminiPart::FunctionCall { function_call, .. } => {
                     span.observe_tool_call();
                     tool_calls.push(ToolCall {
-                        id: uuid::Uuid::new_v4().to_string(),
+                        id: function_call.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
                         name: function_call.name.clone(),
                         parameters: function_call.args.clone(),
                     });
@@ -451,5 +467,46 @@ impl LlmClient for GeminiClient {
         });
 
         Ok(Box::pin(UnboundedReceiverStream::new(rx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_round_trip_keeps_name_id_and_signature() {
+        let client = GeminiClient::new(ModelPreset::default());
+        let mut call = Message::new(Role::Assistant, String::new());
+        call.tool_calls = Some(vec![ToolCall {
+            id: "call-1".to_string(),
+            name: "get_time".to_string(),
+            parameters: serde_json::json!({}),
+        }]);
+        let mut result = Message::new(Role::Tool, "12:00".to_string());
+        result.tool_call_id = Some("call-1".to_string());
+
+        let contents = client.convert_messages_to_gemini(vec![
+            Message::new(Role::User, "time?".to_string()),
+            call,
+            result,
+        ]);
+        let json = serde_json::to_value(contents).unwrap();
+        assert_eq!(json[1]["role"], "model");
+        assert_eq!(json[1]["parts"][0]["functionCall"]["id"], "call-1");
+        assert_eq!(json[1]["parts"][0]["thoughtSignature"], PLACEHOLDER_THOUGHT_SIGNATURE);
+        assert_eq!(json[2]["role"], "user");
+        assert_eq!(json[2]["parts"][0]["functionResponse"]["name"], "get_time");
+        assert_eq!(json[2]["parts"][0]["functionResponse"]["id"], "call-1");
+    }
+
+    #[test]
+    fn response_with_signed_call_parses() {
+        let part: GeminiPart = serde_json::from_value(serde_json::json!({
+            "functionCall": {"id": "x", "name": "get_time", "args": {}},
+            "thoughtSignature": "sig",
+        }))
+        .unwrap();
+        assert!(matches!(part, GeminiPart::FunctionCall { function_call, .. } if function_call.id.as_deref() == Some("x")));
     }
 }

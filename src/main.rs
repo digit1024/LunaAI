@@ -34,7 +34,7 @@ struct Cli {
 
     #[arg(
         long,
-        help = "Reorganize memory vectors: delete all memory_vec rows, re-embed all memories, rebuild index. Requires [embedding] enabled."
+        help = "Rebuild the vector index: re-embed all memories and attachment chunks. Run after changing the embedding model. Requires [embedding] enabled."
     )]
     reorganize_memories: bool,
 }

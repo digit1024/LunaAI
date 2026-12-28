@@ -530,9 +530,19 @@ impl Storage {
             .search_memory_by_vector(embedding, limit, max_distance)
     }
 
-    /// Delete all rows from memory_vec. Used when reorganizing the vector index.
-    pub fn delete_all_memory_vec_rows(&self) -> SqliteResult<()> {
-        self.sqlite.delete_all_memory_vec_rows()
+    /// Empty the vector tables and give them the configured dimension.
+    pub fn reset_vector_tables(&self) -> SqliteResult<()> {
+        self.sqlite.reset_vector_tables()
+    }
+
+    /// `(id, text)` of every indexed attachment chunk.
+    pub fn list_attachment_doc_chunk_texts(&self) -> SqliteResult<Vec<(i64, String)>> {
+        self.sqlite.list_attachment_doc_chunk_texts()
+    }
+
+    /// Insert the vector of an existing attachment chunk.
+    pub fn insert_attachment_doc_vec_row(&self, chunk_id: i64, embedding: &[f32]) -> SqliteResult<()> {
+        self.sqlite.insert_attachment_doc_vec_row(chunk_id, embedding)
     }
 
     pub fn delete_attachment_doc_chunks_for(

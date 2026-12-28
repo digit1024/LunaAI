@@ -324,7 +324,6 @@ pub mod context_manager;
 pub mod file_utils;
 pub mod gemini;
 pub mod mime;
-pub mod ollama;
 pub mod openai;
 pub mod subscription;
 pub mod tokenizer;
@@ -333,7 +332,7 @@ pub fn build_llm_client(preset: &crate::config::ModelPreset) -> Arc<dyn LlmClien
     match preset.backend.as_str() {
         "anthropic" => Arc::new(crate::llm::anthropic::AnthropicClient::new(preset.clone())),
         "openai" => Arc::new(crate::llm::openai::OpenAIClient::new(preset.clone())),
-        "ollama" => Arc::new(crate::llm::ollama::OllamaClient::new(preset.clone())),
+        "ollama" => Arc::new(crate::llm::openai::OpenAIClient::with_provider(preset.clone(), "ollama")),
         "gemini" => Arc::new(crate::llm::gemini::GeminiClient::new(preset.clone())),
         "claude_pro" | "chatgpt_plus" | "google_ai_pro" => {
             Arc::new(crate::llm::subscription::SubscriptionClient::new(

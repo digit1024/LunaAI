@@ -321,6 +321,26 @@ impl SqliteStorage {
     }
 
     /// Initialize the database schema
+    /// Create a vector table if missing. One built for another dimension is only
+    /// reported: replacing it means re-embedding, which `--reorganize-memories` does.
+    fn init_vec_table(conn: &Connection, table: &str, dim: usize) {
+        let sql = format!("CREATE VIRTUAL TABLE IF NOT EXISTS {table} USING vec0(embedding float[{dim}])");
+        if let Err(e) = conn.execute(&sql, []) {
+            tracing::warn!(error = %e, dim, table, "Failed to create vector table");
+            return;
+        }
+        let existing: SqliteResult<String> =
+            conn.query_row("SELECT sql FROM sqlite_master WHERE name = ?1", params![table], |row| row.get(0));
+        if existing.is_ok_and(|sql| !sql.contains(&format!("float[{dim}]"))) {
+            tracing::warn!(
+                table,
+                dim,
+                "Vector table was built with a different embedding size, so semantic search will fail. \
+                 Run `cosmic_llm --reorganize-memories` to rebuild it for the current [embedding] model."
+            );
+        }
+    }
+
     fn init_database(&self, embedding_dimension: Option<usize>) -> SqliteResult<()> {
         let conn = self.w();
         // Enable FTS5 extension (this is just a check, we don't need the results)
@@ -575,13 +595,7 @@ impl SqliteStorage {
         if let Some(dim) = embedding_dimension
             && dim > 0
         {
-            let sql = format!(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(embedding float[{}])",
-                dim
-            );
-            if let Err(e) = conn.execute(&sql, []) {
-                tracing::warn!(error = %e, dim, "Failed to create memory_vec table");
-            }
+            Self::init_vec_table(&conn, "memory_vec", dim);
 
             // Chunked attachment text for semantic search (same embedding dimension as memory)
             conn.execute(
@@ -605,13 +619,7 @@ impl SqliteStorage {
                     [],
                 )?;
 
-            let sql_doc = format!(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS attachment_doc_vec USING vec0(embedding float[{}])",
-                dim
-            );
-            if let Err(e) = conn.execute(&sql_doc, []) {
-                tracing::warn!(error = %e, dim, "Failed to create attachment_doc_vec table");
-            }
+            Self::init_vec_table(&conn, "attachment_doc_vec", dim);
         }
 
         // Audit table for every LLM call (one row per HTTP round-trip).
@@ -1483,13 +1491,43 @@ impl SqliteStorage {
         self.insert_memory_vec_row(memory_id, embedding)
     }
 
-    /// Delete all rows from memory_vec. Used when reorganizing/rebuilding the vector index.
-    pub fn delete_all_memory_vec_rows(&self) -> SqliteResult<()> {
+    /// Replace the memory and attachment vector tables with empty ones of the configured
+    /// dimension. Used when rebuilding the index; the embedded texts are kept.
+    pub fn reset_vector_tables(&self) -> SqliteResult<()> {
+        let Some(dim) = self.embedding_dimension else {
+            return Ok(());
+        };
+        let mut conn = self.w();
+        let tx = conn.transaction()?;
+        for table in ["memory_vec", "attachment_doc_vec"] {
+            tx.execute(&format!("DROP TABLE IF EXISTS {table}"), [])?;
+            tx.execute(&format!("CREATE VIRTUAL TABLE {table} USING vec0(embedding float[{dim}])"), [])?;
+        }
+        tx.commit()
+    }
+
+    /// `(id, text)` of every indexed attachment chunk.
+    pub fn list_attachment_doc_chunk_texts(&self) -> SqliteResult<Vec<(i64, String)>> {
+        let conn = self.r();
+        if self.embedding_dimension.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = conn.prepare("SELECT id, text FROM attachment_doc_chunk ORDER BY id")?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+    }
+
+    /// Insert the vector of an existing attachment chunk.
+    pub fn insert_attachment_doc_vec_row(&self, chunk_id: i64, embedding: &[f32]) -> SqliteResult<()> {
         let conn = self.w();
         if self.embedding_dimension.is_none() {
             return Ok(());
         }
-        conn.execute("DELETE FROM memory_vec", [])?;
+        let json = serde_json::to_string(embedding)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        conn.execute(
+            "INSERT INTO attachment_doc_vec(rowid, embedding) VALUES (?1, ?2)",
+            params![chunk_id, json],
+        )?;
         Ok(())
     }
 
@@ -2601,6 +2639,39 @@ mod tests {
         })?;
         assert_eq!(msg_embedding, &embedding);
 
+        let _ = fs::remove_file(&db_path);
+        Ok(())
+    }
+
+    #[test]
+    fn reset_vector_tables_switches_dimension_and_keeps_chunks() -> SqliteResult<()> {
+        let db_path = std::env::temp_dir().join(format!("vec_dim_test_{}.db", Uuid::new_v4()));
+        let open = |dim| {
+            let settings = SqliteSettings { embedding_dimension: Some(dim), ..Default::default() };
+            SqliteStorage::new_with_settings(&db_path, &settings)
+        };
+        let old = open(4)?;
+        old.insert_memory_vec_row(1, &[0.0; 4])?;
+        old.insert_attachment_doc_chunk(AttachmentDocChunk {
+            conversation_id: "c",
+            attachment_uid: "a",
+            file_name: "f.txt",
+            chunk_index: 0,
+            text: "hello",
+            content_hash: "h",
+            embedding: &[0.0; 4],
+        })?;
+        drop(old);
+
+        let new = open(3)?;
+        assert!(new.insert_memory_vec_row(2, &[0.0; 3]).is_err(), "table still has the old dimension");
+        new.reset_vector_tables()?;
+        new.insert_memory_vec_row(1, &[0.0; 3])?;
+        let chunks = new.list_attachment_doc_chunk_texts()?;
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].1, "hello");
+        new.insert_attachment_doc_vec_row(chunks[0].0, &[0.0; 3])?;
+        assert_eq!(new.search_attachment_chunks_by_vector("c", &[0.0; 3], 5, None)?.len(), 1);
         let _ = fs::remove_file(&db_path);
         Ok(())
     }

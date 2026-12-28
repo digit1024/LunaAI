@@ -56,7 +56,7 @@ fn sanitize_tool_name(name: &str) -> String {
 /// The Codex backend gates newer models behind the reported `client_version`,
 /// so this must track a reasonably recent Codex CLI release. It is only the
 /// last-resort fallback — the installed binary's real version is preferred.
-const DEFAULT_CODEX_CLIENT_VERSION: &str = "0.137.0";
+const DEFAULT_CODEX_CLIENT_VERSION: &str = "0.180.0";
 
 /// Parse the version token out of `codex --version` output.
 ///
