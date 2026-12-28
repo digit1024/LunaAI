@@ -65,9 +65,16 @@ include(":wear")
 
 // Fixes for the third-party `wear` package (from the pub cache):
 //  - it pins compileSdk 31, which AGP 9 rejects against modern androidx deps;
-//  - older templates relied on a namespace patch.
+//  - older templates relied on a namespace patch;
+//  - it asks for Kotlin 1.5.10, which is not in verification-metadata.xml.
 gradle.beforeProject { project ->
     if (project.name == "wear") {
+        project.buildscript.configurations.configureEach {
+            resolutionStrategy.force "org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.0"
+        }
+        project.configurations.configureEach {
+            resolutionStrategy.force "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.0"
+        }
         project.afterEvaluate {
             if (it.hasProperty("android")) {
                 it.android {
