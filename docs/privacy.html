@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Luna AI: privacy policy</title>
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="What the Luna AI Android app does with your data" />
+
+    <link rel="icon" type="image/png"
+        href="https://raw.githubusercontent.com/digit1024/LunaAI/refs/heads/master/res/luna_icon.png" />
+
+    <link rel="stylesheet" href="style.css" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        main h2 { font-size: 1.5rem; font-weight: 700; margin: 2rem 0 .5rem; }
+        main p, main ul { margin: .75rem 0; line-height: 1.6; }
+        main ul { list-style: disc; padding-left: 1.5rem; }
+        main a { text-decoration: underline; }
+    </style>
+</head>
+
+<body>
+    <nav>
+        <div class="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8">
+            <div class="relative flex items-center justify-between h-16">
+                <a href="https://github.com/digit1024/LunaAI">
+                    <div class="flex-shrink-0 flex items-center space-x-2">
+                        <img class="h-8 w-auto" width="32" height="32"
+                            src="https://raw.githubusercontent.com/digit1024/LunaAI/refs/heads/master/res/luna_icon.png"
+                            alt="" />
+                        <span class="text-slate-900 dark:text-white text-2xl font-extrabold tracking-tight">
+                            Luna AI
+                        </span>
+                    </div>
+                </a>
+                <a href="https://github.com/digit1024/LunaAI/issues"
+                    class="text-slate-900 dark:text-white hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium">Issues</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12 text-slate-900 dark:text-slate-200">
+        <h1 class="text-4xl font-extrabold tracking-tight dark:text-white">Privacy policy</h1>
+        <p>For the Luna AI app for Android phones (<code>io.github.digit1024.luna</code>), published by digit1024.
+            Last updated: 28 December 2026.</p>
+
+        <h2>In short</h2>
+        <ul>
+            <li>The app talks to a Luna server that you, or someone you trust, runs. The developer does not run it and
+                can't see what is on it.</li>
+            <li>The developer receives no data from the app. It has no ads, no analytics and no crash reporting.</li>
+            <li>Voice mode sends recordings of your voice to a speech company you choose. The app asks you first.</li>
+        </ul>
+
+        <h2>Your Luna server</h2>
+        <p>The app connects to the server address you enter and signs in with your API key. It sends that server your
+            messages, the files you attach, and the changes you make to conversations, memories, plugins and scheduled
+            tasks. The server sends back replies, conversations, memories and images.</p>
+        <p>The server stores this data and, to answer you, passes it to the AI services and plugins set up on it.
+            Whoever runs the server decides which ones and is responsible for them. If the server is not yours, ask that
+            person how your data is handled.</p>
+        <p>The connection is encrypted (HTTPS/WSS). The app uses an unencrypted connection only when the server is on
+            the same device, or when you turn on &ldquo;Allow unencrypted connection&rdquo;. With that switch on, others
+            on the network may be able to read your API key, messages and files. The switch also covers speech service
+            addresses you type in yourself.</p>
+
+        <h2>Microphone and speech</h2>
+        <p>The app records sound only in voice mode and in the 3-second microphone test in Settings. In hands-free voice
+            mode the microphone can also be on while Luna speaks, so that you can interrupt her.</p>
+        <p>To turn speech into text, the app sends the recordings from your phone directly to the speech service
+            selected in Settings, with the API key you entered for it. Your vocabulary list goes along if the service
+            supports it. The recordings are not sent to your Luna server; the resulting text is, as your message. Before
+            the first recording the app tells you who will receive it and asks for your consent. It asks again if the
+            recipient changes.</p>
+        <p>The app does not keep recordings. In voice mode they stay in memory; the microphone test uses a temporary
+            file, which is deleted after it is transcribed.</p>
+        <p>Luna&rsquo;s replies are read aloud by the speech engine of your phone, unless you choose an online voice. In
+            that case the text of the replies is sent to that service. The speech engine of your phone is a separate app
+            with its own privacy policy.</p>
+        <p>The services you can choose:</p>
+        <ul>
+            <li>Alibaba Cloud, for Qwen / DashScope, using its international endpoint
+                (<a href="https://www.alibabacloud.com/help/en/legal/latest/alibaba-cloud-international-website-privacy-policy">privacy policy</a>)</li>
+            <li>Groq (<a href="https://groq.com/privacy-policy">privacy policy</a>)</li>
+            <li>OpenRouter (<a href="https://openrouter.ai/privacy">privacy policy</a>), which passes the data on to the
+                company that runs the model you choose, for example ElevenLabs, Mistral or Deepgram</li>
+            <li>any other service whose address you enter yourself</li>
+        </ul>
+        <p>You use these services with your own account, under their terms.</p>
+
+        <h2>Files and images</h2>
+        <p>The app reads only the files you pick, and sends them to your Luna server. Copies made while attaching a file
+            are kept in the app&rsquo;s temporary storage.</p>
+        <p>Replies can contain images from other websites. To show one, the app loads it from that website, which then
+            sees your IP address, as with any web page.</p>
+
+        <h2>Signing in to plugins</h2>
+        <p>When you connect a plugin such as Notion or Linear, its sign-in page opens in your browser. The app never
+            sees your password there. It passes the result of the sign-in to your Luna server, which keeps the access.
+            The app does not store it.</p>
+
+        <h2>Notifications</h2>
+        <p>The app creates notifications on the phone itself, without a push service. They can show the text of a reply,
+            including on the lock screen if your phone allows that. While connected, the app shows a permanent
+            notification because it keeps the connection to your server open in the background.</p>
+
+        <h2>What is stored on the phone</h2>
+        <ul>
+            <li>the server address and its API key, in the app&rsquo;s private storage, which other apps can&rsquo;t read</li>
+            <li>the API keys of speech services, encrypted</li>
+            <li>your settings, vocabulary list and the speech services you agreed to</li>
+        </ul>
+        <p>Conversations are loaded from your server and not saved on the phone. The app is excluded from Android
+            backups.</p>
+
+        <h2>Deleting your data</h2>
+        <p>Clear the app&rsquo;s storage in Android settings, or uninstall it, to remove everything it keeps on the
+            phone. You can delete conversations and memories in the app, which removes them from your Luna server; for
+            anything else on the server, contact whoever runs it. For data held by a speech service, contact that
+            service. The developer has no data of yours to delete.</p>
+
+        <h2>Children</h2>
+        <p>The app is not directed at children.</p>
+
+        <h2>Changes and contact</h2>
+        <p>Changes to this policy are published on this page, with a new date at the top. Its history is public in the
+            <a href="https://github.com/digit1024/LunaAI/commits/master/docs/privacy.html">source repository</a>.</p>
+        <p>Questions: <a href="mailto:mb.michal.banas@gmail.com">mb.michal.banas@gmail.com</a></p>
+    </main>
+</body>
+
+</html>

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Android: the app is now `io.github.digit1024.luna`. It installs next to the old
+  one instead of updating it; uninstall that one and enter the connection again
+- Android: the phone and watch apps no longer fall back to an unencrypted
+  connection, which sent the API key in plain text. For a server without HTTPS,
+  turn on "Allow unencrypted connection" on the phone's connection screen; the
+  watch has no such switch
+- Android: release builds start without a server address and key, and hide the
+  key while you type it
+- Android: voice mode says who receives your recordings and asks for consent
+- Android: adaptive launcher icon, and a proper notification icon
 - `luna-quick-setup` detects a running local Ollama and offers its installed
   tool-capable models, checking that the context size is large enough for Luna
 - Setup can use a local Ollama embedding model for memory search

@@ -41,6 +41,9 @@ chat can be opened and continued.
 colour themes — Lagoon is hand-tuned, the rest are generated from seed colours
 so contrast holds in both light and dark.
 
+**Reports.** Builds made with a `REPORT_URL` let users report AI messages and
+images to the developer; see [docs/report_api.md](../docs/report_api.md).
+
 **Settings.** Connection (host, port, API key, profile), voice configuration
 (below), and a vocabulary list that hints the STT model toward names and terms
 it would otherwise mangle.
@@ -48,7 +51,9 @@ it would otherwise mangle.
 ## Voice providers
 
 Speech runs directly against provider APIs from the device; keys are kept in
-the platform secure storage, not in the Luna server.
+the platform secure storage, not in the Luna server. Before the first recording
+the app says which provider will receive it and asks for consent, and asks again
+when the recipient changes.
 
 | | Options |
 |---|---|
@@ -72,10 +77,16 @@ setup without starting a conversation.
    ```
 
 No code edits needed for configuration: on first launch a setup screen asks
-for the server host, port, and API key (the emulator default, `10.0.2.2:8080`,
-reaches a server on the host machine). The same screen can push the connection
-config to a paired watch. Everything is changeable later under
-Settings → Connection.
+for the server host, port, and API key. Debug builds are filled in for the
+emulator (`10.0.2.2:8080` reaches a server on the host machine); release builds
+start empty. The same screen can push the connection config to a paired watch.
+Everything is changeable later under Settings → Connection.
+
+The app connects over HTTPS/WSS only. For a server without TLS on a network you
+trust, turn on **Allow unencrypted connection** on that screen: the API key and
+chats then travel in plain text if HTTPS does not work. Loopback and emulator
+addresses don't need the switch. The watch app has no such switch, so away from
+those addresses it needs a server with HTTPS.
 
 For a release build on a connected device, use the repo-root script:
 
@@ -83,6 +94,14 @@ For a release build on a connected device, use the repo-root script:
 ./deploy_mobile.sh            # auto-detects the device
 ./deploy_mobile.sh --android  # or --ios
 ```
+
+For Google Play, `scripts/build_play.sh` in the repo root builds the signed phone
+bundle; run it with `--help`. It needs `android/key.properties`, see
+`android/key.properties.example`. Store texts and graphics are in `store/`.
+
+The Android application id is `io.github.digit1024.luna`. Earlier builds used
+`com.luna.mobile`: Android treats them as a different app, so uninstall the old one
+and enter the connection again.
 
 Tests:
 
