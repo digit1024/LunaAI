@@ -11,9 +11,11 @@ import '../../application/app_state.dart';
 import '../../core/config/server_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/ws/ws_dto.dart';
+import '../../data/http/report_client.dart';
 import '../../services/tts_provider_resolver.dart';
 import '../../tts/message_speech.dart';
 import 'bubble_colors.dart';
+import 'report_dialog.dart';
 
 /// Slide direction for bubble animations
 enum SlideDirection { left, right, center }
@@ -276,6 +278,7 @@ class _AssistantBubble extends ConsumerWidget {
     final colors = BubbleColors.assistant(Theme.of(context).colorScheme);
     final staticToken = ref.watch(appControllerProvider.select((s) => s.staticToken));
     final serverConfig = ref.watch(serverConfigProvider);
+    final reportClient = ref.watch(reportClientProvider);
 
     // Smart corner rounding - 0 when adjacent to AI/tool messages
     final topLeftRadius = isPrevAssistant ? 0.0 : 18.0;
@@ -368,6 +371,27 @@ class _AssistantBubble extends ConsumerWidget {
                           tooltip: 'Copy message',
                           onPressed: () => _copyToClipboard(context, message.content),
                         ),
+                        if (reportClient != null) ...[
+                          const SizedBox(width: 8),
+                          IconButton(
+                            icon: const Icon(Icons.flag_outlined, size: 16),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            color: colors.muted,
+                            tooltip: 'Report message',
+                            onPressed: () => showReportDialog(
+                              context,
+                              reportClient,
+                              ReportedContent.fromReply(
+                                message.content.isNotEmpty
+                                    ? message.content
+                                    : message.reasoningContent!,
+                                serverConfig,
+                                staticToken: staticToken,
+                              ),
+                            ),
+                          ),
+                        ],
                         if (!message.isStreaming && message.content.isNotEmpty) ...[
                           const SizedBox(width: 4),
                           _TtsPlayButton(
@@ -870,11 +894,12 @@ Widget _buildMarkdownImage(
           base.resolve('/api/static/$staticToken/$rest').toString(),
       ],
       label: alt,
+      reportable: true,
     );
   }
 
   if (config.allowsUri(uri) || src.startsWith('data:')) {
-    return _NetworkImage(urls: [src], label: alt);
+    return _NetworkImage(urls: [src], label: alt, reportable: true);
   }
 
   return _staticImagePlaceholder(context);
@@ -887,6 +912,7 @@ class _NetworkImage extends ConsumerStatefulWidget {
     this.headers,
     this.label,
     this.fit,
+    this.reportable = false,
   });
 
   /// Addresses of the same image, see [ServerConfig.httpBaseUris].
@@ -894,6 +920,9 @@ class _NetworkImage extends ConsumerStatefulWidget {
   final Map<String, String>? headers;
   final String? label;
   final BoxFit? fit;
+
+  /// Part of an AI reply: can be reported once it is visible.
+  final bool reportable;
 
   @override
   ConsumerState<_NetworkImage> createState() => _NetworkImageState();
@@ -926,6 +955,8 @@ class _NetworkImageState extends ConsumerState<_NetworkImage> {
 
   @override
   Widget build(BuildContext context) {
+    final reportClient =
+        widget.reportable ? ref.watch(reportClientProvider) : null;
     final provider =
         NetworkImage(widget.urls[_urlIndex], headers: widget.headers);
     return Image(
@@ -933,6 +964,21 @@ class _NetworkImageState extends ConsumerState<_NetworkImage> {
       key: ValueKey(widget.urls[_urlIndex]),
       semanticLabel: widget.label,
       fit: widget.fit,
+      frameBuilder: (context, child, frame, _) {
+        if (reportClient == null || frame == null) return child;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            child,
+            TextButton.icon(
+              icon: const Icon(Icons.flag_outlined, size: 16),
+              label: const Text('Report image'),
+              onPressed: () => reportImage(context, reportClient, provider),
+            ),
+          ],
+        );
+      },
       loadingBuilder: (context, child, progress) =>
           progress == null ? child : _imageSpinner(),
       errorBuilder: (context, error, stackTrace) {
