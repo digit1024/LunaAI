@@ -205,10 +205,11 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
                         )
                       : _buildCenter(),
                 ),
-                ValueListenableBuilder<bool>(
-                  valueListenable: _voice.locked,
-                  builder: (context, locked, _) =>
-                      _Footer(hint: _footerHint(locked)),
+                ListenableBuilder(
+                  listenable: Listenable.merge(
+                      [_voice.locked, _voice.voiceInterrupts]),
+                  builder: (context, _) =>
+                      _Footer(hint: _footerHint(_voice.locked.value)),
                 ),
               ],
             ),
@@ -309,7 +310,7 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
           VoiceModeState.listening =>
             'Pause to send · tap to send now · hold to keep talking',
           VoiceModeState.speaking || VoiceModeState.thinking =>
-            widget.bargeIn && !locked
+            widget.bargeIn && !locked && _voice.voiceInterrupts.value
                 ? 'Just start talking to interrupt · or tap the orb'
                 : 'Tap the orb to interrupt',
           VoiceModeState.idle when locked =>

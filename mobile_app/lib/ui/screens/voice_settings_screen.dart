@@ -308,6 +308,17 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             value: prefs.ambientSound,
             onChanged: notifier.setAmbientSound,
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Use Bluetooth microphone'),
+            subtitle: const Text(
+              'Talk through Bluetooth headphones or your car, like in a phone '
+              'call. Luna\'s voice will sound more like a call too. When off, '
+              'the phone listens, and in the car you interrupt Luna by tapping.',
+            ),
+            value: prefs.bluetoothMic,
+            onChanged: notifier.setBluetoothMic,
+          ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             value: currentLanguage,

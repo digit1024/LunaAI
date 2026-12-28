@@ -17,6 +17,7 @@ class VoicePreferences {
     this.turnPatience = VoiceTurnPatience.balanced,
     this.bargeIn = true,
     this.ambientSound = true,
+    this.bluetoothMic = false,
     this.language = kAutoLanguage,
     this.stt = const SttConfig(),
     this.tts = const TtsConfig(),
@@ -34,6 +35,9 @@ class VoicePreferences {
 
   /// Plays a soft sound while Luna works without speaking.
   final bool ambientSound;
+
+  /// Talks through Bluetooth headphones or the car like in a phone call.
+  final bool bluetoothMic;
   /// A locale such as `pl-PL`, or [kAutoLanguage].
   final String language;
   final SttConfig stt;
@@ -46,6 +50,7 @@ class VoicePreferences {
     VoiceTurnPatience? turnPatience,
     bool? bargeIn,
     bool? ambientSound,
+    bool? bluetoothMic,
     String? language,
     SttConfig? stt,
     TtsConfig? tts,
@@ -57,6 +62,7 @@ class VoicePreferences {
       turnPatience: turnPatience ?? this.turnPatience,
       bargeIn: bargeIn ?? this.bargeIn,
       ambientSound: ambientSound ?? this.ambientSound,
+      bluetoothMic: bluetoothMic ?? this.bluetoothMic,
       language: language ?? this.language,
       stt: stt ?? this.stt,
       tts: tts ?? this.tts,
@@ -70,6 +76,7 @@ class VoicePreferences {
         'turnPatience': turnPatience.name,
         'bargeIn': bargeIn,
         'ambientSound': ambientSound,
+        'bluetoothMic': bluetoothMic,
         'language': language,
         'stt': stt.toJson(),
         'tts': tts.toJson(),
@@ -96,6 +103,7 @@ class VoicePreferences {
       turnPatience: patience,
       bargeIn: json['bargeIn'] as bool? ?? true,
       ambientSound: json['ambientSound'] as bool? ?? true,
+      bluetoothMic: json['bluetoothMic'] as bool? ?? false,
       language: json['language'] as String? ?? kAutoLanguage,
       stt: json['stt'] is Map<String, dynamic>
           ? SttConfig.fromJson(json['stt'] as Map<String, dynamic>)
@@ -213,6 +221,11 @@ class VoicePreferencesNotifier extends Notifier<VoicePreferences> {
 
   Future<void> setAmbientSound(bool value) async {
     state = state.copyWith(ambientSound: value);
+    await _save();
+  }
+
+  Future<void> setBluetoothMic(bool value) async {
+    state = state.copyWith(bluetoothMic: value);
     await _save();
   }
 

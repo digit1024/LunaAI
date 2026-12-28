@@ -3,10 +3,12 @@ package com.luna.mobile
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.AcousticEchoCanceler
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -70,6 +72,8 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "isHeadsetConnected" -> result.success(isHeadsetConnected())
                     "describe" -> result.success(describeRoute())
+                    "isCarConnected" -> result.success(isCarConnected())
+                    "enterBluetoothCall" -> enterBluetoothCall(result)
                     "enterCommunicationMode" -> result.success(enterCommunicationMode())
                     "exitCommunicationMode" -> {
                         exitCommunicationMode()
@@ -132,7 +136,7 @@ class MainActivity : FlutterActivity() {
         } else null
         val connected = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
         return "mode=${am.mode} call output=$call media outputs=${mediaOutputTypes()} " +
-            "connected=$connected echo canceller=${AcousticEchoCanceler.isAvailable()}"
+            "connected=$connected car=${isCarConnected()} echo canceller=${AcousticEchoCanceler.isAvailable()}"
     }
 
     /** Headphones of any kind: no echo to cancel, so no call mode is needed. */
@@ -172,13 +176,116 @@ class MainActivity : FlutterActivity() {
         return true
     }
 
+    /** Android Auto or a built-in car system, as reported by the system. */
+    private fun isCarConnected(): Boolean = try {
+        contentResolver.query(
+            Uri.parse("content://androidx.car.app.connection"),
+            arrayOf("CarConnectionState"), null, null, null,
+        )?.use { it.moveToFirst() && it.getInt(0) != 0 } ?: false
+    } catch (e: Exception) {
+        false
+    }
+
+    // Changes whenever call mode ends, so a pending Bluetooth connection knows
+    // that it is no longer wanted.
+    private var callAttempt = 0
+
+    /** Bluetooth device to talk through, or null when there is none. */
+    private fun bluetoothCallDevice(): AudioDeviceInfo? {
+        val wired = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+        )
+        if (mediaOutputTypes().any { it in wired }) return null
+        val am = audioManager
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val candidates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            am.availableCommunicationDevices
+        } else {
+            outputs.toList()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            candidates.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+                ?.let { return it }
+        }
+        val calls = candidates.filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+        // Headphones play media too; a watch usually only takes calls.
+        val media = outputs.filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+            .map { it.productName.toString() }
+        calls.firstOrNull { it.productName.toString() in media }?.let { return it }
+        // With Android Auto the car takes calls over Bluetooth, media does not.
+        if (!isCarConnected()) return null
+        return calls.firstOrNull { !it.productName.contains("watch", ignoreCase = true) }
+    }
+
+    /**
+     * Talks and listens through Bluetooth headphones or the car, like a call.
+     * Answers "connected", "none" (no such device) or "failed".
+     */
+    private fun enterBluetoothCall(result: MethodChannel.Result) {
+        val am = audioManager
+        val device = bluetoothCallDevice()
+        if (device == null) {
+            result.success("none")
+            return
+        }
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (!am.setCommunicationDevice(device)) {
+                exitCommunicationMode()
+                result.success("failed")
+                return
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            am.startBluetoothSco()
+            @Suppress("DEPRECATION")
+            am.isBluetoothScoOn = true
+        }
+        awaitBluetoothCall(device, ++callAttempt, 40, result)
+    }
+
+    /** The connection takes a moment; checks every 100 ms. */
+    private fun awaitBluetoothCall(
+        device: AudioDeviceInfo, attempt: Int, checksLeft: Int, result: MethodChannel.Result,
+    ) {
+        if (attempt != callAttempt) {
+            result.success("failed")
+        } else if (isBluetoothCallOn(device)) {
+            result.success("connected")
+        } else if (checksLeft == 0) {
+            exitCommunicationMode()
+            result.success("failed")
+        } else {
+            mainHandler.postDelayed(
+                { awaitBluetoothCall(device, attempt, checksLeft - 1, result) }, 100)
+        }
+    }
+
+    private fun isBluetoothCallOn(device: AudioDeviceInfo): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return audioManager.communicationDevice?.id == device.id
+        }
+        val state = registerReceiver(
+            null, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
+        return state?.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1) ==
+            AudioManager.SCO_AUDIO_STATE_CONNECTED
+    }
+
     private fun exitCommunicationMode() {
+        callAttempt++
         val am = audioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             am.clearCommunicationDevice()
         } else {
             @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = false
+            @Suppress("DEPRECATION")
+            if (am.isBluetoothScoOn) {
+                am.isBluetoothScoOn = false
+                am.stopBluetoothSco()
+            }
         }
         am.mode = AudioManager.MODE_NORMAL
     }

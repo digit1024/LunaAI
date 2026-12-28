@@ -204,4 +204,51 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('the hint offers talking only where it can interrupt',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: VoiceModeOverlay(
+        state: VoiceModeState.speaking,
+        inputMode: VoiceInputMode.handsFree,
+        bargeIn: true,
+        conversation: voice,
+        errorMessage: null,
+        onClose: () {},
+        onRetry: () {},
+        onOpenSettings: () {},
+      ),
+    ));
+    expect(find.textContaining('Just start talking'), findsOneWidget);
+    voice.voiceInterrupts.value = false;
+    await tester.pump(); // starts the cross-fade
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.textContaining('Just start talking'), findsNothing);
+    expect(find.text('Tap the orb to interrupt'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('where talking can\'t interrupt, the mic stays off during the reply',
+      () async {
+    await voice.start();
+    voice.voiceInterrupts.value = false;
+    await voice.setLocked(true);
+    await voice.finishListening();
+    await voice.setLocked(false);
+    state = state.copyWith(voiceModeState: VoiceModeState.thinking);
+    voice.onStreamingStarted();
+    voice.onMessages([
+      ChatMessage(
+        id: 'reply',
+        role: 'assistant',
+        content: 'Here is the answer.',
+        timestamp: DateTime(2026),
+        bubbleType: BubbleType.assistant,
+      ),
+    ]);
+    await settle();
+    expect(state.voiceModeState, VoiceModeState.speaking);
+    expect(mic.open, isFalse);
+  });
 }

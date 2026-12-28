@@ -81,5 +81,7 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
+        <!-- Tells whether Android Auto is connected. -->
+        <provider android:authorities="androidx.car.app.connection" />
     </queries>
 </manifest>

@@ -76,6 +76,9 @@ class VoiceConversation {
   /// Applies to the current voice session only.
   final ValueNotifier<bool> locked = ValueNotifier(false);
 
+  /// False where talking can't interrupt Luna, whatever the setting says.
+  final ValueNotifier<bool> voiceInterrupts = ValueNotifier(true);
+
   /// Seconds spent in the current listening turn.
   final ValueNotifier<int> elapsedSeconds = ValueNotifier(0);
 
@@ -109,6 +112,7 @@ class VoiceConversation {
   // Barge-in: listening while Luna speaks.
   final VoiceAudioRoute _route = VoiceAudioRoute.instance;
   bool _headset = false;
+  bool _bluetoothFailed = false;
   BargeInGate? _gate;
   bool _monitoring = false;
   bool _ducked = false;
@@ -144,7 +148,10 @@ class VoiceConversation {
     _pendingInterruption = null;
     locked.value = false;
     _echo = LearnedEcho();
+    _bluetoothFailed = false;
+    final session = _session;
     await _prepareRoute();
+    if (!_active || session != _session) return;
     if (_handsFree) {
       await beginListening();
     } else {
@@ -172,17 +179,45 @@ class VoiceConversation {
     await _route.exitCall();
   }
 
-  /// Picks the audio route for the next exchange. On the loudspeaker with
-  /// barge-in on, call audio lets the echo canceller remove Luna's voice;
-  /// with headphones, normal media audio keeps full quality.
+  /// Picks the audio route for the next exchange, see [VoiceRoute].
   Future<void> _prepareRoute() async {
     final prefs = readPrefs();
-    _headset = await _route.isHeadsetConnected();
-    if (_handsFree && prefs.bargeIn && !locked.value && !_headset) {
-      await _route.enterCall();
-    } else {
-      await _route.exitCall();
+    final session = _session;
+    final car = await _route.isCarConnected();
+    var bluetooth = false;
+    if (prefs.bluetoothMic && !_bluetoothFailed) {
+      final result = await _route.enterBluetoothCall();
+      if (session != _session) {
+        // Voice mode was closed meanwhile; a new session sets its own route.
+        if (!_active) await _route.exitCall();
+        return;
+      }
+      bluetooth = result == BluetoothCallResult.connected;
+      // Don't make the user wait for it again before every answer.
+      _bluetoothFailed = result == BluetoothCallResult.failed;
     }
+    if (!bluetooth) {
+      _headset = await _route.isHeadsetConnected();
+      final route = routeWithoutBluetoothCall(
+        interruptByVoice: _handsFree && prefs.bargeIn && !locked.value,
+        headset: _headset,
+        car: car,
+      );
+      if (route == VoiceRoute.speakerCall) {
+        await _route.enterCall();
+      } else {
+        await _route.exitCall();
+      }
+    } else {
+      // It may be the car: be as careful as on a loudspeaker.
+      _headset = false;
+    }
+    // Voice mode was closed while the route was being set up.
+    if (!_active) {
+      await _route.exitCall();
+      return;
+    }
+    voiceInterrupts.value = canInterruptByVoice(_route.route, car: car);
     await _route.logState();
   }
 
@@ -198,6 +233,7 @@ class VoiceConversation {
     holding.dispose();
     hearingSpeech.dispose();
     locked.dispose();
+    voiceInterrupts.dispose();
     elapsedSeconds.dispose();
   }
 
@@ -322,7 +358,7 @@ class VoiceConversation {
   /// whatever echo is left after cancellation.
   Future<void> _startMonitoring() async {
     if (!_active || !_handsFree || !readPrefs().bargeIn) return;
-    if (locked.value) return;
+    if (locked.value || !voiceInterrupts.value) return;
     if (_monitoring || _listening || _starting || _committing) return;
     final remoteTts = tts() is DuckableTts;
     final config = _headset
