@@ -119,8 +119,7 @@ with different permissions.
   (Ctrl+N new chat, Ctrl+Enter send).
   See [luna_thin_ui/README.md](luna_thin_ui/README.md).
 - **Android** — Flutter: 12 colour themes, voice mode, scheduled tasks, plugin
-  management, a notification when a reply lands while you're away, and a
-  foreground service that keeps the socket alive.
+  management, and a notification when a reply lands while you're away.
   See [mobile_app/README.md](mobile_app/README.md).
 
 ## Getting started

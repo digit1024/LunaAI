@@ -11,6 +11,15 @@
 - Android: release builds start without a server address and key, and hide the
   key while you type it
 - Android: voice mode says who receives your recordings and asks for consent
+- Android: nothing runs in the background all the time any more. The foreground
+  service is on only while Luna answers or voice mode is on, and has a Stop button;
+  voice mode now works with the screen off. Back in the app, it reconnects and
+  reloads the open chat
+- Android: asks for permission to show notifications with the first message
+- Android: the server API key is stored encrypted; a saved one is moved over
+- Android: Retry in voice mode works after a setup error, and leaving the chat
+  screen always turns the microphone off
+- Android: the phone app is called "Luna AI", as on Google Play
 - Android: adaptive launcher icon, and a proper notification icon
 - `luna-quick-setup` detects a running local Ollama and offers its installed
   tool-capable models, checking that the context size is large enough for Luna

@@ -69,6 +69,8 @@
         <h2>Microphone and speech</h2>
         <p>The app records sound only in voice mode and in the 3-second microphone test in Settings. In hands-free voice
             mode the microphone can also be on while Luna speaks, so that you can interrupt her.</p>
+        <p>Voice mode goes on when you turn the screen off or open another app, until you leave it. All that time, if you
+            allow notifications, one says that voice mode is on; its Stop button turns the microphone off.</p>
         <p>To turn speech into text, the app sends the recordings from your phone directly to the speech service
             selected in Settings, with the API key you entered for it. Your vocabulary list goes along if the service
             supports it. The recordings are not sent to your Luna server; the resulting text is, as your message. Before
@@ -103,14 +105,15 @@
 
         <h2>Notifications</h2>
         <p>The app creates notifications on the phone itself, without a push service. They can show the text of a reply,
-            including on the lock screen if your phone allows that. While connected, the app shows a permanent
-            notification because it keeps the connection to your server open in the background.</p>
+            including on the lock screen if your phone allows that. While Luna is answering, or voice mode is on, a
+            notification shows that the app keeps working in the background. The app asks before showing notifications
+            and works without them.</p>
 
         <h2>What is stored on the phone</h2>
         <ul>
-            <li>the server address and its API key, in the app&rsquo;s private storage, which other apps can&rsquo;t read</li>
-            <li>the API keys of speech services, encrypted</li>
-            <li>your settings, vocabulary list and the speech services you agreed to</li>
+            <li>the API keys of your server and of speech services, encrypted</li>
+            <li>the server address, your settings, vocabulary list and the speech services you agreed to, in the app&rsquo;s private storage, which other apps
+                can&rsquo;t read</li>
         </ul>
         <p>Conversations are loaded from your server and not saved on the phone. The app is excluded from Android
             backups.</p>

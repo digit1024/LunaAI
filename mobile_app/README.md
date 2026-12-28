@@ -97,7 +97,11 @@ For a release build on a connected device, use the repo-root script:
 
 For Google Play, `scripts/build_play.sh` in the repo root builds the signed phone
 bundle; run it with `--help`. It needs `android/key.properties`, see
-`android/key.properties.example`. Store texts and graphics are in `store/`.
+`android/key.properties.example`. **Upload only bundles made by this script**, and
+only ones without `--unsigned-check`. The watch app is built from the same Gradle
+module into the same `build/` folder, and is marked as a watch app: a phone bundle
+with that mark could be installed on watches only. The script builds from
+`lib/main.dart` again and fails if the mark or an unwanted permission is there. Store texts and graphics are in `store/`.
 
 The Android application id is `io.github.digit1024.luna`. Earlier builds used
 `com.luna.mobile`: Android treats them as a different app, so uninstall the old one
@@ -111,10 +115,24 @@ flutter test
 
 ## Background behaviour
 
-A foreground service keeps the WebSocket alive while the app is backgrounded
-or the screen is off, and a local notification fires when a reply finishes
-while you're away. Voice mode holds a wakelock so a conversation doesn't die
-mid-sentence when the screen times out.
+An Android foreground service (`lib/services/foreground_guard.dart`) runs only
+while there is work for it:
+
+- **Luna is answering** (type `dataSync`): from sending a message until the reply
+  is complete, fails or is cancelled. A local notification then says it is ready.
+- **Voice mode is on** (type `microphone`): lets the conversation go on with the
+  screen off or another app open. It also covers replies given in voice mode.
+
+Its notification has a **Stop** button that cancels the reply and ends voice
+mode. The service starts only while the app is visible; if Android refuses or
+ends it, the app works on without it as long as it stays visible.
+
+Otherwise nothing runs in the background, and Android closes the connection
+sooner or later. Back in the app, it reconnects and reloads the open chat, so a
+reply that was finished meanwhile is there. Losing the connection ends voice mode.
+
+The app asks for permission to show notifications (Android 13+) once, with the
+first message or voice mode, and works without it.
 
 ## The watch app
 
