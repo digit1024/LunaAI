@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -861,92 +862,61 @@ Widget _buildMarkdownImage(
 ) {
   final src = uri.toString();
   if (src.startsWith('luna-static:')) {
+    if (staticToken.isEmpty) return _staticImagePlaceholder(context);
     final rest = src.substring('luna-static:'.length);
-    return _LunaStaticImage(
-      config: config,
-      staticToken: staticToken,
-      rest: rest,
-      alt: alt,
+    return _NetworkImage(
+      urls: [
+        for (final base in config.httpBaseUris())
+          base.resolve('/api/static/$staticToken/$rest').toString(),
+      ],
+      label: alt,
     );
   }
 
-  if (src.startsWith('http://') ||
-      src.startsWith('https://') ||
-      src.startsWith('data:')) {
-    return Image.network(
-      src,
-      semanticLabel: alt,
-      errorBuilder: (context, error, stackTrace) {
-        debugPrint('🖼️ Markdown image load failed ($src): $error');
-        return _staticImagePlaceholder(context);
-      },
-    );
+  if (config.allowsUri(uri) || src.startsWith('data:')) {
+    return _NetworkImage(urls: [src], label: alt);
   }
 
   return _staticImagePlaceholder(context);
 }
 
-/// Loads a `luna-static:` marker via `/api/static/{token}/...`, trying HTTPS
-/// first on remote hosts (same strategy as [FileClient] and the WS client).
-class _LunaStaticImage extends StatefulWidget {
-  const _LunaStaticImage({
-    required this.config,
-    required this.staticToken,
-    required this.rest,
-    this.alt,
+/// Shows the first of [urls] that loads.
+class _NetworkImage extends ConsumerStatefulWidget {
+  const _NetworkImage({
+    required this.urls,
+    this.headers,
+    this.label,
+    this.fit,
   });
 
-  final ServerConfig config;
-  final String staticToken;
-  final String rest;
-  final String? alt;
+  /// Addresses of the same image, see [ServerConfig.httpBaseUris].
+  final List<String> urls;
+  final Map<String, String>? headers;
+  final String? label;
+  final BoxFit? fit;
 
   @override
-  State<_LunaStaticImage> createState() => _LunaStaticImageState();
+  ConsumerState<_NetworkImage> createState() => _NetworkImageState();
 }
 
-class _LunaStaticImageState extends State<_LunaStaticImage> {
+class _NetworkImageState extends ConsumerState<_NetworkImage> {
   int _urlIndex = 0;
   bool _tryingNext = false;
-  late List<String> _urls;
 
   @override
-  void initState() {
-    super.initState();
-    _urls = _buildUrls();
-  }
-
-  @override
-  void didUpdateWidget(covariant _LunaStaticImage oldWidget) {
+  void didUpdateWidget(covariant _NetworkImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.staticToken != widget.staticToken ||
-        oldWidget.rest != widget.rest ||
-        oldWidget.config != widget.config) {
+    if (!listEquals(oldWidget.urls, widget.urls)) {
       _urlIndex = 0;
       _tryingNext = false;
-      _urls = _buildUrls();
     }
   }
 
-  List<String> _buildUrls() {
-    return widget.config
-        .httpRestBaseUris()
-        .map(
-          (base) => base
-              .resolve('/api/static/${widget.staticToken}/${widget.rest}')
-              .toString(),
-        )
-        .toList();
-  }
-
-  void _scheduleNextUrl(Object error) {
-    if (_tryingNext || _urlIndex + 1 >= _urls.length || !mounted) {
-      return;
-    }
+  void _scheduleNextUrl() {
+    if (_tryingNext) return;
     _tryingNext = true;
-    debugPrint('🖼️ Static image load failed (${_urls[_urlIndex]}): $error');
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !_tryingNext) return;
       setState(() {
         _urlIndex++;
         _tryingNext = false;
@@ -956,33 +926,35 @@ class _LunaStaticImageState extends State<_LunaStaticImage> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.staticToken.isEmpty) {
-      return _staticImagePlaceholder(context);
-    }
-
-    final url = _urls[_urlIndex];
-    return Image.network(
-      url,
-      key: ValueKey(url),
-      semanticLabel: widget.alt,
+    final provider =
+        NetworkImage(widget.urls[_urlIndex], headers: widget.headers);
+    return Image(
+      image: provider,
+      key: ValueKey(widget.urls[_urlIndex]),
+      semanticLabel: widget.label,
+      fit: widget.fit,
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : _imageSpinner(),
       errorBuilder: (context, error, stackTrace) {
-        if (_urlIndex + 1 < _urls.length) {
-          _scheduleNextUrl(error);
-          return const SizedBox(
-            width: 24,
-            height: 24,
-            child: Padding(
-              padding: EdgeInsets.all(4),
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          );
+        debugPrint('🖼️ Image load failed: $error');
+        if (_urlIndex + 1 < widget.urls.length) {
+          _scheduleNextUrl();
+          return _imageSpinner();
         }
-        debugPrint('🖼️ Static image load failed (${_urls[_urlIndex]}): $error');
         return _staticImagePlaceholder(context);
       },
     );
   }
 }
+
+Widget _imageSpinner() => const SizedBox(
+      width: 24,
+      height: 24,
+      child: Padding(
+        padding: EdgeInsets.all(4),
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+    );
 
 Widget _staticImagePlaceholder(BuildContext context) {
   return Icon(
@@ -1088,7 +1060,7 @@ Map<String, String> _attachmentHeaders(ServerConfig config) => {
 /// Build the authenticated URL for a stored attachment, trying the configured
 /// REST bases in order.
 List<String> _attachmentUrls(ServerConfig config, String uid) => config
-    .httpRestBaseUris()
+    .httpBaseUris()
     .map((base) => base.resolve('/api/attachment/$uid').toString())
     .toList();
 
@@ -1098,12 +1070,6 @@ void _showAttachmentImage(
   AttachmentView attachment,
 ) {
   final urls = _attachmentUrls(config, attachment.uid);
-  if (urls.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('No server URL configured')),
-    );
-    return;
-  }
   final headers = _attachmentHeaders(config);
 
   showDialog<void>(
@@ -1123,35 +1089,10 @@ void _showAttachmentImage(
           Flexible(
             child: InteractiveViewer(
               maxScale: 5,
-              child: Image.network(
-                urls.first,
+              child: _NetworkImage(
+                urls: urls,
                 headers: headers,
                 fit: BoxFit.contain,
-                loadingBuilder: (context, child, progress) {
-                  if (progress == null) return child;
-                  return const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: CircularProgressIndicator(),
-                  );
-                },
-                errorBuilder: (context, error, stackTrace) {
-                  debugPrint('Attachment image load failed (${urls.first}): $error');
-                  return Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.broken_image_outlined, size: 48),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Could not load image\n${urls.first}',
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  );
-                },
               ),
             ),
           ),

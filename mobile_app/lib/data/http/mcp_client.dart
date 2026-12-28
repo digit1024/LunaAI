@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/server_config.dart';
 import 'mcp_dto.dart';
+import 'server_transport.dart';
 
 /// MCP management endpoints (`/api/mcp-servers/...`).
 ///
@@ -45,9 +45,8 @@ abstract class McpApi {
 
 /// HTTP implementation, authenticated with the api_key like [FileClient].
 ///
-/// Tries HTTPS first, then plain HTTP for local servers, but only when the
-/// HTTPS request got no response at all; any response over HTTPS (error
-/// status or unparsable body included) is final.
+/// Uses the addresses allowed by [ServerConfig.httpBaseUris]. Any response
+/// (error status or unparsable body included) is final.
 class McpClient implements McpApi {
   McpClient(this.config, {http.Client? httpClient})
       : _http = httpClient ?? http.Client();
@@ -76,23 +75,12 @@ class McpClient implements McpApi {
     String path,
     Map<String, dynamic>? body,
   ) async {
-    http.Response response;
     try {
-      response =
-          await _request(method, config.httpBaseUriSecure().resolve(path), body);
-    } catch (e) {
-      // The HTTPS request never reached the server (connection, TLS or
-      // socket error): try plain HTTP for local servers.
-      debugPrint('HTTPS $method $path failed ($e), trying HTTP...');
-      try {
-        response = await _request(
-            method, config.httpBaseUriInsecure().resolve(path), body);
-      } catch (e2) {
-        throw McpApiException('transport', e2.toString());
-      }
+      return await requestFirst(config, config.httpBaseUris(),
+          (base) => _request(method, base.resolve(path), body));
+    } on ServerUnreachableException catch (e) {
+      throw McpApiException('transport', e.message);
     }
-    // Any response that arrived is final, whatever its status or body.
-    return response;
   }
 
   /// Sends one request; throws only when no response was received.

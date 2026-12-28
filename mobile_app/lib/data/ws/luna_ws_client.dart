@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
 
 import '../../core/config/server_config.dart';
+import '../http/server_transport.dart';
 import 'ws_dto.dart';
 
 typedef EventHandler = void Function(ServerEvent event);
@@ -49,7 +50,8 @@ class LunaWsClient {
   }
 
   /// Connect to the server with the given config.
-  /// Throws [Exception] if connection fails - caller should handle retries.
+  /// Throws [ServerUnreachableException] if connection fails - caller should
+  /// handle retries.
   Future<void> connect(ServerConfig config) async {
     _config = config;
     await _disposeChannel();
@@ -68,55 +70,23 @@ class LunaWsClient {
       'authorization': 'Bearer ${config.apiKey}',
     };
 
-    // Try secure connection (wss://) first, then fallback to insecure (ws://)
-    final secureUri = config.websocketUriSecure();
-    final insecureUri = config.websocketUriInsecure();
-    
-    Exception? lastError;
-    
-    // Try wss:// first
-    try {
-      debugPrint('🔌 Attempting secure connection (wss://) to $secureUri');
-      final channel = IOWebSocketChannel.connect(secureUri, headers: headers);
+    await requestFirst(config, config.websocketUris(), (uri) async {
+      debugPrint('🔌 Connecting to $uri');
+      final channel = IOWebSocketChannel.connect(uri, headers: headers);
       _channel = channel;
-
-      // Wait for connection with timeout
-      await channel.ready.timeout(
-        _connectionTimeout,
-        onTimeout: () => throw TimeoutException('Secure connection timed out', _connectionTimeout),
-      );
-      debugPrint('✅ WebSocket connected via wss://');
-      
+      try {
+        await channel.ready.timeout(
+          _connectionTimeout,
+          onTimeout: () => throw TimeoutException(
+              'Connection timed out', _connectionTimeout),
+        );
+      } catch (_) {
+        _channel = null;
+        rethrow;
+      }
+      debugPrint('✅ WebSocket connected via ${uri.scheme}://');
       _setupChannelSubscription(channel);
-      return; // Success, exit early
-    } catch (e) {
-      debugPrint('⚠️ Secure connection (wss://) failed: $e');
-      lastError = e is Exception ? e : Exception(e.toString());
-      // Clean up failed secure connection attempt
-      _channel = null;
-    }
-
-    // Fallback to insecure connection (ws://)
-    try {
-      debugPrint('🔌 Falling back to insecure connection (ws://) to $insecureUri');
-      final channel = IOWebSocketChannel.connect(insecureUri, headers: headers);
-      _channel = channel;
-
-      // Wait for connection with timeout
-      await channel.ready.timeout(
-        _connectionTimeout,
-        onTimeout: () => throw TimeoutException('Insecure connection timed out', _connectionTimeout),
-      );
-      debugPrint('✅ WebSocket connected via ws:// (fallback)');
-      
-      _setupChannelSubscription(channel);
-      return; // Success
-    } catch (e) {
-      debugPrint('❌ Both secure and insecure connections failed');
-      _channel = null;
-      // Throw the last error (or combine both)
-      throw lastError ?? (e is Exception ? e : Exception(e.toString()));
-    }
+    });
   }
 
   void _setupChannelSubscription(IOWebSocketChannel channel) {

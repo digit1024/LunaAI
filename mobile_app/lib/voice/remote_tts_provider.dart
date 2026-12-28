@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/config/server_config.dart';
 import '../services/tts_provider.dart';
 import '../tts/tts_audio_sink.dart';
 import '../tts/tts_playback_pipeline.dart';
@@ -100,6 +101,14 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
 
     if (endpoint.isEmpty || model.isEmpty) {
       debugPrint('TTS: endpoint/model is not configured');
+      _callComplete();
+      stream._finish();
+      return;
+    }
+    final endpointUri = Uri.tryParse(endpoint);
+    if (endpointUri == null ||
+        !_ref.read(serverConfigProvider).allowsUri(endpointUri)) {
+      debugPrint('TTS: unencrypted endpoint is not allowed');
       _callComplete();
       stream._finish();
       return;
@@ -553,8 +562,11 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
 
     final url = audio['url'];
     if (url is String && url.isNotEmpty) {
+      // DashScope hands out http:// links; the storage serves https too.
+      final audioUri = Uri.parse(url);
+      final secure = Uri.parse(endpoint).isScheme('https');
       final download = await client
-          .get(Uri.parse(url))
+          .get(secure ? audioUri.replace(scheme: 'https') : audioUri)
           .timeout(kTtsRequestTimeout);
       if (download.statusCode != 200) {
         throw TtsSynthesisFailure(

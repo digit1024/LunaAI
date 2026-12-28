@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:flutter/foundation.dart';
 
 import '../../core/config/server_config.dart';
 import 'mcp_dto.dart';
+import 'server_transport.dart';
 
 /// Max file size accepted client-side before upload (50 MB).
 const int kMaxFileSizeBytes = 50 * 1024 * 1024;
@@ -105,15 +105,6 @@ class FileClient {
 
   FileClient(this.config);
 
-  /// Whether [e] is an HTTP-level failure we should not mask with an HTTP fallback.
-  static bool _isHttpLevelFailure(Object e) {
-    final s = e.toString();
-    return s.contains('File upload failed:') ||
-        s.contains('File removal failed:') ||
-        s.contains('MCP servers request failed:') ||
-        s.contains('Invalid response:');
-  }
-
   Future<UploadResult> _multipartUpload(
     Uri apiBase,
     File file,
@@ -181,55 +172,19 @@ class FileClient {
   /// Upload a file; returns uid, original_name, stored_path for the upload-notification message.
   /// [conversationId] optional; uploads go under uploads/{conversationId}/{uid}.{ext}.
   ///
-  /// Tries HTTPS first (same host/port as WSS), then HTTP for local servers — avoids sending
-  /// plain HTTP to TLS-only fronts (e.g. Cloudflare).
+  /// Uses the addresses allowed by [ServerConfig.httpBaseUris].
   Future<UploadResult> uploadFile(
     File file, {
     String? conversationId,
-  }) async {
-    try {
-      return await _multipartUpload(
-        config.httpBaseUriSecure(),
-        file,
-        conversationId,
-      );
-    } catch (e) {
-      if (_isHttpLevelFailure(e)) {
-        debugPrint('Error uploading file: $e');
-        rethrow;
-      }
-      debugPrint('HTTPS upload failed ($e), trying HTTP...');
-      try {
-        return await _multipartUpload(
-          config.httpBaseUriInsecure(),
-          file,
-          conversationId,
-        );
-      } catch (e2) {
-        debugPrint('Error uploading file: $e2');
-        rethrow;
-      }
-    }
-  }
+  }) =>
+      _send((base) => _multipartUpload(base, file, conversationId));
+
+  Future<T> _send<T>(Future<T> Function(Uri apiBase) request) =>
+      requestFirst(config, config.httpBaseUris(), request);
 
   /// Remove an uploaded file by uid
-  Future<void> removeFile(String uid) async {
-    try {
-      await _deleteUpload(config.httpBaseUriSecure(), uid);
-    } catch (e) {
-      if (_isHttpLevelFailure(e)) {
-        debugPrint('Error removing file: $e');
-        rethrow;
-      }
-      debugPrint('HTTPS delete failed ($e), trying HTTP...');
-      try {
-        await _deleteUpload(config.httpBaseUriInsecure(), uid);
-      } catch (e2) {
-        debugPrint('Error removing file: $e2');
-        rethrow;
-      }
-    }
-  }
+  Future<void> removeFile(String uid) =>
+      _send((base) => _deleteUpload(base, uid));
 
   Future<MCPServersResponse> _fetchMcpServers(Uri apiBase) async {
     final uri = apiBase.resolve('/api/mcp-servers');
@@ -251,22 +206,6 @@ class FileClient {
   }
 
   /// List MCP servers and their tool names.
-  Future<MCPServersResponse> listMcpServers() async {
-    try {
-      return await _fetchMcpServers(config.httpBaseUriSecure());
-    } catch (e) {
-      if (_isHttpLevelFailure(e)) {
-        debugPrint('Error loading MCP servers: $e');
-        rethrow;
-      }
-      debugPrint('HTTPS MCP servers request failed ($e), trying HTTP...');
-      try {
-        return await _fetchMcpServers(config.httpBaseUriInsecure());
-      } catch (e2) {
-        debugPrint('Error loading MCP servers: $e2');
-        rethrow;
-      }
-    }
-  }
+  Future<MCPServersResponse> listMcpServers() => _send(_fetchMcpServers);
 }
 

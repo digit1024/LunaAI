@@ -11,6 +11,7 @@ import '../data/http/file_client.dart'
     show FileAttachment, FileClient, mimeTypeFromExtension;
 import '../data/http/mcp_client.dart';
 import '../data/http/mcp_dto.dart';
+import '../data/http/server_transport.dart';
 import '../data/ws/luna_ws_client.dart';
 import '../data/ws/ws_dto.dart';
 import '../services/foreground_guard.dart';
@@ -145,6 +146,19 @@ class AppController extends Notifier<AppState> {
   Future<void> connect({bool silent = false}) async {
     if (_connecting) return; // Prevent concurrent connect calls
     _connecting = true;
+    await ref.read(serverConfigProvider.notifier).ensureLoaded();
+
+    // First run: ask for the server instead of trying to reach one.
+    if (ref.read(serverConfigProvider).problem != null) {
+      _connecting = false;
+      state = state.copyWith(
+        pane: ActivePane.setup,
+        connection: ConnectionStatus.error,
+        error: null,
+        connectionAttempt: 0,
+      );
+      return;
+    }
 
     // Cancel any existing subscription to prevent duplicates
     await _subscription?.cancel();
@@ -154,6 +168,7 @@ class AppController extends Notifier<AppState> {
     final currentPane = state.pane; // Preserve current pane for silent mode
     final wasInChat = state.pane == ActivePane.chat;
     final activeConversationId = state.activeConversation?.id; // Preserve active conversation
+    Object? lastError;
 
     for (int attempt = 1; attempt <= _maxConnectionAttempts; attempt++) {
       // Only change pane to connecting if not in silent mode and not already on a meaningful screen
@@ -194,6 +209,7 @@ class AppController extends Notifier<AppState> {
         return; // Success!
       } catch (e) {
         debugPrint('Connection attempt $attempt failed: $e');
+        lastError = e;
 
         if (attempt < _maxConnectionAttempts) {
           // Wait before retry
@@ -210,8 +226,10 @@ class AppController extends Notifier<AppState> {
       state = state.copyWith(
         pane: ActivePane.setup,
         connection: ConnectionStatus.error,
-        error: 'Could not connect after $_maxConnectionAttempts attempts.\n'
-            'Please check server settings and try again.',
+        error: lastError is ServerUnreachableException
+            ? lastError.message
+            : 'Could not connect after $_maxConnectionAttempts attempts.\n'
+                'Please check server settings and try again.',
         connectionAttempt: 0,
       );
     } else {

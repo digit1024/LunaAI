@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/server_config.dart';
+import 'server_transport.dart';
 
 enum RepeatKind { once, hourly, daily, weekly, monthly, cron }
 
@@ -219,26 +220,18 @@ class ScheduledTasksClient {
   Future<void> _action(String id, String action) =>
       _send('POST', '$_root/${Uri.encodeComponent(id)}/$action');
 
-  /// HTTPS first, then plain HTTP for local servers, but only when the HTTPS
-  /// request got no response at all.
+  /// Uses the addresses allowed by [ServerConfig.httpBaseUris].
   Future<Map<String, dynamic>> _send(
     String method,
     String path, [
     Map<String, dynamic>? body,
   ]) async {
-    http.Response response;
+    final http.Response response;
     try {
-      response =
-          await _request(method, config.httpBaseUriSecure().resolve(path), body);
-    } catch (e) {
-      debugPrint('HTTPS $method $path failed ($e), trying HTTP...');
-      try {
-        response = await _request(
-            method, config.httpBaseUriInsecure().resolve(path), body);
-      } catch (e2) {
-        debugPrint('HTTP $method $path failed: $e2');
-        throw TaskApiException("Can't reach the Luna server");
-      }
+      response = await requestFirst(config, config.httpBaseUris(),
+          (base) => _request(method, base.resolve(path), body));
+    } on ServerUnreachableException catch (e) {
+      throw TaskApiException(e.message);
     }
 
     Object? json;

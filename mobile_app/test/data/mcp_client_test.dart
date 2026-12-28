@@ -14,12 +14,18 @@ const config = ServerConfig(
   profile: 'default',
 );
 
+/// The user turned on "Allow unencrypted connection".
+final plainTextConfig = config.copyWith(allowUnencrypted: true);
+
 const entryJson =
     '{"name":"notion","status":"connected","tool_count":1,"tools":["a"]}';
 
 /// Records the schemes requested; [https] answers HTTPS requests (null =
 /// connection error), HTTP requests always get a valid entry.
-(McpClient, List<String>) clientWith(http.Response? Function() https) {
+(McpClient, List<String>) clientWith(
+  http.Response? Function() https, {
+  ServerConfig server = config,
+}) {
   final schemes = <String>[];
   final mock = MockClient((request) async {
     schemes.add(request.url.scheme);
@@ -33,15 +39,26 @@ const entryJson =
     }
     return http.Response(entryJson, 200);
   });
-  return (McpClient(config, httpClient: mock), schemes);
+  return (McpClient(server, httpClient: mock), schemes);
 }
 
 void main() {
-  test('connection error over HTTPS falls back to HTTP', () async {
-    final (client, schemes) = clientWith(() => null);
+  test('connection error over HTTPS falls back to HTTP when allowed', () async {
+    final (client, schemes) =
+        clientWith(() => null, server: plainTextConfig);
     final info = await client.restart('notion');
     expect(info.status, MCPServerStatusEnum.connected);
     expect(schemes, ['https', 'http']);
+  });
+
+  test('connection error over HTTPS never falls back by default', () async {
+    final (client, schemes) = clientWith(() => null);
+    await expectLater(
+      client.restart('notion'),
+      throwsA(
+          isA<McpApiException>().having((e) => e.code, 'code', 'transport')),
+    );
+    expect(schemes, ['https']);
   });
 
   test('API error over HTTPS is final', () async {

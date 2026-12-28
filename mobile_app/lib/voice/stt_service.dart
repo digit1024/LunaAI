@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/config/server_config.dart';
+import '../data/http/server_transport.dart';
 import '../voice/audio_chunker.dart';
 import '../voice/language_detector.dart';
 import '../voice/voice_catalog.dart';
@@ -57,6 +59,15 @@ class SttService {
         : preset.model;
     if (endpoint.isEmpty || model.isEmpty) {
       throw SttException('STT endpoint or model is not configured');
+    }
+
+    final endpointUri = Uri.tryParse(endpoint);
+    if (endpointUri == null ||
+        !_ref.read(serverConfigProvider).allowsUri(endpointUri)) {
+      throw SttException(
+        'The speech provider address must start with https://, or turn on '
+        '"$kAllowUnencryptedLabel" in Settings > Connection.',
+      );
     }
 
     String? apiKey;
