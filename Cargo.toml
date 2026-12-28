@@ -106,7 +106,7 @@ similar = "2.7"
 libc = "0.2"
 
 # Embedded skills tool: SKILL.md discovery and front matter
-walkdir = "2"
+walkdir = "3"
 yaml-rust2 = "0.11"
 
 # Agentic loop library (MCP support)
