@@ -1,5 +1,14 @@
-<!-- Release builds for the phone. The `wear` plugin marks every app that uses it
-     as a watch app, and Google Play would then offer this one to watches only. -->
+<!-- Release builds for the phone.
+
+     The `wear` plugin marks every app that uses it
+     as a watch app, and Google Play would then offer this one to watches only.
+
+     The removed permissions come from plugins and are not used:
+     - flutter_sound: BLUETOOTH, and a misspelled CAPTURE_AUDIO_OUTPUT. Talking
+       through a Bluetooth microphone needs only MODIFY_AUDIO_SETTINGS.
+     - flutter_foreground_task: starting its service after a reboot.
+
+     scripts/build_play.sh checks that all of this is gone. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -7,7 +16,22 @@
         android:name="android.hardware.type.watch"
         tools:node="remove" />
 
-    <application>
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        tools:node="remove" />
+    <uses-permission
+        android:name="Manifest.permission.CAPTURE_AUDIO_OUTPUT"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.RECEIVE_BOOT_COMPLETED"
+        tools:node="remove" />
+
+    <application
+        android:label="@string/phone_app_name"
+        tools:replace="android:label">
+        <receiver
+            android:name="com.pravera.flutter_foreground_task.service.RebootReceiver"
+            tools:node="remove" />
         <meta-data
             android:name="com.google.android.wearable.standalone"
             tools:node="remove" />

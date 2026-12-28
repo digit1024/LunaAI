@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">Luna Mobile</string>
+    <!-- Release builds for the phone; the same as on Google Play. -->
+    <string name="phone_app_name">Luna AI</string>
 </resources>
 

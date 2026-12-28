@@ -13,7 +13,9 @@ Usage: PRIVACY_URL=https://... [REPORT_URL=https://...] $0 [--unsigned-check]
                      with the debug key or not at all: it can't be published.
 
 The upload key comes from mobile_app/android/key.properties, see
-key.properties.example. Raise the build number in pubspec.yaml for every upload.
+key.properties.example. Don't upload a bundle made in any other way, such as
+"flutter build appbundle": this script also sets the options for Google Play and
+checks the manifest. Raise the build number in pubspec.yaml for every upload.
 USAGE
 }
 
@@ -69,7 +71,12 @@ rm -f "$built"
 manifest="$(unzip -p "$built" base/manifest/AndroidManifest.xml | tr -d '\0')"
 [[ "$manifest" == *"$app_id"* ]] || fail "The application id is not $app_id."
 [[ "$manifest" != *android.hardware.type.watch* ]] \
-    || fail "The bundle is marked as a watch app."
+    || fail "The bundle is marked as a watch app: phones could not install it."
+for unwanted in Manifest.permission.CAPTURE_AUDIO_OUTPUT \
+    android.permission.RECEIVE_BOOT_COMPLETED android.permission.BLUETOOTH; do
+    [[ "$manifest" != *"$unwanted"* ]] \
+        || fail "The bundle asks for $unwanted, see src/phone/AndroidManifest.xml."
+done
 
 if $check_only; then
     result="$(dirname "$built")/luna-CHECK-ONLY-do-not-upload.aab"
