@@ -93,7 +93,8 @@ class AppController extends Notifier<AppState> {
     // Setup disposal
     ref.onDispose(() {
       unawaited(_subscription?.cancel());
-      unawaited(_guard.stopConnectionGuard());
+      _guard.onStopRequested = null;
+      unawaited(_guard.update(reply: false, voice: false, visible: true));
       unawaited(_wsClient.dispose());
       _mcpHttp.close();
     });
@@ -107,7 +108,17 @@ class AppController extends Notifier<AppState> {
 
   StreamSubscription<ServerEvent>? _subscription;
   bool _initialized = false;
-  bool _waitingForResponse = false;
+
+  /// A reply this app asked for is being produced.
+  bool _replyActive = false;
+
+  /// Its conversation; null while the server is still creating it. Kept after
+  /// a lost connection, because the server goes on answering.
+  String? _replyConversationId;
+
+  /// Voice mode passed its checks and may use the microphone.
+  bool _voiceSession = false;
+  bool _checkingConnection = false;
   bool _connecting = false;
   bool _isUploading = false;
   
@@ -119,17 +130,23 @@ class AppController extends Notifier<AppState> {
   /// Will be populated into the input field after conversation reloads
   String? _pendingRetryInput;
   
+  /// Stops the voice session itself. Called directly, because a chat screen
+  /// covered by another screen gets no state updates.
+  VoidCallback? onVoiceModeStopped;
+
   /// Callback to populate input field after retry truncation
   void Function(String)? onRetryInputReady;
 
   static const int _maxConnectionAttempts = 3;
   static const Duration _connectionRetryDelay = Duration(seconds: 2);
+  static const Duration _aliveCheckTimeout = Duration(seconds: 4);
   static const int _memoriesListLimit = 100;
 
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
     await notifications.init();
+    guard.onStopRequested = _stopEverything;
     await guard.init();
     // Wait for saved config to load before auto-connecting
     await ref.read(serverConfigProvider.notifier).ensureLoaded();
@@ -154,11 +171,15 @@ class AppController extends Notifier<AppState> {
       state = state.copyWith(
         pane: ActivePane.setup,
         connection: ConnectionStatus.error,
-        error: null,
+        error: ref.read(serverConfigProvider.notifier).apiKeyLost
+            ? 'The saved API key could not be read. Please enter it again.'
+            : null,
         connectionAttempt: 0,
       );
       return;
     }
+
+    _onConnectionLost(); // the old one is given up
 
     // Cancel any existing subscription to prevent duplicates
     await _subscription?.cancel();
@@ -243,6 +264,59 @@ class AppController extends Notifier<AppState> {
   }
 
 
+  /// Tells the foreground service what is going on.
+  void _syncGuard() => unawaited(guard.update(
+        reply: _replyActive,
+        voice: _voiceSession && state.voiceModeState != VoiceModeState.error,
+        visible: !state.backgrounded,
+      ));
+
+  void _beginReply(String? conversationId) {
+    // Without a connection nothing was sent and nothing will end the reply.
+    if (!wsClient.isConnected) return;
+    _replyActive = true;
+    _replyConversationId = conversationId;
+    _syncGuard();
+  }
+
+  void _endReply({bool keepConversation = false}) {
+    if (!keepConversation) _replyConversationId = null;
+    if (!_replyActive) return;
+    _replyActive = false;
+    _syncGuard();
+  }
+
+  /// Neither a reply nor voice mode can go on without the connection.
+  void _onConnectionLost() {
+    _endReply(keepConversation: true);
+    if (!state.isVoiceModeActive) return;
+    stopVoiceMode();
+    state = state.copyWith(
+      infoMessage: 'Voice mode ended: the connection was lost.',
+    );
+  }
+
+  /// After a reconnect: the reply from before is still being produced.
+  void _resumeReply() {
+    final id = _replyConversationId;
+    if (!_replyActive && id != null && id == state.activeConversation?.id) {
+      _beginReply(id);
+    }
+  }
+
+  /// Stop in the notification: ends voice mode and the reply.
+  void _stopEverything() {
+    if (_replyActive) stopStreaming(conversationId: _replyConversationId);
+    stopVoiceMode();
+  }
+
+  /// The app is closing.
+  void releaseGuard() {
+    _voiceSession = false;
+    _endReply();
+    _syncGuard();
+  }
+
   void refreshConversations() {
     wsClient.send(ClientCommand.listConversations(
       limit: 10,
@@ -304,12 +378,14 @@ class AppController extends Notifier<AppState> {
       state = state.copyWith(infoMessage: 'Stop streaming before resuming.');
       return;
     }
+    _beginReply(convId);
     wsClient.send(ClientCommand.resumeAgent(convId));
     state = state.copyWith(infoMessage: 'Resume agent requested.');
   }
 
   void stopStreaming({String? conversationId}) {
     wsClient.send(ClientCommand.stopStreaming(conversationId: conversationId));
+    _endReply();
   }
 
   void search(String query) {
@@ -482,39 +558,46 @@ class AppController extends Notifier<AppState> {
 
   void setBackgrounded(bool value) {
     state = state.copyWith(backgrounded: value);
+    _syncGuard();
   }
 
-  /// Check connection health and reconnect if needed
-  /// Called when app resumes from background
-  /// Uses silent reconnection to preserve UI state
+  /// Called when the app becomes visible again. Android may have frozen it
+  /// meanwhile, so the connection can be dead without looking so. Reconnects
+  /// if needed, keeping the screen, and reloads the open conversation: a reply
+  /// may have finished in the meantime.
   Future<void> checkAndReconnect() async {
-    // Check both WebSocket client state and app state
-    // Connection might be dead even if channel exists (e.g., OS closed it)
-    final isConnected = wsClient.isConnected && 
-                       state.connection == ConnectionStatus.online;
-    
-    if (isConnected) {
-      // Verify connection is actually alive with a health check
-      wsClient.send(ClientCommand.healthCheck());
-      // Ensure guard is running to keep connection alive
-      unawaited(guard.startConnectionGuard());
-      // Connection appears alive, no need to reconnect
-      return;
+    if (_checkingConnection || _connecting) return;
+    _checkingConnection = true;
+    try {
+      if (!await _connectionAnswers()) {
+        debugPrint('Connection lost, attempting silent reconnect...');
+        await connect(silent: true);
+        if (!wsClient.isConnected) return;
+      } else if (_replyActive || state.streaming || state.isVoiceModeActive) {
+        // Everything arrives over the live connection.
+        return;
+      }
+      final conversationId = state.activeConversation?.id;
+      if (state.pane == ActivePane.chat && conversationId != null) {
+        wsClient.send(ClientCommand.loadConversation(conversationId));
+      }
+    } finally {
+      _checkingConnection = false;
     }
-    
-    // Connection appears dead - attempt silent reconnection
-    // This preserves the current pane and doesn't disrupt the user experience
-    debugPrint('Connection lost, attempting silent reconnect...');
-    final wasInChat = state.pane == ActivePane.chat;
-    final activeConversationId = state.activeConversation?.id;
-    
-    await connect(silent: true);
-    
-    // After reconnect, if we were in a chat, re-subscribe to that conversation
-    // so we receive any in-flight stream (broadcast) and stay in sync
-    if (wasInChat && activeConversationId != null) {
-      debugPrint('Re-subscribing to conversation after reconnect: $activeConversationId');
-      wsClient.send(ClientCommand.loadConversation(activeConversationId));
+  }
+
+  Future<bool> _connectionAnswers() async {
+    if (!wsClient.isConnected || state.connection != ConnectionStatus.online) {
+      return false;
+    }
+    final answer = wsClient.events.first.timeout(_aliveCheckTimeout);
+    wsClient.send(ClientCommand.healthCheck());
+    try {
+      return await answer is! DisconnectedEvent;
+    } on TimeoutException {
+      return false;
+    } on StateError {
+      return false; // the client was closed
     }
   }
 
@@ -539,8 +622,7 @@ class AppController extends Notifier<AppState> {
     final conversationId = state.activeConversation?.id;
     if (trimmed.isEmpty || conversationId == null) return;
     _appendUserMessage(trimmed);
-    await guard.ensureStarted('Streaming reply');
-    _waitingForResponse = true;
+    _beginReply(conversationId);
     wsClient.send(ClientCommand.sendMessage(
       conversationId: conversationId,
       content: trimmed,
@@ -590,8 +672,7 @@ class AppController extends Notifier<AppState> {
     }
 
     final conversationId = state.activeConversation?.id;
-    await guard.ensureStarted('Streaming reply');
-    _waitingForResponse = true;
+    _beginReply(conversationId);
     wsClient.send(ClientCommand.sendMessage(
       conversationId: conversationId,
       content: content,
@@ -703,18 +784,29 @@ class AppController extends Notifier<AppState> {
     }
   }
 
-  void stopVoiceMode() {
+  /// The chat screen is about to use the microphone, with permission.
+  void startVoiceSession() {
     if (!state.isVoiceModeActive) return;
+    _voiceSession = true;
+    _syncGuard();
+  }
+
+  void stopVoiceMode() {
+    if (!ref.mounted || !state.isVoiceModeActive) return;
     state = state.copyWith(
       isVoiceModeActive: false,
       voiceModeState: VoiceModeState.idle,
       voiceModeError: null,
     );
+    _voiceSession = false;
+    _syncGuard();
+    onVoiceModeStopped?.call();
   }
 
   void setVoiceModeState(VoiceModeState newState) {
     if (!state.isVoiceModeActive) return;
     state = state.copyWith(voiceModeState: newState, voiceModeError: null);
+    _syncGuard();
   }
 
   void setVoiceModeError(String message) {
@@ -723,6 +815,7 @@ class AppController extends Notifier<AppState> {
       voiceModeState: VoiceModeState.error,
       voiceModeError: message,
     );
+    _syncGuard();
   }
 
   /// Retry a user message - truncates conversation at that message and puts content back in input
@@ -816,8 +909,6 @@ class AppController extends Notifier<AppState> {
         staticToken: event.staticToken,
         connectionAttempt: 0, // Clear connection attempt on success
       );
-      // Start connection guard to keep connection alive
-      unawaited(guard.startConnectionGuard());
       // Only send listConversations if we're changing to conversations pane
       // Don't auto-load conversation if user is already in a chat
       if (shouldChangePane) {
@@ -827,6 +918,8 @@ class AppController extends Notifier<AppState> {
         ));
       }
     } else if (event is ErrorEvent) {
+      // Not always about the reply; if it goes on, _resumeReply notices.
+      _endReply(keepConversation: true);
       if (state.streaming) {
         wsClient.setStreaming(false);
       }
@@ -901,6 +994,11 @@ class AppController extends Notifier<AppState> {
     } else if (event is ConversationLoadedEvent) {
       // Update current profile from conversation or keep existing
       final profileToUse = event.conversation.profileName ?? state.currentProfile;
+      if (_replyActive) {
+        _replyConversationId ??= event.conversation.id;
+        // The server reports only on the conversation that is open.
+        if (_replyConversationId != event.conversation.id) _endReply();
+      }
       state = state.copyWith(
         activeConversation: event.conversation,
         pane: ActivePane.chat,
@@ -929,10 +1027,12 @@ class AppController extends Notifier<AppState> {
         state = state.copyWith(chatMessages: messages);
       }
     } else if (event is StreamingStartedEvent) {
+      _resumeReply();
       _currentAssistantBubbleId = null; // Reset for new streaming session
       wsClient.setStreaming(true); // Extend timeout and disable health checks during streaming
       state = state.copyWith(streaming: true);
     } else if (event is AssistantDeltaEvent) {
+      _resumeReply();
       _applyAssistantDelta(event.chunk);
     } else if (event is ReasoningContentDeltaEvent) {
       _applyReasoningContentDelta(event.chunk);
@@ -943,17 +1043,14 @@ class AppController extends Notifier<AppState> {
       _currentAssistantBubbleId = null;
       _addToolRequestBubbles(event.tools);
     } else if (event is ToolStartedEvent) {
+      _resumeReply();
       _updateToolRequest(event.toolCallId, 'running', event.name, event.paramsJson);
     } else if (event is ToolResultEvent) {
       _addToolResultBubble(event.toolCallId, event.name, event.resultJson);
     } else if (event is ToolErrorEvent) {
       _addToolErrorBubble(event.toolCallId, event.name, event.error);
     } else if (event is ConversationCompleteEvent) {
-      _waitingForResponse = false;
       wsClient.setStreaming(false); // Resume normal health checks
-      // Don't stop guard here - keep connection guard running
-      // The guard.ensureStarted() for streaming will be replaced by connection guard
-      // Connection guard continues to keep connection alive
       if (state.backgrounded) {
         unawaited(
           notifications.showResponseNotification(
@@ -963,6 +1060,7 @@ class AppController extends Notifier<AppState> {
         );
       }
       state = state.copyWith(streaming: false);
+      _endReply();
       wsClient.send(ClientCommand.listConversations(
         includeInternal: state.showInternal,
       ));
@@ -1089,9 +1187,10 @@ class AppController extends Notifier<AppState> {
     } else if (event is StreamingStoppedEvent) {
       wsClient.setStreaming(false); // Resume normal health checks
       state = state.copyWith(streaming: false);
+      _endReply();
     } else if (event is DisconnectedEvent) {
-      // Stop connection guard when disconnected
-      unawaited(guard.stopConnectionGuard());
+      wsClient.setStreaming(false);
+      _onConnectionLost();
       // Connection lost - preserve current screen but show error
       state = state.copyWith(
         connection: ConnectionStatus.error,

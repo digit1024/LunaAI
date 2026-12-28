@@ -56,6 +56,9 @@ class _LunaAppState extends ConsumerState<LunaApp> with WidgetsBindingObserver {
         state == AppLifecycleState.detached) {
       // App going to background
       ref.read(appControllerProvider.notifier).setBackgrounded(true);
+      if (state == AppLifecycleState.detached) {
+        ref.read(appControllerProvider.notifier).releaseGuard();
+      }
     } else if (state == AppLifecycleState.resumed) {
       // App resuming from background
       ref.read(appControllerProvider.notifier).setBackgrounded(false);
@@ -77,7 +80,7 @@ class _LunaAppState extends ConsumerState<LunaApp> with WidgetsBindingObserver {
     final themeConfig = ref.watch(themeConfigProvider);
 
     return MaterialApp(
-      title: 'Luna Mobile',
+      title: 'Luna AI',
       themeMode: themeConfig.themeMode,
       theme: themeConfig.palette.theme(Brightness.light),
       darkTheme: themeConfig.palette.theme(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:luna_mobile/application/app_controller.dart';
 import 'package:luna_mobile/application/app_state.dart';
@@ -46,6 +47,7 @@ void main() {
     tester.view.physicalSize = const Size(400, 1200);
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues(prefs);
+    FlutterSecureStorage.setMockInitialValues({});
     socket = _Socket();
     browser = FakeBrowser();
     container = ProviderContainer(overrides: [
@@ -106,6 +108,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(socket.attempts, hasLength(3));
     expect(socket.attempts.first.allowUnencrypted, isFalse);
+  });
+
+  testWidgets('says when the saved key can no longer be read', (tester) async {
+    await pump(tester, const SetupScreen(), prefs: {
+      'server_host': 'a.example',
+      'server_api_key_saved': true,
+    });
+    expect(socket.attempts, isEmpty);
+    expect(find.textContaining('could not be read'), findsOneWidget);
+    expect(find.text('a.example'), findsOneWidget);
   });
 
   testWidgets('links to the setup instructions', (tester) async {

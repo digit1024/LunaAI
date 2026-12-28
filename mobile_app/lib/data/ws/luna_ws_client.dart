@@ -37,7 +37,7 @@ class LunaWsClient {
   Stream<ServerEvent> get events => _eventController.stream;
   bool get isConnected => _channel != null && !_disposed;
   
-  /// Set streaming state - adjusts timeout and ping behavior
+  /// Set streaming state - adjusts the timeout
   void setStreaming(bool streaming) {
     if (_isStreaming == streaming) return;
     _isStreaming = streaming;
@@ -165,25 +165,8 @@ class LunaWsClient {
         return;
       }
 
-      // During streaming, skip health checks - chunks are keepalive
-      if (_isStreaming) {
-        // Only check timeout, don't send health checks
-        if (_lastPongReceived != null) {
-          final timeSinceLastPong = DateTime.now().difference(_lastPongReceived!);
-          if (timeSinceLastPong > pongTimeout) {
-            debugPrint('⚠️ No message received for ${timeSinceLastPong.inSeconds}s during streaming, connection may be dead');
-            if (!_disposed) {
-              _eventController.add(DisconnectedEvent());
-            }
-            timer.cancel();
-            return;
-          }
-        }
-        // During streaming, chunks serve as keepalive - no need to send health checks
-        return;
-      }
-
-      // Not streaming - normal health check behavior
+      // Also while streaming: a tool can work for minutes without sending
+      // anything, and the answer to the check shows the connection is alive.
       // Check if we've received a pong recently
       if (_lastPongReceived != null) {
         final timeSinceLastPong = DateTime.now().difference(_lastPongReceived!);

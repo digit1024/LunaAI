@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"
         tools:targetApi="u" />
+    <!-- Voice mode with the screen off or another app open. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"
+        tools:targetApi="u" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Voice mode: call audio mode so echo cancellation removes Luna's own voice. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -49,11 +52,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Runs only while a reply is produced (dataSync) or voice mode is on
+             (microphone), see foreground_guard.dart. stopWithTask also keeps the
+             plugin from restarting it by itself. -->
         <service
             android:name="com.pravera.flutter_foreground_task.ForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
-            android:stopWithTask="false"
+            android:foregroundServiceType="dataSync|microphone"
+            android:stopWithTask="true"
             tools:targetApi="q" />
 
         <service

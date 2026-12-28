@@ -20,6 +20,7 @@ import '../../data/http/file_client.dart'
         kImageExtensions,
         kImageDownscaleThresholdBytes,
         kMaxFileSizeBytes;
+import '../../services/app_permissions.dart';
 import '../../services/tts_provider_resolver.dart';
 import '../../tts/message_speech.dart';
 import '../../utils/platform_utils.dart';
@@ -81,6 +82,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// every rebuild.
   int _lastObservedMessageCount = 0;
   late final VoiceConversation _voice;
+  late final AppController _app;
 
   @override
   void initState() {
@@ -188,10 +190,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       },
     );
 
-    final controller = ref.read(appControllerProvider.notifier);
+    // `ref` stops working before dispose(), while voice mode still has to wind
+    // down; the container does not.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final controller = _app = container.read(appControllerProvider.notifier);
     _voice = VoiceConversation(
-      readState: () => ref.read(appControllerProvider),
-      readPrefs: () => ref.read(voicePreferencesProvider),
+      readState: () => container.read(appControllerProvider),
+      readPrefs: () => container.read(voicePreferencesProvider),
       setMode: controller.setVoiceModeState,
       setError: controller.setVoiceModeError,
       sendPrompt: (text, interruptedReply) => controller.sendPrompt(
@@ -200,11 +205,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         interruptedReply: interruptedReply,
       ),
       stopStreaming: () => controller.stopStreaming(
-        conversationId: ref.read(appControllerProvider).activeConversation?.id,
+        conversationId: container.read(appControllerProvider).activeConversation?.id,
       ),
-      tts: () => ref.read(ttsProviderResolver),
-      stt: ref.read(sttServiceProvider),
-      audioConsentGiven: () => ref.read(audioConsentGivenProvider),
+      tts: () => container.read(ttsProviderResolver),
+      stt: container.read(sttServiceProvider),
+      audioConsentGiven: () => container.read(audioConsentGivenProvider),
     );
     unawaited(_voice.init());
 
@@ -212,13 +217,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _voiceModeSubscription = ref.listenManual<bool>(
       appControllerProvider.select((state) => state.isVoiceModeActive),
       (previous, next) {
-        if (next && (previous == null || !previous)) {
-          _enterVoiceMode();
-        } else if (!next && (previous != null && previous)) {
-          _exitVoiceMode();
-        }
+        if (next && previous != true) unawaited(_enterVoiceMode());
       },
     );
+    ref.read(appControllerProvider.notifier).onVoiceModeStopped =
+        () => unawaited(_exitVoiceMode());
     
     // Set up callback for retry input restoration
     ref.read(appControllerProvider.notifier).onRetryInputReady = (text) {
@@ -235,7 +238,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void dispose() {
     _voiceModeSubscription.close();
-    ref.read(appControllerProvider.notifier).stopVoiceMode();
+    // The state must not change while widgets are being removed.
+    _app.onVoiceModeStopped = null;
+    scheduleMicrotask(_app.stopVoiceMode);
     _streamingSubscription.close();
     _toolCompletionSubscription.close();
     _ttsSubscription.close();
@@ -244,12 +249,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _sentPlayer.dispose();
     _toolPlayer.dispose();
     _bublePlayer.dispose();
+    if (isMobile && _voice.isActive) unawaited(WakelockPlus.disable());
     unawaited(_voice.dispose());
     _controller.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
     // Clear retry input callback
-    ref.read(appControllerProvider.notifier).onRetryInputReady = null;
+    _app.onRetryInputReady = null;
     super.dispose();
   }
 
@@ -516,11 +522,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
 
     if (!mounted || !await _confirmAudioConsent()) return;
-    if (!ref.read(appControllerProvider).isVoiceModeActive) return;
+    final controller = ref.read(appControllerProvider.notifier);
+    final problem = await ref.read(appPermissionsProvider).microphoneProblem();
+    if (!mounted) return;
+    if (problem != null) {
+      controller.setVoiceModeError(problem);
+      return;
+    }
+    await _askForNotifications();
+    if (!mounted || !ref.read(appControllerProvider).isVoiceModeActive) return;
+    // The service needs the microphone permission and a visible app.
+    controller.startVoiceSession();
     if (isMobile) {
       await WakelockPlus.enable();
     }
     await _voice.start();
+  }
+
+  /// Asked when there is something to notify about, not at launch.
+  Future<void> _askForNotifications() async {
+    final guard = ref.read(foregroundGuardProvider);
+    if (await ref.read(appPermissionsProvider).askForNotifications()) {
+      await guard.refreshNotification();
+    }
   }
 
   /// Leaves voice mode when the user does not want to send recordings.
@@ -538,6 +562,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _retryVoiceMode() {
+    if (!_voice.isActive) {
+      // It never started, e.g. for lack of an API key: check everything again.
+      ref
+          .read(appControllerProvider.notifier)
+          .setVoiceModeState(VoiceModeState.idle);
+      unawaited(_enterVoiceMode());
+      return;
+    }
     if (ref.read(voicePreferencesProvider).inputMode ==
         VoiceInputMode.handsFree) {
       unawaited(_voice.beginListening());
@@ -848,6 +880,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               unawaited(_sentPlayer.play(AssetSource('audio/sent.mp3')));
               controller.sendPrompt(text);
               _controller.clear();
+              unawaited(_askForNotifications());
             }
           },
           onVoiceMode: _requestVoiceMode,
