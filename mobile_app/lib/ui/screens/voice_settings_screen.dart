@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/server_config.dart';
+import '../../data/http/server_transport.dart';
 import '../../services/tts_provider_resolver.dart';
 import '../../voice/language_detector.dart';
 import '../../voice/stt_service.dart';
@@ -11,6 +13,7 @@ import '../../voice/voice_catalog.dart';
 import '../../voice/voice_models.dart';
 import '../../voice/voice_preferences.dart';
 import '../../voice/voice_recorder.dart';
+import '../widgets/audio_consent_dialog.dart';
 
 const _languages = <String, String>{
   kAutoLanguage: 'Automatic',
@@ -142,6 +145,7 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
 
   Future<void> _testMicrophone() async {
     if (_testingMic) return;
+    if (!await ensureAudioConsent(context, ref) || !mounted) return;
     setState(() => _testingMic = true);
     final recorder = VoiceRecorderService();
     try {
@@ -424,9 +428,11 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             children: [
               TextField(
                 controller: _sttEndpoint,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Endpoint override',
-                  border: OutlineInputBorder(),
+                  errorText: _endpointProblem(prefs.stt.endpointOverride),
+                  errorMaxLines: 3,
+                  border: const OutlineInputBorder(),
                 ),
                 onChanged: (value) =>
                     notifier.setSttEndpointOverride(value),
@@ -603,9 +609,11 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
               children: [
                 TextField(
                   controller: _ttsEndpoint,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Endpoint override',
-                    border: OutlineInputBorder(),
+                    errorText: _endpointProblem(prefs.tts.endpointOverride),
+                    errorMaxLines: 3,
+                    border: const OutlineInputBorder(),
                   ),
                   onChanged: (value) =>
                       notifier.setTtsEndpointOverride(value),
@@ -649,6 +657,16 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
         ],
       ),
     );
+  }
+
+  String? _endpointProblem(String endpoint) {
+    final uri = Uri.tryParse(endpoint);
+    if (endpoint.isEmpty ||
+        (uri != null && ref.watch(serverConfigProvider).allowsUri(uri))) {
+      return null;
+    }
+    return 'Use an https:// address, or turn on "$kAllowUnencryptedLabel" in '
+        'Settings > Connection.';
   }
 
   Widget _sectionTitle(String text) {

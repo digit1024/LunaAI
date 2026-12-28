@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/app_controller.dart';
+import '../../core/config/build_config.dart';
+import '../../voice/audio_consent.dart';
+import '../../voice/voice_preferences.dart';
 import 'appearance_screen.dart';
 import 'vocabulary_screen.dart';
 import 'voice_settings_screen.dart';
@@ -12,6 +17,9 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(appControllerProvider.notifier);
+    final privacyUrl = ref.watch(buildConfigProvider).privacyUrl;
+    final voice = ref.watch(voicePreferencesProvider);
+    final replies = speechTextRecipient(voice.tts);
 
     return Scaffold(
       appBar: AppBar(
@@ -81,13 +89,25 @@ class SettingsScreen extends ConsumerWidget {
               controller.openSetup();
             },
           ),
+          if (privacyUrl != null)
+            ListTile(
+              leading: const Icon(Icons.privacy_tip_outlined),
+              title: const Text('Privacy policy'),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: () => unawaited(
+                ref.read(externalBrowserProvider).open(privacyUrl.toString()),
+              ),
+            ),
           const Divider(),
-          const Padding(
-            padding: EdgeInsets.all(16),
+          Padding(
+            padding: const EdgeInsets.all(16),
             child: Text(
-              'Voice recognition and speech synthesis run on this device only. '
-              'Luna server settings are not involved.',
-              style: TextStyle(fontSize: 12),
+              'In voice mode this app sends your recordings to '
+              '${AudioRecipient.of(voice.stt).name} to turn them into text. '
+              '${replies == null ? 'Replies are spoken by the speech engine of this phone.' : 'The text of replies is sent to $replies to be spoken.'} '
+              'You can change both under Voice Mode; your Luna server\'s '
+              'settings are not involved.',
+              style: const TextStyle(fontSize: 12),
             ),
           ),
         ],

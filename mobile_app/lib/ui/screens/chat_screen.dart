@@ -23,6 +23,7 @@ import '../../data/http/file_client.dart'
 import '../../services/tts_provider_resolver.dart';
 import '../../tts/message_speech.dart';
 import '../../utils/platform_utils.dart';
+import '../../voice/audio_consent.dart';
 import '../../voice/stt_service.dart';
 import '../../voice/tts_readiness.dart';
 import '../../voice/voice_catalog.dart';
@@ -30,6 +31,7 @@ import '../../voice/voice_preferences.dart';
 import '../../voice/voice_conversation.dart';
 import '../../voice/voice_models.dart';
 import '../../data/http/mcp_dto.dart';
+import '../widgets/audio_consent_dialog.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/mcp_auth_prompt_card.dart';
 import '../widgets/typing_bubble.dart';
@@ -202,6 +204,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
       tts: () => ref.read(ttsProviderResolver),
       stt: ref.read(sttServiceProvider),
+      audioConsentGiven: () => ref.read(audioConsentGivenProvider),
     );
     unawaited(_voice.init());
 
@@ -512,11 +515,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     }
 
+    if (!mounted || !await _confirmAudioConsent()) return;
     if (!ref.read(appControllerProvider).isVoiceModeActive) return;
     if (isMobile) {
       await WakelockPlus.enable();
     }
     await _voice.start();
+  }
+
+  /// Leaves voice mode when the user does not want to send recordings.
+  Future<bool> _confirmAudioConsent() async {
+    if (await ensureAudioConsent(context, ref)) return mounted;
+    if (mounted) ref.read(appControllerProvider.notifier).stopVoiceMode();
+    return false;
   }
 
   Future<void> _exitVoiceMode() async {
@@ -545,10 +556,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Voice settings hold the TTS/STT provider, model and API key, so both the
   /// setup dialog and the overlay error panel land directly there.
-  void _openVoiceSettings() {
-    Navigator.of(context).push(
+  Future<void> _openVoiceSettings() async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const VoiceSettingsScreen()),
     );
+    // Another provider may have been chosen in the middle of a conversation.
+    if (mounted && _voice.isActive) await _confirmAudioConsent();
   }
 
   /// Full attach flow: pick file → size check → optional downscale → stage.

@@ -37,6 +37,7 @@ class VoiceConversation {
     required this.stopStreaming,
     required this.tts,
     required this.stt,
+    this.audioConsentGiven,
     @visibleForTesting MicStream? mic,
   }) : _mic = mic ?? MicStream();
 
@@ -52,6 +53,10 @@ class VoiceConversation {
   final void Function() stopStreaming;
   final TtsProvider Function() tts;
   final SttService stt;
+
+  /// Whether the user agreed to send recordings to the current speech
+  /// provider. It can change during a session. Null means yes.
+  final bool Function()? audioConsentGiven;
 
   /// Input loudness while listening, 0..1.
   final ValueNotifier<double> level = ValueNotifier(0);
@@ -242,6 +247,10 @@ class VoiceConversation {
   /// Opens the mic for the user's turn. Also interrupts speech in progress.
   Future<void> beginListening() async {
     if (!_active || _starting || _listening) return;
+    if (!_mayRecord) {
+      _fail(_noConsent);
+      return;
+    }
     _starting = true;
     final session = _session;
     _monitoring = false;
@@ -277,6 +286,11 @@ class VoiceConversation {
       _starting = false;
     }
   }
+
+  static const _noConsent =
+      'The speech provider changed. Leave voice mode and start it again.';
+
+  bool get _mayRecord => audioConsentGiven?.call() ?? true;
 
   double? _detectorFloor;
 
@@ -360,6 +374,7 @@ class VoiceConversation {
     if (!_active || !_handsFree || !readPrefs().bargeIn) return;
     if (locked.value || !voiceInterrupts.value) return;
     if (_monitoring || _listening || _starting || _committing) return;
+    if (!_mayRecord) return;
     final remoteTts = tts() is DuckableTts;
     final config = _headset
         ? BargeInConfig.headset
@@ -457,6 +472,7 @@ class VoiceConversation {
 
   void _speculate() {
     _cancelSpeculation();
+    if (!_mayRecord) return;
     final id = ++_speculationId;
     final client = http.Client();
     final spec = _Speculation(id, client);
@@ -537,7 +553,10 @@ class VoiceConversation {
       } else {
         spec?.client.close();
       }
-      text ??= await stt.transcribeWav(wav);
+      if (text == null) {
+        if (!_mayRecord) throw SttException(_noConsent);
+        text = await stt.transcribeWav(wav);
+      }
       _mic.clear();
       if (!_active || session != _session) return;
 
