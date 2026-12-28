@@ -4,10 +4,16 @@ version = "1.0.0"
 edition = "2024"
 description = "Luna AI Thin Client - connects to Luna server via WebSocket"
 license = "MIT"
+default-run = "luna-thin"
 
 [[bin]]
 name = "luna-thin"
 path = "src/main.rs"
+
+[[bin]]
+name = "luna-cli"
+path = "src/bin/luna-cli.rs"
+required-features = ["cli"]
 
 [dependencies]
 # COSMIC desktop framework. Pin to Cosmic Files' frosted-window revision.
@@ -82,4 +88,6 @@ iced_selection = { path = "vendor/iced_selection", features = ["markdown", "cosm
 [features]
 default = ["ttsandstt"]
 ttsandstt = []
+# Terminal client (`luna-cli`). Opt-in until it has been built and tested.
+cli = []
 
