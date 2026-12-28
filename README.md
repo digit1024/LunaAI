@@ -13,7 +13,7 @@ Luna is an AI assistant you run on your own hardware. One Rust server holds the
 conversations, the memory, and the tools; a native COSMIC desktop app, an Android
 app, and a Wear OS watch app connect to it over WebSocket. She answers with
 whatever model you point her at — a paid API, a local Ollama instance, or the
-Claude / ChatGPT / Google subscription you already pay for.
+Claude / ChatGPT subscription you already pay for.
 
 Along the way she picks up habits: remembering things you told her weeks ago,
 reading your files, poking at services through MCP plugins, running tasks on a
@@ -103,9 +103,9 @@ model can't escalate its own permissions.
 Bring API keys for **OpenAI**, **Anthropic**, **Google Gemini**, **DeepSeek**,
 **OpenRouter**, **Ollama**, or any OpenAI-compatible endpoint.
 
-Or skip the per-token billing: the `claude_pro`, `chatgpt_plus`, and
-`google_ai_pro` backends sign in with the consumer subscription you already
-have and renew their own tokens. See
+Or skip the per-token billing: the `claude_pro` and `chatgpt_plus`
+backends sign in with the consumer subscription you already have and renew
+their own tokens. See
 [docs/subscription_providers.md](docs/subscription_providers.md).
 
 **Profiles** pair a model preset with a tools policy and system prompts

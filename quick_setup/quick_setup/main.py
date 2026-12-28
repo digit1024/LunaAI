@@ -9,16 +9,22 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.request import Request, urlopen
 
-from . import paths
+from . import ollama, paths
 from .profile_creator import (
     add_or_update_profile,
     build_model_preset,
     build_profile,
+    load_config,
 )
 from .server_config import merge_server_into_config, write_thin_ui_server_config, thin_ui_connect_host
-from .mcp_config import load_mcp_catalog, merge_mcp_servers, save_mcp_config
+from .mcp_config import (
+    RETIRED_SERVER_IDS,
+    load_mcp_catalog,
+    load_mcp_config,
+    merge_mcp_servers,
+    save_mcp_config,
+)
 from .deps import commands_required_for_mcp_catalog, ensure_commands
 from .systemd_setup import install_user_service
 from .skills_install import install_self_config_skill
@@ -29,6 +35,7 @@ from .prompts import (
     get_persona_path,
 )
 from .luna_features import (
+    custom_enabled_mcp,
     enabled_mcp_for_selection,
     finalize_full_luna_config,
     chat_backend_needs_embedding_key_prompt,
@@ -160,17 +167,6 @@ def _subscription_signin(provider_id: str) -> str:
             print("  browser needed on this host. Sessions persist automatically.")
         return ""
 
-    if provider_id == "google_ai_pro":
-        creds = home / ".gemini" / "oauth_creds.json"
-        if creds.exists():
-            print(f"  ✓ Found Gemini CLI login ({creds}) — it will be reused.")
-        else:
-            print("  No Gemini CLI credentials here. On the first message Luna prints an")
-            print("  auth URL: open it on any device, then paste the redirect URL back")
-            print("  into this terminal (works fully headless over SSH). Tokens refresh")
-            print("  automatically afterwards.")
-        return ""
-
     print("  Unknown subscription provider — configure sign-in manually per docs.")
     return ""
 
@@ -203,16 +199,16 @@ def _ask_temperature() -> float:
     return 0.3
 
 
-def _ask_max_tokens() -> int:
-    raw = input("  Max tokens [4000]: ").strip() or "4000"
+def _ask_max_tokens(default: int) -> int:
+    raw = input(f"  Max tokens [{default}]: ").strip() or str(default)
     try:
         return max(1, int(raw))
     except ValueError:
-        return 4000
+        return default
 
 
 def _suggest_profile_name(persona_id: str, model_id: str) -> str:
-    m = model_id.replace("/", "_").split("-")[0][:12]
+    m = model_id.replace("/", "_").replace(":", "_").split("-")[0][:12]
     return f"{persona_id}_{m}"
 
 
@@ -240,55 +236,25 @@ def _ask_server() -> tuple[str, int, str]:
     return host, port, api_key
 
 
-# Luna MCP Memory server: release binary (no build required)
-MCP_LUNA_MEMORY_RELEASE_URL = "https://github.com/digit1024/mcp_luna_memory/releases/download/1.0/mcp_luna_history"
-
-
-def _download_mcp_luna_memory_binary(dest: Path) -> bool:
-    """Download mcp_luna_history from release URL to dest. Create parent dir, chmod +x. Return True on success."""
-    dest = Path(dest).resolve()
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        req = Request(MCP_LUNA_MEMORY_RELEASE_URL, headers={"User-Agent": "LunaQuickSetup/1.0"})
-        with urlopen(req, timeout=60) as resp:
-            data = resp.read()
-        dest.write_bytes(data)
-        os.chmod(dest, 0o700)
-        return True
-    except OSError as e:
-        print(f"  Download failed: {e}")
-        print(f"  Get binary manually: {MCP_LUNA_MEMORY_RELEASE_URL}")
-        return False
-
-
-def _ask_mcp_memory_path() -> str:
-    default_dir = paths.cosmic_llm_dir() / "bin"
-    default_path = default_dir / "mcp_luna_history"
-    default = str(default_path)
-    raw = input(f"  Path to mcp_luna_history binary [{default}]: ").strip() or default
-    if raw == default and not default_path.exists():
-        print("  Downloading mcp_luna_history from release...")
-        if _download_mcp_luna_memory_binary(default_path):
-            print("  Done.")
-        # else: already printed error + URL
-    return raw
-
-
 def _mcp_catalog_path() -> Path:
     return _project_root() / "catalog" / "mcp_servers.json"
 
 
-def _ask_mcp_servers_from_catalog() -> tuple[list[str], bool, str | None]:
-    """Returns (selected catalog ids, add_luna_memory, luna_binary_path or None)."""
+def _catalog_mcp_ids() -> set[str]:
+    return {s["id"] for s in load_mcp_catalog(_mcp_catalog_path()).get("servers", []) if "id" in s}
+
+
+def _ask_mcp_servers_from_catalog() -> list[str]:
+    """Returns the selected catalog ids."""
     catalog_path = _mcp_catalog_path()
     if not catalog_path.exists():
         print("  MCP catalog not found at", catalog_path, "– skipping MCP server selection.")
-        return [], False, None
+        return []
     catalog = load_mcp_catalog(catalog_path)
     servers = catalog.get("servers", [])
     if not servers:
         print("  MCP catalog is empty – skipping MCP server selection.")
-        return [], False, None
+        return []
     print("\n  MCP servers (no-setup only; pick by number, comma-separated or 'all'):")
     for i, s in enumerate(servers, 1):
         print(f"    {i}. {s.get('label', s.get('id', ''))} – {s.get('note', '')}")
@@ -306,14 +272,7 @@ def _ask_mcp_servers_from_catalog() -> tuple[list[str], bool, str | None]:
             except ValueError:
                 pass
         selected_ids = list(dict.fromkeys(selected_ids))  # dedupe
-    add_luna = False
-    luna_bin = None
-    if input(
-        "  Add Luna memory server? (binary downloaded automatically if needed) [Y/n]: "
-    ).strip().lower() not in ("n", "no"):
-        add_luna = True
-        luna_bin = _ask_mcp_memory_path()
-    return selected_ids, add_luna, luna_bin
+    return selected_ids
 
 
 def _ask_full_luna() -> bool:
@@ -409,22 +368,35 @@ def run() -> None:
     sample_root = _sample_data_root()
 
     # 1) Provider & model & API key (subscription providers: OAuth sign-in check)
+    local_ollama = ollama.detect()
+    ollama_provider = ollama.chat_provider(*local_ollama) if local_ollama else None
+    if ollama_provider:
+        catalog["providers"]["ollama"] = ollama_provider
     provider_id, provider = _ask_provider(catalog)
     model_id, context_window = _ask_model(provider)
     is_subscription = provider.get("auth") == "subscription"
     if is_subscription:
         api_key = _subscription_signin(provider_id)
+    elif provider.get("auth") == "none":
+        api_key = ""
+        model_id, context_window = ollama.prepare_model(
+            provider["base_url"], model_id, context_window
+        )
     else:
         api_key = _ask_api_key(provider.get("label", provider_id))
     backend = provider.get("backend", provider_id)
-    if not api_key and backend not in ("ollama",) and not is_subscription:
+    reasoning_effort = next(
+        (m.get("reasoning_effort") for m in provider["models"] if m["id"] == model_id), None
+    )
+    if not api_key and provider.get("auth") not in ("none", "subscription"):
         print("  Warning: API key is empty; this profile may fail until you add a key to config.")
     endpoint = provider.get("endpoint", "")
 
     # 2) Personality
     persona_id = _ask_personality()
     temperature = _ask_temperature()
-    max_tokens = _ask_max_tokens()
+    # Cloud models count their thinking towards this limit; local contexts are small.
+    max_tokens = _ask_max_tokens(4000 if backend == "ollama" else 16000)
     profile_name = _ask_profile_name(_suggest_profile_name(persona_id, model_id))
 
     # Install system prompt (global) from persona; set prompts if we created the file
@@ -447,6 +419,7 @@ def run() -> None:
         temperature=temperature,
         max_tokens=max_tokens,
         context_window_size=context_window,
+        reasoning_effort=reasoning_effort,
     )
     profile = build_profile(
         model_preset_name=preset_name,
@@ -467,7 +440,13 @@ def run() -> None:
 
     # 4) Server
     host, port, server_api_key = _ask_server()
-    server_api_key = merge_server_into_config(host=host, port=port, api_key=server_api_key)
+    server_options: dict[str, Any] = {}
+    if backend == "ollama":
+        server_options["stream_timeout_secs"] = ollama.STREAM_TIMEOUT_SECS
+        print("  Note: without a GPU, the first reply can take several minutes.")
+    server_api_key = merge_server_into_config(
+        host=host, port=port, api_key=server_api_key, **server_options
+    )
     thin_ui_path = write_thin_ui_server_config(host=host, port=port, api_key=server_api_key)
     connect_host = thin_ui_connect_host(host)
     print("  Server section written to config.toml.")
@@ -484,35 +463,46 @@ def run() -> None:
     else:
         print("  ", msg)
 
-    # 5) MCP (from catalog: no-setup servers only; Luna memory optional)
-    selected_ids, add_luna_memory, luna_bin = _ask_mcp_servers_from_catalog()
-    if selected_ids or add_luna_memory:
+    # 5) MCP (from catalog: no-setup servers only)
+    selected_ids = _ask_mcp_servers_from_catalog()
+    retired = [sid for sid in RETIRED_SERVER_IDS if sid in load_mcp_config().get("mcpServers", {})]
+    if selected_ids or retired:
         mcp_config = merge_mcp_servers(
             selected_catalog_ids=selected_ids,
-            add_luna_memory=add_luna_memory,
-            luna_memory_binary=luna_bin,
             cosmic_llm_dir=paths.cosmic_llm_dir(),
-            cosmic_llm_db_path=str(paths.cosmic_llm_dir() / "conversations.db"),
             catalog_path=_mcp_catalog_path(),
             merge=True,
         )
         save_mcp_config(mcp_config)
         print("  mcp_config.json written.")
+        for sid in retired:
+            print(f"  Removed MCP server '{sid}': its tools are now built into Luna.")
     else:
         print("  Skipped MCP servers.")
 
     # 5b) Full Luna: tools_policy enabled_mcp + embedding + deep_sleep + titles
     full_luna = _ask_full_luna()
     embedding_api_key: str | None = None
+    local_embedding: dict[str, Any] | None = None
     if full_luna and chat_backend_needs_embedding_key_prompt(backend):
-        embedding_api_key = _ask_embedding_api_key()
-        if not embedding_api_key:
+        if local_ollama:
+            base, models = local_ollama
+            names = ollama.embedding_models(models)
+            if names:
+                local_embedding = ollama.ask_embedding(base, names)
+            else:
+                print("\n  Tip: for local memory search, run `ollama pull bge-m3` and re-run setup.")
+        if not local_embedding:
+            embedding_api_key = _ask_embedding_api_key()
+        if not local_embedding and not embedding_api_key:
             print(
                 "  Warning: No embedding API key; memory RAG will stay off "
                 "(set [embedding] in config.toml or OPENAI_API_KEY)."
             )
 
-    enabled_mcp = enabled_mcp_for_selection(selected_ids, add_luna_memory)
+    enabled_mcp = enabled_mcp_for_selection(
+        [*selected_ids, *custom_enabled_mcp(load_config(), _catalog_mcp_ids())]
+    )
     feature_summary = finalize_full_luna_config(
         profile_name=profile_name,
         enabled_mcp=enabled_mcp,
@@ -520,15 +510,20 @@ def run() -> None:
         chat_backend=backend,
         full_luna=full_luna,
         embedding_api_key=embedding_api_key,
+        local_embedding=local_embedding,
     )
     if enabled_mcp:
         print(f"  tools_policies.default.enabled_mcp = {enabled_mcp}")
     if feature_summary.get("embedding_on"):
         print("  [embedding] enabled for memory RAG.")
+    if feature_summary.get("embedding_changed"):
+        print("  The embedding model changed. Rebuild the memory index once: cosmic_llm --reorganize-memories")
     if feature_summary.get("deep_sleep_on"):
         print(f"  [deep_sleep] enabled (profile={profile_name}).")
     if feature_summary.get("title_summary_on"):
         print("  [title_summary] enabled for auto titles.")
+    elif full_luna:
+        print("  Auto titles left off: with Ollama they would hold up chat replies.")
 
     # 6) User systemd: install service, enable and start
     installed_binary = Path("/usr/bin/cosmic_llm")

@@ -38,6 +38,7 @@ def merge_server_into_config(
     port: int = 8080,
     api_key: str = "",
     config_path: Path | None = None,
+    stream_timeout_secs: int = SERVER_DEFAULTS["stream_timeout_secs"],
 ) -> str:
     """Merge [server] into config.toml. Returns the api_key written (generated if blank)."""
     data = load_config(config_path)
@@ -47,6 +48,7 @@ def merge_server_into_config(
         "host": host,
         "port": _clamp_port(port),
         "api_key": key,
+        "stream_timeout_secs": stream_timeout_secs,
     }
     save_config(data, config_path)
     return key

@@ -22,7 +22,7 @@ def _ensure_toml() -> None:
 
 
 # Server has "openai", "anthropic", "gemini", "ollama" (API-key) plus the
-# subscription backends "claude_pro", "chatgpt_plus", "google_ai_pro"
+# subscription backends "claude_pro", "chatgpt_plus"
 # (vendored IronClaw OAuth — see docs/subscription_providers.md).
 # DeepSeek/OpenRouter are OpenAI-compatible and normalize to "openai".
 def _normalize_backend(backend: str) -> str:
@@ -40,6 +40,7 @@ def build_model_preset(
     temperature: float | None = 0.3,
     max_tokens: int | None = 4000,
     context_window_size: int | None = None,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     """Build a model preset dict for TOML [model_presets.<preset_name>]. Endpoint = full URL."""
     backend = _normalize_backend(backend)
@@ -55,6 +56,8 @@ def build_model_preset(
         p["max_tokens"] = max_tokens
     if context_window_size is not None:
         p["context_window_size"] = context_window_size
+    if reasoning_effort is not None:
+        p["reasoning"] = {"effort": reasoning_effort}
     return p
 
 

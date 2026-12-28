@@ -6,11 +6,12 @@
 flowchart TD
     START([Start]) --> DEPS[Check deps: uvx, npx]
     DEPS --> LOAD_CAT[Load providers catalog]
-    LOAD_CAT --> ASK_PROV[Provider, model, API key]
+    LOAD_CAT --> OLLAMA[Detect local Ollama]
+    OLLAMA --> ASK_PROV[Provider, model, API key]
     ASK_PROV --> PROFILE[Profile + preset + prompts]
     PROFILE --> SERVER[Server + thin_ui]
     SERVER --> SKILLS[Install self_config skill]
-    SKILLS --> ASK_MCP[MCP catalog + Luna memory default Y]
+    SKILLS --> ASK_MCP[MCP catalog]
     ASK_MCP --> SAVE_MCP[save mcp_config.json]
     SAVE_MCP --> FULL_LUNA[Full Luna Y/n default Y]
     FULL_LUNA --> FINALIZE[finalize_full_luna_config]
@@ -41,7 +42,7 @@ flowchart TD
 
 ```
   START → deps → provider/model/key → profile/preset → server/thin_ui
-    → self_config skill → MCP pick + Luna memory [Y/n] → mcp_config.json
+    → self_config skill → MCP pick → mcp_config.json
     → Full Luna [Y/n] → finalize (enabled_mcp + embedding + deep_sleep + titles)
     → systemd [Y/n] → setup summary
 ```
@@ -55,5 +56,5 @@ flowchart TD
 | **F5** | Remote thin UI still requires editing `server_config.toml` when server binds `0.0.0.0` |
 | **Gemini endpoint** | Catalog uses API base URL; verify with `GeminiClient` if issues arise |
 | **Health probe** | No automatic post-setup HTTP/MCP connection test |
-| **Brave / Ollama** | Not in catalog |
+| **Brave** | Not in catalog |
 | **Deb package** | Rebuild with `packaging/build_debs.sh` after changes (rsyncs `quick_setup/`) |

@@ -1,6 +1,6 @@
 # Luna memory (overview)
 
-Luna combines **curated memory tools**, **embedding-based RAG**, **conversation history MCP**, and **deep sleep** background maintenance.
+Luna combines **curated memory tools**, **embedding-based RAG**, **conversation history search**, and **deep sleep** background maintenance.
 
 Full documentation (setup defaults, config snippets, troubleshooting):
 
@@ -12,7 +12,7 @@ Quick reference:
 |---------|--------|
 | Keyword memory tools | Always available if `enabled_tools` allows |
 | Semantic recall | `[embedding] enabled = true` |
-| History search MCP | `cosmic-llm-memory` in `mcp_config.json` + `enabled_mcp` |
+| History search tools | Built in; available if `enabled_tools` allows |
 | Background upkeep | `[deep_sleep] enabled = true`, `profile = "..."` |
 | Deep sleep LLM prompts | Optional `[deep_sleep] summarize_prompt`, `evaluate_prompt`, `extract_prompt` (built-in defaults if omitted) |
 | Conversation compaction prompt | Optional `[conversation_compact] system_prompt`, `max_tokens` |

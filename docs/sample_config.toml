@@ -11,28 +11,31 @@ default = "openai"
 # ── Model presets: backend, model, full endpoint URL, api_key, optional request params ──
 # Endpoint = full URL we POST to (no path appended). Only include params you want sent (no defaults).
 
-[model_presets.openai_gpt4o]
+[model_presets.openai_luna]
 backend = "openai"
-model = "gpt-4o"
-endpoint = "https://api.openai.com/v1/chat/completions"
-api_key = "sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-max_tokens = 4000
-temperature = 0.7
-
-# Reasoning models (o3, o4-mini, gpt-5.x): optional sampling + reasoning_effort.
-# Omit any field to let the API use its own defaults (we do not send unset params).
-[model_presets.openai_o3_high_reasoning]
-backend = "openai"
-model = "o3"
+model = "gpt-6-luna"
 endpoint = "https://api.openai.com/v1/chat/completions"
 api_key = "sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 max_tokens = 16000
-temperature = 1.0
-top_p = 1.0
-parallel_tool_calls = true
-tool_choice = "auto"   # or "required", "none", or JSON object per OpenAI docs
+temperature = 0.7
 
-[model_presets.openai_o3_high_reasoning.reasoning]
+# GPT-6 Luna and Sol accept tools over Chat Completions only with effort "none".
+# GPT-6.1 and later need OpenAI's Responses API for tools, which Luna doesn't use.
+[model_presets.openai_luna.reasoning]
+effort = "none"
+
+# Reasoning models: optional sampling + reasoning_effort.
+# Omit any field to let the API use its own defaults (we do not send unset params).
+[model_presets.deepseek_high_reasoning]
+backend = "openai"
+model = "deepseek-flash"
+endpoint = "https://api.deepseek.com/chat/completions"
+api_key = "sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+max_tokens = 16000
+parallel_tool_calls = true
+tool_choice = "auto"   # or "required", "none", or JSON object per provider docs
+
+[model_presets.deepseek_high_reasoning.reasoning]
 effort = "high"        # none | minimal | low | medium | high | xhigh (max on supported models)
 
 [model_presets.anthropic_claude]
@@ -48,12 +51,7 @@ temperature = 0.7
 #    meaningful for claude_pro (`claude setup-token` output).
 [model_presets.chatgpt_plus]
 backend = "chatgpt_plus"
-model = "default"   # auto-detects the best model on the plan; or "gpt-5.5"
-max_tokens = 4000
-
-[model_presets.google_ai_pro]
-backend = "google_ai_pro"
-model = "gemini-2.5-flash"
+model = "default"   # auto-detects the best model on the plan; or "gpt-6.2-sol"
 max_tokens = 4000
 
 [model_presets.claude_pro]
@@ -72,7 +70,7 @@ max_tokens = 4000
 
 [model_presets.gemini]
 backend = "gemini"
-model = "gemini-2.5-flash"
+model = "gemini-helium"
 endpoint = "https://generativelanguage.googleapis.com/v1beta/models"
 api_key = "AIzaSyxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 max_tokens = 4000
@@ -84,7 +82,7 @@ temperature = 0.7
 [tools_policies.default]
 # Server ids must match mcp_config.json keys; empty = no MCP tools allowed.
 # "filesystem" and "skills" are embedded (see below) but are granted here too.
-enabled_mcp = ["filesystem", "fetch", "skills", "markitdown", "search", "cosmic-llm-memory"]
+enabled_mcp = ["filesystem", "fetch", "skills", "markitdown", "search"]
 enabled_tools = ["*"]
 disabled_tools = []
 
@@ -131,7 +129,7 @@ disabled_tools = ["*_delete*"]
 # ── Profiles: reference preset + policy + prompts (paths relative to config dir) ──
 
 [profiles.openai]
-model_preset = "openai_gpt4o"
+model_preset = "openai_luna"
 prompts = ["profiles/openai.md"]
 tools_policy = "default"
 hidden = false
@@ -163,7 +161,10 @@ enabled = false
 endpoint = "https://api.openai.com/v1/embeddings"
 model = "text-embedding-3-small"
 dimensions = 1536
-api_key = ""  # optional, falls back to OPENAI_API_KEY
+api_key = ""  # omit to use OPENAI_API_KEY from the environment
+# Local alternative (Ollama): endpoint = "http://127.0.0.1:11434/v1/embeddings",
+# model = "bge-m3", dimensions = 1024. After changing the model, run
+# `cosmic_llm --reorganize-memories`.
 
 # Memory retrieval control (only used when embedding is enabled)
 max_memories = 3           # Maximum memories to return per query (default: 3)

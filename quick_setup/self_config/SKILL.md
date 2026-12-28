@@ -33,7 +33,7 @@ Fresh installs should run **`luna_ai_quick_setup`** (or `python -m quick_setup.m
 - `[model_presets.*]`, `[profiles.*]`, `[server]`
 - `[tools_policies.default]` with **`enabled_mcp`** listing `filesystem`, `skills` and the selected MCP servers
 - `[embedding]`, `[deep_sleep]`, `[title_summary]` when Full Luna is enabled (default **yes**)
-- `mcp_config.json` + optional `cosmic-llm-memory` binary
+- `mcp_config.json`
 - `self_config` skill (this file) under `skills/self_config/`
 
 See `quick_setup/docs/QUICK_SETUP.md` and `quick_setup/docs/MEMORY.md`.
@@ -46,14 +46,14 @@ See `quick_setup/docs/QUICK_SETUP.md` and `quick_setup/docs/MEMORY.md`.
 |-------|------|--------|
 | **Facts + keyword search** | `store_memory`, `search_memory`, `search_memory_by_category` | Internal tools; SQLite `memory` + FTS |
 | **Semantic recall (RAG)** | Injects relevant memories each turn | `[embedding] enabled = true` |
-| **History MCP** | Search past conversations via MCP | `cosmic-llm-memory` in `mcp_config.json` **and** `enabled_mcp` |
+| **History** | `search_history`, `list_conversations`, `get_conversation_messages` | Internal tools |
 | **Deep sleep** | Background summarize / prune / extract | `[deep_sleep] enabled = true`, `profile = "..."`; optional `summarize_prompt`, `evaluate_prompt`, `extract_prompt` |
 
 **Common mistake:** MCP servers listed in `mcp_config.json` but **`enabled_mcp = []`** in `tools_policies` — agent gets zero MCP tools. Fix:
 
 ```toml
 [tools_policies.default]
-enabled_mcp = ["filesystem", "fetch", "skills", "markitdown", "cosmic-llm-memory"]
+enabled_mcp = ["filesystem", "fetch", "skills", "markitdown"]
 enabled_tools = ["*"]
 ```
 
@@ -89,24 +89,27 @@ systemctl --user status luna-server.service
 **Shape (config refinement):** profiles reference **model presets** and **tools policies** — not inline `backend`/`model` on profiles.
 
 ```toml
-default = "luna_gpt5mini"
+default = "luna_gpt6"
 
-[model_presets.luna_gpt5mini]
+[model_presets.luna_gpt6]
 backend = "openai"
-model = "gpt-5-mini"
+model = "gpt-6-luna"
 endpoint = "https://api.openai.com/v1/chat/completions"
 api_key = "..."
 temperature = 0.3
-max_tokens = 4000
+max_tokens = 16000
+
+[model_presets.luna_gpt6.reasoning]
+effort = "none"
 
 [tools_policies.default]
-enabled_mcp = ["filesystem", "fetch", "skills", "markitdown", "cosmic-llm-memory"]
+enabled_mcp = ["filesystem", "fetch", "skills", "markitdown"]
 enabled_tools = ["*"]
 disabled_tools = []
 
-[profiles.luna_gpt5mini]
-model_preset = "luna_gpt5mini"
-prompts = ["profiles/luna_gpt5mini.md"]
+[profiles.luna_gpt6]
+model_preset = "luna_gpt6"
+prompts = ["profiles/luna_gpt6.md"]
 tools_policy = "default"
 summarize_threshold = 0.7
 hidden = false
@@ -120,10 +123,10 @@ api_key = "..."
 
 [deep_sleep]
 enabled = true
-profile = "luna_gpt5mini"
+profile = "luna_gpt6"
 
 [title_summary]
-title_generation_profile = "luna_gpt5mini"
+title_generation_profile = "luna_gpt6"
 
 [server]
 enabled = true
@@ -146,7 +149,6 @@ Thin UI: `$HOME/.config/luna_thin_ui/server_config.toml`
 |----|---------|
 | `fetch` | URL → markdown |
 | `markitdown` | Office/PDF/URL → markdown |
-| `cosmic-llm-memory` | Luna history binary (`mcp_luna_history`, `COSMIC_LLM_DB_PATH`) |
 
 The shell, time, file (`read_text_file`, `write_file`, …) and skill (`get_skill_*`) tools are **embedded** (no MCP server); configure them under `[embedded_tools]` in `config.toml`. The file and skill tools also need `"filesystem"` / `"skills"` in the policy's `enabled_mcp`, and the file tools need `[embedded_tools.filesystem] allowed_directories`.
 
@@ -155,10 +157,10 @@ Example:
 ```json
 {
   "mcpServers": {
-    "cosmic-llm-memory": {
-      "command": "/home/USER/.local/share/cosmic_llm/bin/mcp_luna_history",
-      "args": [],
-      "env": { "COSMIC_LLM_DB_PATH": "/home/USER/.local/share/cosmic_llm/conversations.db" }
+    "fetch": {
+      "command": "uvx",
+      "args": ["mcp-server-fetch"],
+      "env": { "PYTHONIOENCODING": "utf-8" }
     }
   }
 }
@@ -214,7 +216,7 @@ Edit **`[tools_policies.default]`** (not the profile block):
 
 ```toml
 [tools_policies.default]
-enabled_mcp = ["filesystem", "cosmic-llm-memory"]
+enabled_mcp = ["filesystem", "fetch"]
 enabled_tools = ["*"]
 ```
 
@@ -291,7 +293,6 @@ journalctl --user -u luna-server.service -n 100 | grep -iE 'error|mcp|embedding|
 | MCP config | `$HOME/.local/share/cosmic_llm/mcp_config.json` |
 | System prompt | `$HOME/.local/share/cosmic_llm/system_prompt.md` |
 | Database | `$HOME/.local/share/cosmic_llm/conversations.db` |
-| Memory MCP binary | `$HOME/.local/share/cosmic_llm/bin/mcp_luna_history` |
 | Profiles / skills | `profiles/`, `skills/` under cosmic_llm |
 | Thin UI | `$HOME/.config/luna_thin_ui/server_config.toml` |
 | Service unit | `$HOME/.config/systemd/user/luna-server.service` |

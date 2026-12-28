@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- `luna-quick-setup` detects a running local Ollama and offers its installed
+  tool-capable models, checking that the context size is large enough for Luna
+- Setup can use a local Ollama embedding model for memory search
+- Setup no longer reuses a DeepSeek or OpenRouter key for memory embeddings,
+  which sent it to OpenAI; re-running setup removes such a key from the config
+- Setup no longer installs the `cosmic-llm-memory` MCP server, whose tools are
+  built into Luna; re-running setup removes it from `mcp_config.json`
+- Setup's model lists are up to date; several defaults had been shut down by
+  their vendors (OpenAI, DeepSeek, OpenRouter). Google AI Pro is no longer
+  offered: Google ended Gemini CLI access for consumer plans in June 2026
+- Requests follow what current models require: `max_completion_tokens` for
+  OpenAI, no `temperature` and support for thinking blocks on Claude, thought
+  signatures and function names on Gemini tool calls
+- Re-running setup keeps MCP servers you enabled yourself
+- Ollama replies now stream
+- `--reorganize-memories` also re-embeds attachments, and handles a changed
+  embedding size; the server warns at startup when a rebuild is needed
+
 ## 1.0.0 — 2026-12-27
 
 First public release.

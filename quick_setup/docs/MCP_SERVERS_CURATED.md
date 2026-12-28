@@ -27,12 +27,6 @@ Analysis of [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-server
 | markitdown | Files/URLs → markdown | `npx markitdown-mcp-npx` |
 | search | Web search (no API key) | `uvx free-search-mcp` |
 
-### Added by quick setup (not in catalog JSON)
-
-| id | Purpose | Notes |
-|----|---------|--------|
-| **cosmic-llm-memory** | Luna conversation DB via MCP | Binary `mcp_luna_history`; default **on** in quick setup; must be in `tools_policies.*.enabled_mcp` |
-
 ### Documented but not in catalog (need keys / setup)
 
 | Server | Setup |
@@ -40,7 +34,7 @@ Analysis of [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-server
 | Brave Search | `BRAVE_API_KEY` |
 | GitHub | Token |
 | Postgres / SQLite | Connection string |
-| Official MCP memory (knowledge graph) | Separate from Luna `cosmic-llm-memory` |
+| Official MCP memory (knowledge graph) | Separate from Luna's built-in memory |
 
 ---
 
@@ -48,7 +42,7 @@ Analysis of [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-server
 
 - **In JSON:** No API keys, no OAuth, no connection strings.
 - **Placeholders:** `{{HOME}}`, `{{COSMIC_LLM_DIR}}` expanded at setup time.
-- **Policy wiring:** `finalize_full_luna_config` sets `enabled_mcp` to the embedded `filesystem` and `skills` plus the selected ids (+ `cosmic-llm-memory` when opted in).
+- **Policy wiring:** `finalize_full_luna_config` sets `enabled_mcp` to the embedded `filesystem` and `skills` plus the selected ids.
 
 ---
 
@@ -76,5 +70,4 @@ Optional API-key-based options (higher quality / quota):
 
 - [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-servers)
 - [free-search-mcp](https://github.com/sweetcornna/free-search-mcp)
-- [mcp_luna_memory release](https://github.com/digit1024/mcp_luna_memory/releases/download/1.0/mcp_luna_history)
 - [MEMORY.md](MEMORY.md) – embedding, deep sleep, RAG

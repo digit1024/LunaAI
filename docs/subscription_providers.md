@@ -1,5 +1,11 @@
 # Subscription providers (Claude Pro · ChatGPT Plus · Google AI Pro)
 
+> **Google AI Pro/Ultra no longer works here.** Since 18 June 2026 Google
+> [doesn't serve](https://developers.google.com/gemini-code-assist/docs/deprecations)
+> consumer plans through the Gemini CLI login that `google_ai_pro` uses, so quick
+> setup doesn't offer it. Use a Gemini API key instead; `gemini-helium` has a free
+> tier. The backend remains for existing Gemini Code Assist Standard/Enterprise seats.
+
 Luna can use your existing **consumer subscriptions** for chat instead of
 per-token API keys. These backends speak the same OAuth flows the vendors'
 own CLIs use (vendored from [IronClaw](https://github.com/nearai/ironclaw) —
@@ -9,7 +15,7 @@ see `subscription_llm/VENDORED.md`):
 |--------------------|------------------------------------------|---------------------------------|------------------------------|
 | `claude_pro`       | Claude Pro/Max login **or** an API key   | none                            | auto-refreshing, indefinite  |
 | `chatgpt_plus`     | ChatGPT Plus/Pro                         | device code (phone browser OK)  | auto-refreshing, indefinite  |
-| `google_ai_pro`    | Google AI Pro/Ultra                      | URL + paste redirect            | auto-refreshing, indefinite  |
+| `google_ai_pro`    | Gemini Code Assist Standard/Enterprise   | URL + paste redirect            | auto-refreshing, indefinite  |
 
 Claude's short-lived login token is renewed by Luna itself (see
 "Renewing a Claude login" below), so a server no longer needs Claude Code to be
@@ -50,9 +56,9 @@ cached provider and re-reads the store).
 cd quick_setup && python -m quick_setup.main
 ```
 
-Pick one of the three "… (subscription, no API key)" providers. The wizard
+Pick one of the two "… (subscription, no API key)" providers. The wizard
 detects existing vendor CLI logins (`~/.codex/auth.json`,
-`~/.claude/.credentials.json`, `~/.gemini/oauth_creds.json`), explains what
+`~/.claude/.credentials.json`), explains what
 will happen, and for `claude_pro` offers to paste a `setup-token` value.
 It writes a preset like:
 
@@ -74,12 +80,12 @@ backend = "claude_pro"
 model = "claude-sonnet-5-6"
 api_key = ""                 # or "sk-ant-oat01-…" / "sk-ant-api03-…"
 
-# ChatGPT — pick "default" to auto-detect, or pin e.g. "gpt-5.5"
+# ChatGPT — pick "default" to auto-detect, or pin e.g. "gpt-6.2-sol"
 [model_presets.luna_chatgpt]
 backend = "chatgpt_plus"
 model = "default"
 
-# Google — model as usual
+# Google — Code Assist Standard/Enterprise seats only
 [model_presets.luna_gemini]
 backend = "google_ai_pro"
 model = "gemini-2.5-flash"

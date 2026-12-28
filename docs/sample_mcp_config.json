@@ -16,14 +16,6 @@
       "args": ["free-search-mcp"],
       "env": {}
     },
-    "cosmic-llm-memory": {
-      "command": "/home/youruser/.local/share/cosmic_llm/bin/mcp_luna_history",
-      "args": [],
-      "env": {
-        "COSMIC_LLM_DB_PATH": "/home/youruser/.local/share/cosmic_llm/conversations.db"
-      },
-      "serialize_calls": true
-    },
     "deepwiki": {
       "type": "http",
       "url": "https://mcp.deepwiki.com/mcp",

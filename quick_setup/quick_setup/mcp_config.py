@@ -1,6 +1,5 @@
 """
 MCP configuration: build mcp_config.json from catalog (no-setup servers only).
-Luna memory server is added separately when user opts in (requires binary path).
 """
 from __future__ import annotations
 
@@ -9,6 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+
+# Earlier versions of setup installed this history/memory server. The Luna server
+# now has the same tools built in.
+RETIRED_SERVER_IDS = ("cosmic-llm-memory",)
 
 
 def _expand_value(value: str, cosmic_llm_dir: Path) -> str:
@@ -57,20 +60,6 @@ def build_servers_from_catalog(
     return servers
 
 
-def build_luna_memory_server(
-    binary_path: str | Path,
-    cosmic_llm_db_path: str | Path | None = None,
-) -> dict[str, Any]:
-    """Build cosmic-llm-memory server entry (requires setup: binary path). Not in no-setup catalog."""
-    data_dir = paths.cosmic_llm_dir()
-    db_path = cosmic_llm_db_path or str(data_dir / "conversations.db")
-    return {
-        "command": str(binary_path),
-        "args": [],
-        "env": {"COSMIC_LLM_DB_PATH": str(db_path)},
-    }
-
-
 def load_mcp_config(config_path: Path | None = None) -> dict[str, Any]:
     """Load mcp_config.json. Returns { mcpServers: {} } if missing."""
     from . import paths
@@ -95,18 +84,14 @@ def save_mcp_config(
 
 def merge_mcp_servers(
     selected_catalog_ids: list[str],
-    add_luna_memory: bool = False,
-    luna_memory_binary: str | Path | None = None,
     cosmic_llm_dir: Path | None = None,
-    cosmic_llm_db_path: str | Path | None = None,
     catalog_path: Path | None = None,
     config_path: Path | None = None,
     merge: bool = True,
 ) -> dict[str, Any]:
     """
-    Build mcp_config with servers from catalog (selected_ids) and optionally
-    cosmic-llm-memory. If merge=True, load existing mcp_config and add only
-    missing servers.
+    Build mcp_config with servers from catalog (selected_ids). If merge=True, load
+    existing mcp_config, add only missing servers and drop retired ones.
     """
     data_dir = cosmic_llm_dir or paths.cosmic_llm_dir()
     servers = build_servers_from_catalog(
@@ -114,59 +99,16 @@ def merge_mcp_servers(
         cosmic_llm_dir=data_dir,
         catalog_path=catalog_path,
     )
-    if add_luna_memory and luna_memory_binary:
-        servers["cosmic-llm-memory"] = build_luna_memory_server(
-            luna_memory_binary,
-            cosmic_llm_db_path=cosmic_llm_db_path or str(data_dir / "conversations.db"),
-        )
     if merge:
         current = load_mcp_config(config_path)
-        existing = current.get("mcpServers", {})
+        existing = {
+            name: cfg
+            for name, cfg in current.get("mcpServers", {}).items()
+            if name not in RETIRED_SERVER_IDS
+        }
         for name, cfg in servers.items():
             if name not in existing:
                 existing[name] = cfg
         current["mcpServers"] = existing
         return current
     return {"mcpServers": servers}
-
-
-# Legacy: keep for any callers that expect the old “defaults” API
-def default_mcp_servers(
-    *,
-    mcp_luna_memory_binary: str | Path | None = None,
-    cosmic_llm_db_path: str | Path | None = None,
-) -> dict[str, Any]:
-    """Build default mcpServers dict (all catalog servers + Luna memory if path given)."""
-    catalog = load_mcp_catalog()
-    all_ids = [s["id"] for s in catalog.get("servers", []) if "id" in s]
-    servers = build_servers_from_catalog(
-        all_ids,
-        cosmic_llm_dir=None,
-        catalog_path=None,
-    )
-    if mcp_luna_memory_binary:
-        servers["cosmic-llm-memory"] = build_luna_memory_server(
-            mcp_luna_memory_binary,
-            cosmic_llm_db_path=cosmic_llm_db_path,
-        )
-    return servers
-
-
-def merge_default_mcp_servers(
-    *,
-    merge: bool = True,
-    mcp_luna_memory_binary: str | Path | None = None,
-    cosmic_llm_db_path: str | Path | None = None,
-    config_path: Path | None = None,
-) -> dict[str, Any]:
-    """Like merge_mcp_servers with all catalog servers selected and optional Luna memory."""
-    catalog = load_mcp_catalog()
-    all_ids = [s["id"] for s in catalog.get("servers", []) if "id" in s]
-    return merge_mcp_servers(
-        selected_catalog_ids=all_ids,
-        add_luna_memory=bool(mcp_luna_memory_binary),
-        luna_memory_binary=mcp_luna_memory_binary,
-        cosmic_llm_db_path=cosmic_llm_db_path,
-        config_path=config_path,
-        merge=merge,
-    )

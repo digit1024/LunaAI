@@ -14,7 +14,7 @@ from quick_setup.profile_creator import (
 )
 from quick_setup.prompts import get_personas, get_persona_path
 from quick_setup.deps import find_command, commands_required_for_mcp_catalog, ensure_commands
-from quick_setup.mcp_config import load_mcp_catalog, build_servers_from_catalog, build_luna_memory_server
+from quick_setup.mcp_config import load_mcp_catalog, build_servers_from_catalog
 from quick_setup.luna_features import (
     enabled_mcp_for_selection,
     finalize_full_luna_config,
@@ -52,7 +52,7 @@ def _check_subscription_providers():
         for pid, p in catalog["providers"].items()
         if p.get("auth") == "subscription"
     }
-    assert set(subs) == {"claude_pro", "chatgpt_plus", "google_ai_pro"}, subs.keys()
+    assert set(subs) == {"claude_pro", "chatgpt_plus"}, subs.keys()
     for pid, p in subs.items():
         assert p["backend"] == pid, f"{pid} backend mismatch"
         assert p.get("default_model_id") in [m["id"] for m in p["models"]], pid
@@ -113,8 +113,6 @@ def _check_mcp_config():
                 catalog_path=cat_path,
             )
             assert "fetch" in servers
-        mem = build_luna_memory_server("/bin/foo", cosmic_llm_db_path="/tmp/db")
-        assert mem["command"] == "/bin/foo"
 
 
 def _check_main_helpers():
@@ -129,8 +127,8 @@ def _check_main_helpers():
 
 def _check_luna_features():
     """luna_features."""
-    ids = enabled_mcp_for_selection(["filesystem"], True)
-    assert "cosmic-llm-memory" in ids
+    ids = enabled_mcp_for_selection(["fetch"])
+    assert "fetch" in ids
     assert embedding_api_key_from_chat("k", "openai") == "k"
     import tempfile
     with tempfile.TemporaryDirectory() as d:
