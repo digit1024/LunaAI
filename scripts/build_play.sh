@@ -57,7 +57,8 @@ for tool in flutter unzip "${java_bin}jarsigner" "${java_bin}keytool"; do
 done
 
 built="$root/mobile_app/build/app/outputs/bundle/release/app-release.aab"
-rm -f "$built"
+check_result="$(dirname "$built")/luna-CHECK-ONLY-do-not-upload.aab"
+rm -f "$built" "$check_result"
 (
     cd "$root/mobile_app"
     flutter build appbundle --release --target lib/main.dart \
@@ -79,9 +80,8 @@ for unwanted in Manifest.permission.CAPTURE_AUDIO_OUTPUT \
 done
 
 if $check_only; then
-    result="$(dirname "$built")/luna-CHECK-ONLY-do-not-upload.aab"
-    mv "$built" "$result"
-    echo "Check build finished: $result"
+    mv "$built" "$check_result"
+    echo "Check build finished: $check_result"
     echo "The signature was not checked. Do not upload this file."
     exit 0
 fi
