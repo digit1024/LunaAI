@@ -76,7 +76,7 @@ class GaplessAudioSink implements TtsAudioSink {
     AudioPlayerFactory playerFactory = _defaultPlayerFactory,
     this.fallbackDuration = const Duration(seconds: 120),
     this.watchdogGrace = const Duration(seconds: 15),
-    this.loadTimeout = const Duration(seconds: 8),
+    this.loadTimeout = const Duration(seconds: 3),
     this.audioContext,
     this.onClipStarted,
     this.onUnplayable,
@@ -92,7 +92,7 @@ class GaplessAudioSink implements TtsAudioSink {
   /// Called when a buffered clip fails to play. The next clip waits for it.
   final Future<void> Function(TtsAudioClip clip)? onUnplayable;
 
-  /// Longest time for a player to prepare a clip.
+  /// Longest time for a player to prepare a clip, which is in memory.
   final Duration loadTimeout;
 
   double _volume = 1.0;
@@ -394,7 +394,18 @@ class _Slot {
       }
     }
     await player.setVolume(volume);
-    await player.setSourceBytes(clip.bytes, mimeType: clip.mimeType);
+    // The player reports a clip it can't read as an event and goes on waiting.
+    final failed = Completer<void>();
+    final errors = player.eventStream.listen((_) {}, onError: (Object e) {
+      if (!failed.isCompleted) failed.completeError(e);
+    });
+    final ready =
+        player.setSourceBytes(clip.bytes, mimeType: clip.mimeType);
+    try {
+      await Future.any([ready, failed.future]);
+    } finally {
+      unawaited(errors.cancel());
+    }
     final reported = await player.getDuration();
     // The slot may have been invalidated (stop/dispose) while preparing.
     if (playToken != token) return;
