@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The server needs much less memory and starts replies sooner: the table for
+  counting tokens is built once instead of several times per message
 - `cosmic_llm --pair` shows a QR code in the terminal that connects the phone app.
   Set the server's public address with `public_host` in `[server]`, or use
   `--local` on your own network. The setup wizard asks for the address
