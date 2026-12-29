@@ -124,13 +124,10 @@ impl ServerHandler {
             let summaries: Vec<ConversationSummary> = conversations
                 .into_iter()
                 .map(|conv| ConversationSummary {
-                    id: conv.id.to_string(),
-                    title: conv.title.clone(),
-                    last_message_preview: conv
-                        .messages
-                        .last()
-                        .map(|msg| truncate_preview(&msg.content)),
-                    updated_at: conv.updated_at.timestamp(),
+                    id: conv.id,
+                    title: conv.title,
+                    last_message_preview: conv.preview.as_deref().map(truncate_preview),
+                    updated_at: conv.updated_at,
                     internal: conv.internal,
                 })
                 .collect();

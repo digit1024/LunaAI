@@ -187,6 +187,18 @@ pub struct AttachmentDocChunk<'a> {
     pub embedding: &'a [f32],
 }
 
+/// What a list of conversations shows of each one.
+#[derive(Debug, Clone)]
+pub struct ConversationListing {
+    pub id: String,
+    pub title: String,
+    /// Unix time of the last message, or of the creation without one.
+    pub updated_at: i64,
+    pub internal: bool,
+    /// The beginning of the last message.
+    pub preview: Option<String>,
+}
+
 /// Number of pooled reader connections for SELECT-only methods.
 const READER_CONNECTIONS: usize = 4;
 
@@ -470,6 +482,12 @@ impl SqliteStorage {
 
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at)",
+            [],
+        )?;
+
+        // Finds the last message of a conversation without reading the others.
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_conversation_created ON messages(conversation_id, created_at)",
             [],
         )?;
 
@@ -1244,49 +1262,44 @@ impl SqliteStorage {
         .optional()
     }
 
-    /// List conversations with pagination (offset, limit)
+    /// List conversations with pagination (offset, limit).
+    ///
+    /// Reads only the beginning of each last message. Clients ask for the list
+    /// after every reply, often for all of it: loading the messages took
+    /// hundreds of MB that the allocator did not give back.
     pub fn list_conversations_paginated(
         &self,
         offset: Option<usize>,
         limit: Option<usize>,
         include_internal: bool,
-    ) -> SqliteResult<Vec<Conversation>> {
+    ) -> SqliteResult<Vec<ConversationListing>> {
         let conn = self.r();
-        // Order by last_message DESC first (most recently updated), then created_at DESC
-        // Conversations with NULL last_message (no messages yet) appear at the end
-        let mut query = if include_internal {
-            "SELECT id, title, created_at, title_generated, profile_name, last_message, internal FROM conversations ORDER BY (last_message IS NULL), last_message DESC, created_at DESC".to_string()
-        } else {
-            "SELECT id, title, created_at, title_generated, profile_name, last_message, internal FROM conversations WHERE internal = 0 ORDER BY (last_message IS NULL), last_message DESC, created_at DESC".to_string()
+        // Most recently updated first; conversations without messages at the end.
+        let mut stmt = conn.prepare(
+            "SELECT c.id, c.title, COALESCE(c.last_message, c.created_at), c.internal,
+                    (SELECT substr(m.content, 1, 200) FROM messages m
+                      WHERE m.conversation_id = c.id
+                      ORDER BY m.created_at DESC, m.id DESC LIMIT 1)
+             FROM conversations c
+             WHERE ?1 OR c.internal = 0
+             ORDER BY (c.last_message IS NULL), c.last_message DESC, c.created_at DESC
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        // As before, an offset counts only together with a limit. -1: no limit.
+        let (limit, offset) = match limit {
+            Some(limit) => (limit as i64, offset.unwrap_or(0) as i64),
+            None => (-1, 0),
         };
-
-        if let Some(lim) = limit {
-            query.push_str(&format!(" LIMIT {}", lim));
-            if let Some(off) = offset {
-                query.push_str(&format!(" OFFSET {}", off));
-            }
-        }
-
-        let mut stmt = conn.prepare(&query)?;
-
-        let conversation_iter = stmt.query_map([], |row| {
-            Ok(Conversation {
+        let rows = stmt.query_map(params![include_internal, limit, offset], |row| {
+            Ok(ConversationListing {
                 id: row.get(0)?,
                 title: row.get(1)?,
-                created_at: row.get(2)?,
-                title_generated: row.get::<_, i32>(3)? != 0,
-                profile_name: row.get(4)?,
-                last_message: row.get(5)?,
-                internal: row.get::<_, i32>(6)? != 0,
+                updated_at: row.get(2)?,
+                internal: row.get::<_, i32>(3)? != 0,
+                preview: row.get(4)?,
             })
         })?;
-
-        let mut conversations = Vec::new();
-        for conversation in conversation_iter {
-            conversations.push(conversation?);
-        }
-
-        Ok(conversations)
+        rows.collect()
     }
 
     /// Delete a conversation and all its messages
@@ -2727,6 +2740,25 @@ mod tests {
 
         let all_list = storage.list_conversations_paginated(None, None, true)?;
         assert_eq!(all_list.len(), 2);
+
+        assert_eq!(default_list[0].preview.as_deref(), Some("public hello"));
+        storage.insert_message_with_metadata(
+            &public_id,
+            "assistant",
+            &format!("newest {}", "ż".repeat(5000)),
+            None,
+            &MessageMetadata::default(),
+        )?;
+        let empty_id = storage.insert_conversation_with_profile("Empty", None, false)?;
+        let list = storage.list_conversations_paginated(None, None, false)?;
+        assert_eq!(list[0].id, public_id, "without messages comes last");
+        let preview = list[0].preview.as_deref().unwrap();
+        assert!(preview.starts_with("newest ż"));
+        assert_eq!(preview.chars().count(), 200, "only the beginning is read");
+        assert_eq!((list[1].id.as_str(), &list[1].preview), (empty_id.as_str(), &None));
+        let page = storage.list_conversations_paginated(Some(1), Some(1), false)?;
+        assert_eq!((page.len(), &page[0].id), (1, &empty_id));
+        assert!(storage.delete_conversation(&empty_id)?);
 
         let public_search = storage.search_history("hello", 10, false)?;
         assert_eq!(public_search.len(), 1);

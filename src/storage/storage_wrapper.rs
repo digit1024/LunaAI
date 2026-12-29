@@ -127,63 +127,15 @@ impl Storage {
         }
     }
 
-    /// List conversations with pagination
+    /// List conversations with pagination, without their messages.
     pub fn list_conversations_paginated(
         &self,
         offset: Option<usize>,
         limit: Option<usize>,
         include_internal: bool,
-    ) -> SqliteResult<Vec<FileConversation>> {
-        let db_conversations =
-            self.sqlite
-                .list_conversations_paginated(offset, limit, include_internal)?;
-        let mut conversations = Vec::new();
-
-        for db_conv in db_conversations {
-            let id = Uuid::parse_str(&db_conv.id).map_err(|e| {
-                rusqlite::Error::InvalidParameterName(format!("Invalid UUID: {}", e))
-            })?;
-
-            let messages = self.sqlite.load_conversation(&db_conv.id)?;
-            let stored_messages: Vec<StoredMessage> = messages
-                .into_iter()
-                .map(|msg| StoredMessage {
-                    // Deterministic UUID from rowid ensures stable IDs across loads
-                    id: rowid_to_message_uuid(msg.id),
-                    role: msg.role,
-                    content: msg.content,
-                    timestamp: DateTime::from_timestamp(msg.created_at, 0).unwrap_or_else(Utc::now),
-                    tool_calls: msg.tool_calls,
-                    tool_call_id: msg.tool_call_id,
-                    tool_name: msg.tool_name,
-                    tool_status: msg.tool_status,
-                    tool_params_json: msg.tool_params_json.clone(),
-                    tool_result_json: msg.tool_result_json.clone(),
-                    reasoning_content: msg.reasoning_content.clone(),
-                    is_summary: msg.is_summary,
-                    is_summarized: msg.is_summarized,
-                    summarized_count: msg.summarized_count,
-                    attachments: msg.attachments.clone(),
-                })
-                .collect();
-
-            let updated_at_secs = db_conv.last_message.unwrap_or(db_conv.created_at);
-            let conversation = FileConversation {
-                id,
-                title: db_conv.title,
-                created_at: DateTime::from_timestamp(db_conv.created_at, 0)
-                    .unwrap_or_else(Utc::now),
-                updated_at: DateTime::from_timestamp(updated_at_secs, 0).unwrap_or_else(Utc::now),
-                messages: stored_messages,
-                turns: Vec::new(), // Turns are not yet migrated to SQLite
-                profile_name: db_conv.profile_name.clone(),
-                internal: db_conv.internal,
-            };
-
-            conversations.push(conversation);
-        }
-
-        Ok(conversations)
+    ) -> SqliteResult<Vec<super::sqlite_storage_simple::ConversationListing>> {
+        self.sqlite
+            .list_conversations_paginated(offset, limit, include_internal)
     }
 
     /// Update conversation title
