@@ -479,6 +479,23 @@ pub struct ServerConfig {
     /// Sliding window (seconds) for auth failure rate limiting.
     #[serde(default = "default_auth_rate_limit_window_secs")]
     pub auth_rate_limit_window_secs: u64,
+    /// Address clients reach the server at from outside, e.g. the name of the
+    /// reverse proxy or tunnel. Only used for pairing; read it with
+    /// `ServerConfig::public_host`, which validates it.
+    #[serde(default)]
+    pub public_host: Option<String>,
+    #[serde(default = "default_public_port")]
+    pub public_port: u16,
+    #[serde(default = "default_public_tls")]
+    pub public_tls: bool,
+}
+
+fn default_public_port() -> u16 {
+    443
+}
+
+fn default_public_tls() -> bool {
+    true
 }
 
 fn default_min_api_key_length() -> usize {
@@ -522,9 +539,14 @@ impl ServerConfig {
 
     /// Refuse network exposure without a strong server API key.
     pub fn validate_security(&self) -> Result<(), String> {
+        self.check_api_key().map_err(|e| format!("Refusing to start: {e}"))
+    }
+
+    /// Why the API key is not good enough, if so.
+    pub fn check_api_key(&self) -> Result<(), String> {
         if self.is_weak_api_key() {
             return Err(
-                "Refusing to start: [server].api_key is empty or uses the insecure default \"LUna\". \
+                "[server].api_key is empty or uses the insecure default \"LUna\". \
                  Set a strong api_key in config.toml (and matching thin UI server_config.toml)."
                     .to_string(),
             );
@@ -532,7 +554,7 @@ impl ServerConfig {
         let len = self.api_key.trim().chars().count();
         if len < self.min_api_key_length {
             return Err(format!(
-                "Refusing to start: [server].api_key is {len} characters; the minimum is {}. \
+                "[server].api_key is {len} characters; the minimum is {}. \
                  Generate a strong key (e.g. `openssl rand -hex 32`) or, if you accept the risk, \
                  lower [server].min_api_key_length.",
                 self.min_api_key_length
@@ -540,6 +562,69 @@ impl ServerConfig {
         }
         Ok(())
     }
+
+    /// The configured public host; `None` when unset or empty.
+    pub fn public_host(&self) -> Result<Option<&str>, String> {
+        let Some(host) = self.public_host.as_deref().filter(|h| !h.is_empty()) else {
+            return Ok(None);
+        };
+        validate_host(host).map_err(|e| format!("[server].public_host {e}"))?;
+        Ok(Some(host))
+    }
+}
+
+/// Accepts a bare DNS name, IPv4 or IPv6 address. The error reads as a
+/// continuation of the setting's name, and never repeats the value: someone
+/// may have pasted a password into it.
+pub fn validate_host(host: &str) -> Result<(), String> {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    let fail = |msg: &str| Err(msg.to_string());
+    if host.is_empty() {
+        return fail("is empty.");
+    }
+    if host.contains("://") {
+        return fail("must not include a scheme such as https://. Write only the name, e.g. luna.example.com.");
+    }
+    if host.contains('@') {
+        return fail("must not include a user name or password.");
+    }
+    if host.contains(['/', '\\', '?', '#']) {
+        return fail("must not include a path. Write only the name, e.g. luna.example.com.");
+    }
+    if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return fail("must not contain spaces.");
+    }
+    if host.contains(['[', ']']) {
+        return fail("must be an IPv6 address without brackets, e.g. 2001:db8::1, with the port set separately.");
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if ip.is_unspecified() {
+            return fail("is an address to listen on, not one a phone can connect to.");
+        }
+        return Ok(());
+    }
+    if host.contains(':') {
+        return fail("must not include a port (set it separately), or is not a valid IPv6 address.");
+    }
+    if !host.is_ascii() {
+        return fail("must use the ASCII form of an international name (xn--...).");
+    }
+    let valid_label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    // A name ending in a number is a mistyped IPv4 address, e.g. 192.168.1.300.
+    let numeric_end = host
+        .rsplit('.')
+        .next()
+        .is_some_and(|l| l.chars().all(|c| c.is_ascii_digit()));
+    if host.len() > 253 || !host.split('.').all(valid_label) || (numeric_end && host.parse::<Ipv4Addr>().is_err()) {
+        return fail("is not a valid host name or IP address.");
+    }
+    Ok(())
 }
 
 fn default_stream_timeout_secs() -> u64 {
@@ -582,6 +667,9 @@ impl Default for ServerConfig {
             min_api_key_length: default_min_api_key_length(),
             auth_rate_limit_max: default_auth_rate_limit_max(),
             auth_rate_limit_window_secs: default_auth_rate_limit_window_secs(),
+            public_host: None,
+            public_port: default_public_port(),
+            public_tls: default_public_tls(),
         }
     }
 }
@@ -1292,7 +1380,7 @@ impl AppConfig {
             .join("cosmic_llm")
     }
 
-    fn config_file_path() -> PathBuf {
+    pub fn config_file_path() -> PathBuf {
         Self::config_dir().join("config.toml")
     }
 
@@ -1508,6 +1596,46 @@ mod tests {
     #[test]
     fn default_host_is_localhost() {
         assert_eq!(ServerConfig::default().host, "127.0.0.1");
+    }
+
+    #[test]
+    fn public_address_is_optional() {
+        let old: ServerConfig = serde_json::from_str(r#"{"host":"0.0.0.0","port":9000}"#).unwrap();
+        assert_eq!(old.public_host(), Ok(None));
+        assert_eq!((old.public_port, old.public_tls), (443, true));
+
+        let empty = ServerConfig { public_host: Some(String::new()), ..Default::default() };
+        assert_eq!(empty.public_host(), Ok(None));
+    }
+
+    #[test]
+    fn validates_hosts() {
+        for ok in ["luna.example.com", "luna", "my_pi.lan", "192.168.1.5", "2001:db8::1", "xn--bcher-kva.example", "3com.example"] {
+            assert_eq!(validate_host(ok), Ok(()), "{ok}");
+        }
+        for (bad, hint) in [
+            ("https://luna.example.com", "scheme"),
+            ("user:hunter2@luna.example.com", "password"),
+            ("luna.example.com/chat", "path"),
+            ("luna.example.com?x", "path"),
+            ("luna example.com", "spaces"),
+            (" luna.example.com", "spaces"),
+            ("luna.example.com\n", "spaces"),
+            ("luna.example.com:8443", "port"),
+            ("[2001:db8::1]", "brackets"),
+            ("fe80::1%eth0", "IPv6"),
+            ("0.0.0.0", "listen"),
+            ("::", "listen"),
+            ("192.168.1.300", "not a valid"),
+            ("luna..example", "not a valid"),
+            ("-luna.example", "not a valid"),
+            ("bücher.example", "ASCII"),
+            ("", "empty"),
+        ] {
+            let err = validate_host(bad).unwrap_err();
+            assert!(err.contains(hint), "{bad:?}: {err}");
+            assert!(!err.contains("hunter2"), "{err}");
+        }
     }
 
     /// Regression: subscription presets legitimately omit `endpoint` and

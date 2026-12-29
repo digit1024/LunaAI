@@ -3,6 +3,7 @@ mod config;
 mod embeddings;
 mod llm;
 mod mcp;
+mod pairing;
 mod prompts;
 mod server;
 mod services;
@@ -37,6 +38,16 @@ struct Cli {
         help = "Rebuild the vector index: re-embed all memories and attachment chunks. Run after changing the embedding model. Requires [embedding] enabled."
     )]
     reorganize_memories: bool,
+
+    #[arg(
+        long,
+        conflicts_with_all = ["deep_sleep", "reorganize_memories"],
+        help = "Show a QR code that connects the phone app, and exit. It contains the API key"
+    )]
+    pair: bool,
+
+    #[command(flatten)]
+    pair_options: pairing::PairOptions,
 }
 
 /// Log file directory: `$XDG_STATE_HOME/luna/logs`, falling back to
@@ -139,11 +150,20 @@ pub fn tracing() -> Option<LoggingGuard> {
 }
 
 pub fn main() {
+    let cli = Cli::parse();
+
+    // Before logging starts: what this prints must never reach a log.
+    if cli.pair {
+        if let Err(err) = pairing::run(cli.config, &cli.pair_options) {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // Hold this guard for the whole process lifetime — dropping it stops
     // the non-blocking file appender's flush thread.
     let _logging_guard = tracing();
-
-    let cli = Cli::parse();
 
     if cli.deep_sleep {
         info!("Running manual deep sleep cycle");
@@ -266,6 +286,25 @@ async fn run_reorganize_memories(config_path: Option<PathBuf>) {
             tracing::error!(error = %e, "Reorganize failed");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::Cli;
+    use clap::Parser;
+
+    #[test]
+    fn pairing_flags() {
+        let ok = |args: &[&str]| Cli::try_parse_from([&["cosmic_llm"], args].concat()).is_ok();
+        assert!(ok(&[]));
+        assert!(ok(&["--pair", "--host", "x.example", "--port", "8443", "--tls", "false", "--show-key"]));
+        assert!(ok(&["--pair", "--local", "--host", "192.168.1.5"]));
+        assert!(!ok(&["--host", "0.0.0.0"]), "must not look like a bind address");
+        assert!(!ok(&["--local"]));
+        assert!(!ok(&["--pair", "--local", "--tls", "true"]));
+        assert!(!ok(&["--pair", "--port", "0"]));
+        assert!(!ok(&["--pair", "--deep-sleep"]));
     }
 }
 
