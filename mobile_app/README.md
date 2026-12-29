@@ -44,7 +44,7 @@ so contrast holds in both light and dark.
 **Reports.** Builds made with a `REPORT_URL` let users report AI messages and
 images to the developer; see [docs/report_api.md](../docs/report_api.md).
 
-**Settings.** Connection (host, port, API key, profile), voice configuration
+**Settings.** Connection (QR code, host, port, API key), voice configuration
 (below), and a vocabulary list that hints the STT model toward names and terms
 it would otherwise mangle.
 
@@ -76,9 +76,11 @@ setup without starting a conversation.
    flutter run
    ```
 
-No code edits needed for configuration: on first launch a setup screen asks
-for the server host, port (443 unless you change it), and API key. It starts
-empty and nothing is contacted before you enter a server. While developing you
+No code edits needed for configuration: on first launch a setup screen offers to
+scan the pairing QR code of your server or to paste the same code as text
+([docs/pairing.md](../docs/pairing.md)). You can also type in the host, port (443
+unless you change it), and API key. The screen starts empty and nothing is
+contacted before you choose a server. While developing you
 can fill it in, for example for a server on the machine that runs the emulator:
 
 ```bash

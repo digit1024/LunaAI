@@ -9,7 +9,11 @@ import '../../application/app_state.dart';
 import '../../core/config/build_config.dart';
 import '../../core/config/server_config.dart';
 import '../../data/http/server_transport.dart';
+import '../../pairing/pairing_code.dart';
+import '../../pairing/scan_camera.dart';
 import '../widgets/moon_logo.dart';
+import '../widgets/pairing_dialog.dart';
+import 'scan_code_screen.dart';
 
 class SetupScreen extends ConsumerStatefulWidget {
   const SetupScreen({super.key});
@@ -46,6 +50,47 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     if (problem == null) {
       unawaited(ref.read(appControllerProvider.notifier).connect());
     }
+  }
+
+  Future<void> _scan() async {
+    final code = await Navigator.of(context).push<PairingCode>(
+      MaterialPageRoute(builder: (_) => const ScanCodeScreen()),
+    );
+    if (code != null) await _pair(code);
+  }
+
+  Future<void> _paste() async {
+    final PairingCode code;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text ?? '';
+      if (text.trim().isEmpty) {
+        throw const PairingException(
+            'Copy the pairing code first. It begins with "luna://pair".');
+      }
+      code = PairingCode.parse(text);
+    } on PairingException catch (e) {
+      if (mounted) setState(() => _problem = e.message);
+      return;
+    } on PlatformException {
+      if (mounted) setState(() => _problem = 'Nothing could be pasted.');
+      return;
+    }
+    // It holds the API key, and other apps can read the clipboard.
+    unawaited(Clipboard.setData(const ClipboardData(text: '')));
+    await _pair(code);
+  }
+
+  Future<void> _pair(PairingCode code) async {
+    if (!mounted) return;
+    setState(() => _problem = null);
+    final app = ref.read(appControllerProvider.notifier);
+    final confirmed = await confirmPairing(
+      context,
+      code,
+      currentHost: ref.read(serverConfigProvider).host,
+    );
+    if (confirmed) unawaited(app.switchServer(code.toConfig()));
   }
 
   Future<void> _sendConfigToWatch() async {
@@ -174,7 +219,34 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 300),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (ref.watch(canScanProvider)) ...[
+                    FilledButton.icon(
+                      onPressed: _scan,
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('Scan QR code'),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  OutlinedButton.icon(
+                    onPressed: _paste,
+                    icon: const Icon(Icons.content_paste),
+                    label: const Text('Paste code'),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Your Luna server can show the pairing code.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Or enter it yourself',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 16),
                   TextField(
                     controller: _hostController,
                     keyboardType: TextInputType.url,
@@ -247,7 +319,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               ),
             ),
             const SizedBox(height: 24),
-            FilledButton(
+            FilledButton.tonal(
               onPressed: appState.connection == ConnectionStatus.connecting
                   ? null
                   : _connect,

@@ -74,10 +74,22 @@ manifest="$(unzip -p "$built" base/manifest/AndroidManifest.xml | tr -d '\0')"
 [[ "$manifest" != *android.hardware.type.watch* ]] \
     || fail "The bundle is marked as a watch app: phones could not install it."
 for unwanted in Manifest.permission.CAPTURE_AUDIO_OUTPUT \
-    android.permission.RECEIVE_BOOT_COMPLETED android.permission.BLUETOOTH; do
+    android.permission.RECEIVE_BOOT_COMPLETED android.permission.BLUETOOTH \
+    android.permission.WRITE_EXTERNAL_STORAGE \
+    android.permission.READ_EXTERNAL_STORAGE; do
     [[ "$manifest" != *"$unwanted"* ]] \
         || fail "The bundle asks for $unwanted, see src/phone/AndroidManifest.xml."
 done
+# For scanning the pairing code. The scan needs no camera on the phone, and must
+# not bring in a library that reports to Google.
+[[ "$manifest" == *android.permission.CAMERA* ]] \
+    || fail "The bundle lacks the camera permission: scanning can't work."
+for feature in android.hardware.camera android.hardware.camera.any \
+    android.hardware.camera.autofocus; do
+    [[ "$manifest" == *"$feature"* ]] \
+        || fail "$feature must be declared as not required, see src/main/AndroidManifest.xml."
+done
+[[ "$manifest" != *com.google.mlkit* ]] || fail "The bundle contains ML Kit."
 
 if $check_only; then
     mv "$built" "$check_result"

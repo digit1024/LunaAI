@@ -556,6 +556,20 @@ class AppController extends Notifier<AppState> {
     wsClient.send(ClientCommand.deleteMemory(id));
   }
 
+  /// Connects to another server. Nothing of the previous one stays on screen.
+  Future<void> switchServer(ServerConfig config) async {
+    await ref.read(serverConfigProvider.notifier).ensureLoaded();
+    openSetup(); // gives up an attempt to connect
+    _onConnectionLost();
+    _endReply();
+    ref.read(serverConfigProvider.notifier).replaceWith(config);
+    state = AppState.initial().copyWith(
+      pane: ActivePane.setup,
+      backgrounded: state.backgrounded,
+    );
+    await connect();
+  }
+
   /// Opens the connection settings; an attempt to connect is given up.
   void openSetup() {
     if (_connecting) {

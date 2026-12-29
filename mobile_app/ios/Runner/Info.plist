@@ -45,6 +45,8 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Luna uses the camera to scan the pairing code of your server.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Luna needs access to your microphone for voice conversation mode.</string>
 </dict>

@@ -80,9 +80,10 @@ class ServerConfig {
   }
 
   /// True for loopback / emulator hosts that typically speak plain HTTP.
-  bool get isLocalRestHost => _isLoopback(host);
+  bool get isLocalRestHost => isLoopback(host);
 
-  static bool _isLoopback(String host) {
+  /// Traffic to these never leaves the device.
+  static bool isLoopback(String host) {
     final h = host.toLowerCase();
     return h == 'localhost' ||
         h == '10.0.2.2' ||
@@ -97,7 +98,7 @@ class ServerConfig {
   /// Whether the app may load [uri], on the Luna server or anywhere else.
   bool allowsUri(Uri uri) =>
       uri.isScheme('https') ||
-      (uri.isScheme('http') && (allowUnencrypted || _isLoopback(uri.host)));
+      (uri.isScheme('http') && (allowUnencrypted || isLoopback(uri.host)));
 
   /// WebSocket addresses to try, in order.
   List<Uri> websocketUris() => [
@@ -283,6 +284,13 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
       await _storeApiKey(prefs, key);
       await prefs.remove(_apiKeyKey);
     });
+  }
+
+  /// Takes all settings at once, e.g. from a pairing code.
+  void replaceWith(ServerConfig config) {
+    state = config;
+    _saveToPrefs();
+    updateApiKey(config.apiKey);
   }
 
   void updateAllowUnencrypted(bool value) {

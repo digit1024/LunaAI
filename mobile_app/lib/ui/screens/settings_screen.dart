@@ -81,7 +81,7 @@ class SettingsScreen extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.dns_outlined),
             title: const Text('Connection'),
-            subtitle: const Text('Server address and API key'),
+            subtitle: const Text('Server address, API key and QR code'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () {
               final navigator = Navigator.of(context);

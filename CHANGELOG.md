@@ -47,6 +47,9 @@
 - The connecting screen names the server, says when it tries again or gives up,
   and leads to the connection settings at any time
 - Status and navigation bar icons can be read in every theme
+- Connect by scanning the pairing QR code of your server, or paste the code. The
+  app shows the address and asks before it connects. The camera is used for
+  nothing else and its picture stays on the phone
 - The app starts without a server in every build and contacts nothing before you
   enter one. The port is 443 unless you change it
 - Voice mode no longer loses the beginning of an answer. The first sentence is

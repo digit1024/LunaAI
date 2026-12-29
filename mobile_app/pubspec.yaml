@@ -34,6 +34,8 @@ dependencies:
   flutter_slidable: ^3.1.2
   flutter_web_auth_2: ^6.1.0
   url_launcher: ^6.3.3
+  camera: ^0.12.2
+  zxing2: ^0.2.4
 
 dev_dependencies:
   flutter_test:

@@ -55,9 +55,9 @@ android {
         }
     }
 
-    if (!isWatchBuild) {
-        sourceSets.release.manifest.srcFile 'src/phone/AndroidManifest.xml'
-    }
+    sourceSets.release.manifest.srcFile(isWatchBuild
+            ? 'src/watch/AndroidManifest.xml'
+            : 'src/phone/AndroidManifest.xml')
 
     buildTypes {
         release {

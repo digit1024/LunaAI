@@ -20,6 +20,9 @@ class AppPermissions {
         : 'Voice mode needs the microphone.';
   }
 
+  /// Opens the page of this app in the system settings.
+  Future<void> openSettings() async => openAppSettings();
+
   /// Asks once whether notifications are fine (Android 13+ requires it).
   /// Returns true when the user has just agreed; nothing depends on it.
   Future<bool> askForNotifications() async {

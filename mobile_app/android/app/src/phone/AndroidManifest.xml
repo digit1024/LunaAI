@@ -6,6 +6,8 @@
      The removed permissions come from plugins and are not used:
      - flutter_sound: BLUETOOTH, and a misspelled CAPTURE_AUDIO_OUTPUT. Talking
        through a Bluetooth microphone needs only MODIFY_AUDIO_SETTINGS.
+     - camera: WRITE_EXTERNAL_STORAGE, which also brings READ_EXTERNAL_STORAGE.
+       The app takes no pictures.
      - flutter_foreground_task: starting its service after a reboot.
 
      scripts/build_play.sh checks that all of this is gone. -->
@@ -21,6 +23,12 @@
         tools:node="remove" />
     <uses-permission
         android:name="Manifest.permission.CAPTURE_AUDIO_OUTPUT"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
         tools:node="remove" />
     <uses-permission
         android:name="android.permission.RECEIVE_BOOT_COMPLETED"
