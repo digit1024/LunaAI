@@ -4,7 +4,7 @@
 
 - `cosmic_llm --pair` shows a QR code in the terminal that connects the phone app.
   Set the server's public address with `public_host` in `[server]`, or use
-  `--local` on your own network.
+  `--local` on your own network. The setup wizard asks for the address
 - `GET /api/pairing` returns that address (never the key) to signed-in clients
 - Android: the app is now `io.github.digit1024.luna`. It installs next to the old
   one instead of updating it; uninstall that one and enter the connection again

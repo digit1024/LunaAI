@@ -22,7 +22,7 @@ One-shot, **opinionated** setup so a user can quickly start using **full Luna**:
 4. **API key** – Hidden input; warns if empty. Skipped for Ollama, where setup instead loads the model and checks its real context size (see below). Subscription providers instead check for existing vendor CLI logins and walk you through sign-in / `claude setup-token` (see `docs/subscription_providers.md` in the repo).
 5. **Personality** – Luna / Vera / Jude; installs system + profile prompts.
 6. **Temperature / max tokens / profile name** – Writes preset + profile (tools policy placeholder).
-7. **Server** – Host, port, API key; thin UI `server_config.toml`.
+7. **Server** – Host, port, API key; thin UI `server_config.toml`. Optional public address (`public_host`, `public_port`) for connecting the phone with `cosmic_llm --pair`; re-running setup keeps it.
 8. **Skills** – Installs `self_config` skill for the embedded skills tool.
 9. **MCP** – Pick catalog servers (`[all]` default).
 10. **Full Luna** – Memory RAG + deep sleep + auto titles **`[Y/n]` default yes**; for non-OpenAI chat, offers a local Ollama embedding model or prompts for an OpenAI embedding API key.

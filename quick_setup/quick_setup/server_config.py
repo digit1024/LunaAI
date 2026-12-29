@@ -39,9 +39,17 @@ def merge_server_into_config(
     api_key: str = "",
     config_path: Path | None = None,
     stream_timeout_secs: int = SERVER_DEFAULTS["stream_timeout_secs"],
+    public_host: str = "",
+    public_port: int = 443,
 ) -> str:
-    """Merge [server] into config.toml. Returns the api_key written (generated if blank)."""
+    """
+    Merge [server] into config.toml. Returns the api_key written (generated if blank).
+    A blank public_host keeps the public address that is already there.
+    """
     data = load_config(config_path)
+    public = {k: v for k, v in data.get("server", {}).items() if k.startswith("public_")}
+    if public_host:
+        public.update(public_host=public_host, public_port=_clamp_port(public_port))
     key = (api_key or "").strip() or _generate_api_key()
     data["server"] = {
         **SERVER_DEFAULTS,
@@ -49,6 +57,7 @@ def merge_server_into_config(
         "port": _clamp_port(port),
         "api_key": key,
         "stream_timeout_secs": stream_timeout_secs,
+        **public,
     }
     save_config(data, config_path)
     return key
