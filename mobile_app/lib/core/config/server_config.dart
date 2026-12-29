@@ -1,10 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../utils/platform_utils.dart';
 
 class ServerConfig {
   final String host;
@@ -23,31 +20,26 @@ class ServerConfig {
     this.allowUnencrypted = false,
   });
 
-  /// Release builds start empty: everyone connects to their own server.
-  /// Other builds point at a server on the development machine.
-  factory ServerConfig.defaults({bool release = kReleaseMode}) {
-    if (release) {
-      return const ServerConfig(
-        host: '',
-        port: 8080,
-        apiKey: '',
+  /// The port of a server with HTTPS.
+  static const int defaultPort = 443;
+
+  /// Empty: everyone connects to their own server, and nothing is contacted
+  /// before one is entered. For development a build that is not a release can
+  /// be filled in with `--dart-define=LUNA_DEV_HOST=…`, `LUNA_DEV_PORT` and
+  /// `LUNA_DEV_KEY`.
+  factory ServerConfig.defaults({bool release = kReleaseMode}) => ServerConfig(
+        host: release ? '' : const String.fromEnvironment('LUNA_DEV_HOST'),
+        port: release
+            ? defaultPort
+            : const int.fromEnvironment('LUNA_DEV_PORT',
+                defaultValue: defaultPort),
+        apiKey: release ? '' : const String.fromEnvironment('LUNA_DEV_KEY'),
         profile: 'default',
       );
-    }
-    var host = '127.0.0.1';
-    if (!kIsWeb && Platform.isAndroid) {
-      host = '10.0.2.2'; // Android emulator special IP
-    } else if (isDesktop) {
-      host = '127.0.0.1'; // Desktop platforms (Linux/Windows/macOS)
-    }
-    // Web and other platforms also default to 127.0.0.1
-    return ServerConfig(
-      host: host,
-      port: 8080,
-      apiKey: 'LUna',
-      profile: 'default',
-    );
-  }
+
+  /// What earlier development builds were filled in with, not a server that
+  /// somebody chose.
+  bool get isOldPlaceholder => host == '10.0.2.2' && apiKey == 'LUna';
 
   /// Returns secure WebSocket URI (wss://) – WebSocket route is /ws
   Uri websocketUriSecure() {
@@ -212,7 +204,16 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
         profile: profile ?? ServerConfig.defaults().profile,
         allowUnencrypted: allowUnencrypted ?? false,
       );
+      if (state.isOldPlaceholder) await _forget(prefs);
     }
+  }
+
+  Future<void> _forget(SharedPreferences prefs) async {
+    state = ServerConfig.defaults();
+    for (final key in [_hostKey, _portKey, _apiKeyKey, _allowUnencryptedKey]) {
+      await prefs.remove(key);
+    }
+    await _storeApiKey(prefs, '');
   }
 
   Future<String?> _loadApiKey(SharedPreferences prefs) async {

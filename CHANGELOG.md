@@ -47,6 +47,8 @@
 - The connecting screen names the server, says when it tries again or gives up,
   and leads to the connection settings at any time
 - Status and navigation bar icons can be read in every theme
+- The app starts without a server in every build and contacts nothing before you
+  enter one. The port is 443 unless you change it
 - Voice mode no longer loses the beginning of an answer. The first sentence is
   requested before the rest, a busy speech service gets more tries, and a part it
   still fails to speak is read by the phone's own voice. If that is not possible

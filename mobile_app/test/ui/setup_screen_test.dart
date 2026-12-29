@@ -98,6 +98,33 @@ void main() {
     expect(find.text('TLS did not work'), findsOneWidget);
   });
 
+  testWidgets('a clean install is empty and contacts nothing', (tester) async {
+    await pump(tester, const SetupScreen(), prefs: const {});
+    await tester.pump(const Duration(minutes: 1));
+    final config = container.read(serverConfigProvider);
+    expect((config.host, config.port, config.apiKey), ('', 443, ''));
+    expect(container.read(appControllerProvider).pane, ActivePane.setup);
+    expect(socket.attempts, isEmpty);
+    expect(find.text('443'), findsWidgets);
+    expect(find.textContaining('10.0.2.2'), findsNothing);
+  });
+
+  testWidgets('the values of old development builds are no server',
+      (tester) async {
+    await pump(tester, const SetupScreen(), prefs: {
+      'server_host': '10.0.2.2',
+      'server_port': 8080,
+      'server_api_key': 'LUna',
+    });
+    await tester.pump(const Duration(minutes: 1));
+    expect(socket.attempts, isEmpty);
+    expect(container.read(serverConfigProvider).host, isEmpty);
+    expect(container.read(serverConfigProvider).port, 443);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('server_host'), isNull);
+    expect(prefs.getBool('server_api_key_saved'), isNull);
+  });
+
   testWidgets('a saved server is connected to at startup', (tester) async {
     await pump(tester, const SizedBox(), prefs: {
       'server_host': 'a.example',

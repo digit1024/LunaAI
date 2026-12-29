@@ -192,6 +192,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Port',
+                      hintText: '443',
                       border: OutlineInputBorder(),
                     ),
                     onChanged: (value) {

@@ -42,13 +42,15 @@ void main() {
     );
   });
 
-  test('release builds start without a server', () {
-    final config = ServerConfig.defaults(release: true);
-    expect(config.host, isEmpty);
-    expect(config.apiKey, isEmpty);
-    expect(config.allowUnencrypted, isFalse);
-    expect(config.problem, isNotNull);
-    expect(ServerConfig.defaults(release: false).problem, isNull);
+  test('every build starts without a server, on the HTTPS port', () {
+    for (final release in [true, false]) {
+      final config = ServerConfig.defaults(release: release);
+      expect(config.host, isEmpty);
+      expect(config.port, 443);
+      expect(config.apiKey, isEmpty);
+      expect(config.allowUnencrypted, isFalse);
+      expect(config.problem, isNotNull);
+    }
   });
 
   test('finds what is wrong with the settings', () {

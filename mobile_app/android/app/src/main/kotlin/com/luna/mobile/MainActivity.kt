@@ -91,7 +91,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "sendConfigToWatch" -> {
                     val host = call.argument<String>("host") ?: ""
-                    val port = call.argument<Int>("port") ?: 8080
+                    val port = call.argument<Int>("port") ?: 443
                     val apiKey = call.argument<String>("apiKey") ?: ""
                     sendConfigToWear(host, port, apiKey, result)
                 }

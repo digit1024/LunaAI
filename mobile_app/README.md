@@ -77,9 +77,16 @@ setup without starting a conversation.
    ```
 
 No code edits needed for configuration: on first launch a setup screen asks
-for the server host, port, and API key. Debug builds are filled in for the
-emulator (`10.0.2.2:8080` reaches a server on the host machine); release builds
-start empty. The same screen can push the connection config to a paired watch.
+for the server host, port (443 unless you change it), and API key. It starts
+empty and nothing is contacted before you enter a server. While developing you
+can fill it in, for example for a server on the machine that runs the emulator:
+
+```bash
+flutter run --dart-define=LUNA_DEV_HOST=10.0.2.2 --dart-define=LUNA_DEV_PORT=8080 \
+  --dart-define=LUNA_DEV_KEY=your-key
+```
+
+Release builds ignore these values. The same screen can push the connection config to a paired watch.
 Everything is changeable later under Settings → Connection.
 
 The app connects over HTTPS/WSS only. For a server without TLS on a network you

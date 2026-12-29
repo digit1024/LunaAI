@@ -55,7 +55,7 @@ class _WearSetupScreenState extends ConsumerState<WearSetupScreen> {
     try {
       final map = jsonDecode(data as String) as Map<String, dynamic>;
       final host = map['host'] as String? ?? '';
-      final port = (map['port'] as int?) ?? 8080;
+      final port = (map['port'] as int?) ?? ServerConfig.defaultPort;
       final apiKey = map['apiKey'] as String? ?? '';
 
       setState(() {
@@ -102,7 +102,7 @@ class _WearSetupScreenState extends ConsumerState<WearSetupScreen> {
 
   void _saveAndConnect() {
     final host = _hostController.text.trim();
-    final port = int.tryParse(_portController.text.trim()) ?? 8080;
+    final port = int.tryParse(_portController.text.trim()) ?? ServerConfig.defaultPort;
     final apiKey = _apiKeyController.text.trim();
 
     if (host.isEmpty) {
@@ -111,11 +111,17 @@ class _WearSetupScreenState extends ConsumerState<WearSetupScreen> {
       );
       return;
     }
+    if (apiKey.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('API key is required')),
+      );
+      return;
+    }
 
     final config = ServerConfig(
       host: host,
       port: port,
-      apiKey: apiKey.isEmpty ? 'LUna' : apiKey,
+      apiKey: apiKey,
       profile: 'default',
     );
 
@@ -317,7 +323,7 @@ class _WearSetupScreenState extends ConsumerState<WearSetupScreen> {
             controller: _portController,
             decoration: const InputDecoration(
               labelText: 'Port',
-              hintText: '8080',
+              hintText: '443',
               isDense: true,
             ),
             keyboardType: TextInputType.number,
@@ -328,7 +334,6 @@ class _WearSetupScreenState extends ConsumerState<WearSetupScreen> {
             controller: _apiKeyController,
             decoration: const InputDecoration(
               labelText: 'API Key',
-              hintText: 'LUna',
               isDense: true,
             ),
             style: const TextStyle(fontSize: 12),
