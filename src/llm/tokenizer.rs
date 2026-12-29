@@ -23,7 +23,8 @@ pub enum TokenizerType {
 /// Token counter with model-specific tokenization
 pub struct TokenCounter {
     tokenizer_type: TokenizerType,
-    cl100k_encoder: Option<tiktoken_rs::CoreBPE>, // Cached encoder
+    /// Shared by the whole process: it takes some 25 MB and 100 ms to build.
+    cl100k_encoder: Option<&'static tiktoken_rs::CoreBPE>,
 }
 
 /// Typical cost of one image; providers charge about 250-1600 tokens.
@@ -39,7 +40,7 @@ impl TokenCounter {
         };
 
         if matches!(counter.tokenizer_type, TokenizerType::Cl100kBase | TokenizerType::Anthropic) {
-            counter.cl100k_encoder = tiktoken_rs::cl100k_base().ok();
+            counter.cl100k_encoder = Some(tiktoken_rs::cl100k_base_singleton());
         }
 
         counter
@@ -51,7 +52,7 @@ impl TokenCounter {
     pub fn cl100k() -> Self {
         Self {
             tokenizer_type: TokenizerType::Cl100kBase,
-            cl100k_encoder: tiktoken_rs::cl100k_base().ok(),
+            cl100k_encoder: Some(tiktoken_rs::cl100k_base_singleton()),
         }
     }
 
@@ -327,7 +328,14 @@ mod tests {
         let safe_limit = counter.get_safe_context_limit(&preset);
         assert_eq!(safe_limit, 102_400);
     }
+
+    /// Building it for every count left hundreds of MB behind on a Raspberry Pi.
+    #[test]
+    fn counters_share_one_encoder() {
+        let a = TokenCounter::cl100k().cl100k_encoder.unwrap();
+        let b = std::thread::spawn(|| TokenCounter::cl100k().cl100k_encoder.unwrap())
+            .join()
+            .unwrap();
+        assert!(std::ptr::eq(a, b));
+    }
 }
-
-
-
