@@ -543,6 +543,34 @@ class TestServerConfig:
         merge_server_into_config(api_key="secret", config_path=path, stream_timeout_secs=1800)
         assert load_config(path)["server"]["stream_timeout_secs"] == 1800
 
+    def test_public_address_survives_a_new_setup(self, tmp_config_dir):
+        from quick_setup.profile_creator import load_config
+        from quick_setup.server_config import merge_server_into_config
+        path = tmp_config_dir / "config.toml"
+        merge_server_into_config(api_key="secret", config_path=path)
+        assert "public_host" not in load_config(path)["server"]
+        merge_server_into_config(
+            api_key="secret", config_path=path, public_host="luna.example.com", public_port=8443
+        )
+        merge_server_into_config(api_key="secret", config_path=path)
+        server = load_config(path)["server"]
+        assert (server["public_host"], server["public_port"]) == ("luna.example.com", 8443)
+
+    @pytest.mark.parametrize(
+        "current, answers, expected",
+        [
+            ({}, [""], ("", 443)),
+            ({}, ["https://x.example/", "x.example", ""], ("x.example", 443)),
+            ({"public_host": "old.example", "public_port": 8443}, ["", ""], ("old.example", 8443)),
+            ({}, ["x.example", "444"], ("x.example", 444)),
+        ],
+    )
+    def test_ask_public_address(self, monkeypatch, current, answers, expected):
+        from quick_setup.main import _ask_public_address
+        replies = iter(answers)
+        monkeypatch.setattr("builtins.input", lambda _: next(replies))
+        assert _ask_public_address(current) == expected
+
     def test_write_thin_ui_server_config(self, tmp_path):
         from quick_setup.server_config import write_thin_ui_server_config
         path = tmp_path / "server_config.toml"

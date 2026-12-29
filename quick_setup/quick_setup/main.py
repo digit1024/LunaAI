@@ -236,6 +236,23 @@ def _ask_server() -> tuple[str, int, str]:
     return host, port, api_key
 
 
+def _ask_public_address(current: dict[str, Any]) -> tuple[str, int]:
+    """Address for `cosmic_llm --pair`, which checks it in detail. Blank = none."""
+    print("\n  Public address of this server, if it has one with HTTPS (reverse proxy, tunnel).")
+    print("  Used to connect your phone with a QR code.")
+    known = current.get("public_host", "")
+    while True:
+        host = input(f"  Name, e.g. luna.example.com [{known or 'none'}]: ").strip() or known
+        if not any(c in host for c in "/@[] "):
+            break
+        print("  Only the name, without https://, a path or a user name.")
+    if not host:
+        return "", 443
+    default_port = current.get("public_port", 443)
+    raw = input(f"  Public port [{default_port}]: ").strip()
+    return host, int(raw) if raw.isdigit() else default_port
+
+
 def _mcp_catalog_path() -> Path:
     return _project_root() / "catalog" / "mcp_servers.json"
 
@@ -323,6 +340,7 @@ def _print_setup_summary(
     if feature_summary.get("deep_sleep_on"):
         print("  Test deep sleep:  cosmic_llm --deep-sleep")
     print("\n  Connect: run luna-thin (or: cargo run -p luna_thin_ui from LunaAI repo).")
+    print("  Connect your phone: cosmic_llm --pair (shows a QR code with your API key)")
     print("  Done.")
 
 
@@ -440,12 +458,18 @@ def run() -> None:
 
     # 4) Server
     host, port, server_api_key = _ask_server()
+    public_host, public_port = _ask_public_address(load_config().get("server", {}))
     server_options: dict[str, Any] = {}
     if backend == "ollama":
         server_options["stream_timeout_secs"] = ollama.STREAM_TIMEOUT_SECS
         print("  Note: without a GPU, the first reply can take several minutes.")
     server_api_key = merge_server_into_config(
-        host=host, port=port, api_key=server_api_key, **server_options
+        host=host,
+        port=port,
+        api_key=server_api_key,
+        public_host=public_host,
+        public_port=public_port,
+        **server_options,
     )
     thin_ui_path = write_thin_ui_server_config(host=host, port=port, api_key=server_api_key)
     connect_host = thin_ui_connect_host(host)

@@ -215,6 +215,11 @@ api_key = "change-me-openssl-rand-hex-32-please-change-me"  # >= 32 chars, requi
 # min_api_key_length = 32    # startup refuses shorter keys
 # auth_rate_limit_max = 30   # failed auths per IP within the window -> HTTP 429
 # auth_rate_limit_window_secs = 300
+# Address your phone reaches the server at, e.g. your reverse proxy or tunnel.
+# Only used by `cosmic_llm --pair`, which shows a QR code for the phone app.
+# public_host = "luna.example.com"  # only a name or IP address: no https://, port or path
+# public_port = 443
+# public_tls = true                 # false = the key and chats travel unencrypted
 # stream_timeout_secs = 600
 # tool_call_timeout_secs = 240
 

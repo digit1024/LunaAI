@@ -165,6 +165,48 @@ the watch, `./deploy_wear.sh`. On Debian-ish systems you can also build `.deb`
 packages for the server, wizard, and desktop client with
 `./packaging/build_debs.sh` — see [packaging/README.md](packaging/README.md).
 
+### Connect your phone
+
+The server can show a QR code that fills in the phone app's connection settings.
+Tell it once which address the phone can reach it at, in the `[server]` section
+of `~/.local/share/cosmic_llm/config.toml`:
+
+```toml
+public_host = "luna.example.com"   # your reverse proxy or tunnel; no https://
+# public_port = 443
+# public_tls = true
+```
+
+Then run this on the server and scan the code with the app:
+
+```bash
+cosmic_llm --pair
+```
+
+It only reads the config, so a running server is not disturbed, and changing
+`public_host` needs no restart. **The code contains your API key: don't
+photograph or share it.** The link inside is described in
+[docs/pairing.md](docs/pairing.md).
+
+On a headless server, run it over SSH as the user Luna runs as. The `.deb`
+package installs the binary as `/usr/bin/cosmic_llm`; a source build leaves it in
+the repository:
+
+```bash
+ssh -t you@server /usr/bin/cosmic_llm --pair
+ssh -t you@server proj/LunaAI/target/release/cosmic_llm --pair   # source build
+```
+
+Not sure which one is running? `systemctl --user cat luna-server` shows it in
+`ExecStart` (`luna-server` is the service the wizard installs). If that line has
+`--config PATH`, add the same to the `--pair` command.
+
+| Option | |
+|---|---|
+| `--host`, `--port`, `--tls true\|false` | Another address, this time only |
+| `--local` | Connect over the local network. **Unencrypted**, so only on a network you trust; the server must listen on it (`host = "0.0.0.0"`) |
+| `--show-key` | Also print the key and the link, to paste instead of scan |
+
 ### A word on server security
 
 The server speaks plaintext HTTP/WS — there is no built-in TLS. An
@@ -173,7 +215,7 @@ keys), and failed auth attempts are rate-limited per IP. Keep the default
 loopback bind, or terminate TLS with a reverse proxy (caddy, nginx, cloudflared)
 before exposing it to a network. The phone connects over your LAN or a tunnel.
 
-Other CLI modes: `--config PATH`, `--deep_sleep` (one memory-maintenance cycle),
+Other CLI modes: `--pair` (see above), `--config PATH`, `--deep_sleep` (one memory-maintenance cycle),
 `--reorganize_memories` (rebuild memory vectors; needs `[embedding]` enabled).
 
 ## Screenshots

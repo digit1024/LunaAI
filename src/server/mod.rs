@@ -42,6 +42,10 @@ async fn launch(options: ServerOptions) -> Result<()> {
         .validate_security()
         .map_err(|msg| anyhow::anyhow!(msg))?;
     warn_if_default_profile_unresolved(&config);
+    // Only pairing needs it, so a mistake there doesn't stop the server.
+    if let Err(e) = config.server.public_host() {
+        tracing::warn!("{e} Pairing a phone will not work until this is fixed.");
+    }
 
     let prompt_manager = load_prompt_manager(&config);
     let (sqlite_settings, embedding_provider) = build_sqlite_and_embedding_settings(&config);
