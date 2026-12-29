@@ -1,0 +1,7 @@
+<resources>
+    <!-- Dark navigation bar icons exist since Android 8.1 (8.0 only in code). -->
+    <style name="Theme.LunaMobile" parent="Theme.LunaMobile.Base">
+        <item name="android:navigationBarColor">@color/splash_lagoon</item>
+        <item name="android:windowLightNavigationBar">@bool/splash_is_light</item>
+    </style>
+</resources>

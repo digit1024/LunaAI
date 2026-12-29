@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from AppPalette, see lib/core/theme/splash_resources.dart -->
+<resources>
+    <color name="splash_lagoon">#101416</color>
+    <color name="splash_lagoon_black">#000000</color>
+    <color name="splash_ocean">#10131C</color>
+    <color name="splash_ocean_black">#000000</color>
+    <color name="splash_midnight">#121318</color>
+    <color name="splash_midnight_black">#000000</color>
+    <color name="splash_aurora">#15121C</color>
+    <color name="splash_aurora_black">#000000</color>
+    <color name="splash_orchid">#1B1017</color>
+    <color name="splash_orchid_black">#000000</color>
+    <color name="splash_rose">#191113</color>
+    <color name="splash_rose_black">#000000</color>
+    <color name="splash_ember">#1E100D</color>
+    <color name="splash_ember_black">#000000</color>
+    <color name="splash_honey">#191206</color>
+    <color name="splash_honey_black">#000000</color>
+    <color name="splash_forest">#10140F</color>
+    <color name="splash_forest_black">#000000</color>
+    <color name="splash_mint">#0F1512</color>
+    <color name="splash_mint_black">#000000</color>
+    <color name="splash_mocha">#19120D</color>
+    <color name="splash_mocha_black">#000000</color>
+    <color name="splash_graphite">#131313</color>
+    <color name="splash_graphite_black">#000000</color>
+    <bool name="splash_is_light">false</bool>
+</resources>

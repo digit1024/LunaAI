@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Modify this file to customize your launch splash screen -->
+<!-- Start screen up to Android 11; the same picture as the system splash of
+     Android 12 and as ConnectingScreen. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@android:color/black" />
-
-    <!-- Logo centered on splash screen -->
-    <item>
-        <bitmap
-            android:gravity="center"
-            android:src="@drawable/launch_image" />
-    </item>
+    <item android:drawable="@color/splash_lagoon" />
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:drawable="@drawable/splash_moon"
+        android:gravity="center" />
 </layer-list>

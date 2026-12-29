@@ -185,6 +185,9 @@ class AppState extends Equatable {
   final String staticToken; // Ephemeral token for static file URLs (from HealthOk)
   final int
       connectionAttempt; // Current attempt (1, 2, 3) or 0 if not connecting
+  /// Connecting at the start of the app failed. The pane is [ActivePane.setup];
+  /// the phone offers another try before it shows the settings.
+  final bool startFailed;
   final bool isVoiceModeActive;
   final VoiceModeState voiceModeState;
   final String? voiceModeError;
@@ -222,6 +225,7 @@ class AppState extends Equatable {
     required this.currentProfile,
     required this.staticToken,
     required this.connectionAttempt,
+    this.startFailed = false,
     required this.isVoiceModeActive,
     required this.voiceModeState,
     this.voiceModeError,
@@ -285,6 +289,7 @@ class AppState extends Equatable {
     String? currentProfile,
     String? staticToken,
     int? connectionAttempt,
+    bool? startFailed,
     bool? isVoiceModeActive,
     VoiceModeState? voiceModeState,
     Object? voiceModeError = _voiceErrorUnset,
@@ -319,6 +324,7 @@ class AppState extends Equatable {
       currentProfile: currentProfile ?? this.currentProfile,
       staticToken: staticToken ?? this.staticToken,
       connectionAttempt: connectionAttempt ?? this.connectionAttempt,
+      startFailed: startFailed ?? this.startFailed,
       isVoiceModeActive: isVoiceModeActive ?? this.isVoiceModeActive,
       voiceModeState: voiceModeState ?? this.voiceModeState,
       voiceModeError: identical(voiceModeError, _voiceErrorUnset)
@@ -358,6 +364,7 @@ class AppState extends Equatable {
         currentProfile,
         staticToken,
         connectionAttempt,
+        startFailed,
         isVoiceModeActive,
         voiceModeState,
         voiceModeError,

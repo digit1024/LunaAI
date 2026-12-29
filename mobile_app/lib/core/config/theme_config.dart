@@ -59,16 +59,24 @@ class ThemeConfigNotifier extends Notifier<ThemeConfig> {
 
   @override
   ThemeConfig build() {
+    final initial = ref.watch(initialThemeConfigProvider);
+    if (initial != null) {
+      _loadFuture = Future<void>.value();
+      return initial;
+    }
     _loadFuture = _loadFromPrefs();
     return ThemeConfig.defaults();
   }
 
   Future<void> ensureLoaded() => _loadFuture;
 
-  Future<void> _loadFromPrefs() async {
+  Future<void> _loadFromPrefs() async => state = await read();
+
+  /// The saved choice.
+  static Future<ThemeConfig> read() async {
     final prefs = await SharedPreferences.getInstance();
     // Unknown names (e.g. after a downgrade) fall back to the defaults.
-    state = ThemeConfig(
+    return ThemeConfig(
       preference:
           ThemePreference.values.asNameMap()[prefs.getString(_themeKey)] ??
               ThemePreference.system,
@@ -109,6 +117,9 @@ class ThemeConfigNotifier extends Notifier<ThemeConfig> {
     setTheme(next);
   }
 }
+
+/// The saved choice when it was read before the first frame, see main.dart.
+final initialThemeConfigProvider = Provider<ThemeConfig?>((_) => null);
 
 final themeConfigProvider =
     NotifierProvider<ThemeConfigNotifier, ThemeConfig>(

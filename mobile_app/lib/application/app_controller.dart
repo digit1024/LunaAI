@@ -120,6 +120,10 @@ class AppController extends Notifier<AppState> {
   bool _voiceSession = false;
   bool _checkingConnection = false;
   bool _connecting = false;
+
+  /// Grows when connecting is given up, so that an attempt still under way
+  /// notices.
+  int _connectRun = 0;
   bool _isUploading = false;
   
   /// Tracks current assistant bubble ID for streaming
@@ -137,7 +141,7 @@ class AppController extends Notifier<AppState> {
   /// Callback to populate input field after retry truncation
   void Function(String)? onRetryInputReady;
 
-  static const int _maxConnectionAttempts = 3;
+  static const int maxConnectionAttempts = 3;
   static const Duration _connectionRetryDelay = Duration(seconds: 2);
   static const Duration _aliveCheckTimeout = Duration(seconds: 4);
   static const int _memoriesListLimit = 100;
@@ -154,7 +158,7 @@ class AppController extends Notifier<AppState> {
     unawaited(connect());
   }
 
-  /// Attempts to connect up to [_maxConnectionAttempts] times.
+  /// Attempts to connect up to [maxConnectionAttempts] times.
   /// Shows "connecting" screen with attempt count.
   /// Falls back to setup screen if all attempts fail.
   /// 
@@ -163,7 +167,10 @@ class AppController extends Notifier<AppState> {
   Future<void> connect({bool silent = false}) async {
     if (_connecting) return; // Prevent concurrent connect calls
     _connecting = true;
+    final run = ++_connectRun;
+    bool givenUp() => run != _connectRun;
     await ref.read(serverConfigProvider.notifier).ensureLoaded();
+    if (givenUp()) return;
 
     // First run: ask for the server instead of trying to reach one.
     if (ref.read(serverConfigProvider).problem != null) {
@@ -175,6 +182,7 @@ class AppController extends Notifier<AppState> {
             ? 'The saved API key could not be read. Please enter it again.'
             : null,
         connectionAttempt: 0,
+        startFailed: false,
       );
       return;
     }
@@ -184,20 +192,22 @@ class AppController extends Notifier<AppState> {
     // Cancel any existing subscription to prevent duplicates
     await _subscription?.cancel();
     _subscription = null;
+    if (givenUp()) return;
 
     final config = ref.read(serverConfigProvider);
     final currentPane = state.pane; // Preserve current pane for silent mode
-    final wasInChat = state.pane == ActivePane.chat;
-    final activeConversationId = state.activeConversation?.id; // Preserve active conversation
+    // Trying again after a failed start is still the start.
+    final atStart = currentPane == ActivePane.connecting || state.startFailed;
     Object? lastError;
 
-    for (int attempt = 1; attempt <= _maxConnectionAttempts; attempt++) {
+    for (int attempt = 1; attempt <= maxConnectionAttempts; attempt++) {
       // Only change pane to connecting if not in silent mode and not already on a meaningful screen
       if (!silent && (currentPane == ActivePane.setup || currentPane == ActivePane.connecting)) {
         state = state.copyWith(
           pane: ActivePane.connecting,
           error: null,
           connectionAttempt: attempt,
+          startFailed: false,
         );
       } else if (!silent) {
         // Show connection attempt but keep current pane
@@ -208,13 +218,14 @@ class AppController extends Notifier<AppState> {
       } else {
         // Silent mode - only update connection attempt internally, don't change UI
         state = state.copyWith(
-          error: null,
+          error: state.startFailed ? state.error : null,
           connectionAttempt: attempt,
         );
       }
 
       try {
         await wsClient.connect(config);
+        if (givenUp()) return;
 
         // Listen for events
         _subscription = wsClient.events.listen(_handleEvent);
@@ -229,12 +240,14 @@ class AppController extends Notifier<AppState> {
         _connecting = false;
         return; // Success!
       } catch (e) {
+        if (givenUp()) return;
         debugPrint('Connection attempt $attempt failed: $e');
         lastError = e;
 
-        if (attempt < _maxConnectionAttempts) {
+        if (attempt < maxConnectionAttempts) {
           // Wait before retry
           await Future<void>.delayed(_connectionRetryDelay);
+          if (givenUp()) return;
         }
       }
     }
@@ -249,9 +262,10 @@ class AppController extends Notifier<AppState> {
         connection: ConnectionStatus.error,
         error: lastError is ServerUnreachableException
             ? lastError.message
-            : 'Could not connect after $_maxConnectionAttempts attempts.\n'
+            : 'Could not connect after $maxConnectionAttempts attempts.\n'
                 'Please check server settings and try again.',
         connectionAttempt: 0,
+        startFailed: atStart,
       );
     } else {
       // Silent mode failure - preserve pane but show error
@@ -538,8 +552,18 @@ class AppController extends Notifier<AppState> {
     wsClient.send(ClientCommand.deleteMemory(id));
   }
 
+  /// Opens the connection settings; an attempt to connect is given up.
   void openSetup() {
-    state = state.copyWith(pane: ActivePane.setup);
+    if (_connecting) {
+      _connectRun++;
+      _connecting = false;
+      wsClient.cancelConnect();
+      state = state.copyWith(
+        connection: ConnectionStatus.error,
+        connectionAttempt: 0,
+      );
+    }
+    state = state.copyWith(pane: ActivePane.setup, startFailed: false);
   }
 
   /// Clear the info toast message after it has been shown.
@@ -908,6 +932,7 @@ class AppController extends Notifier<AppState> {
         currentProfile: event.profile, // Track server's current profile
         staticToken: event.staticToken,
         connectionAttempt: 0, // Clear connection attempt on success
+        startFailed: false,
       );
       // Only send listConversations if we're changing to conversations pane
       // Don't auto-load conversation if user is already in a chat
@@ -939,6 +964,7 @@ class AppController extends Notifier<AppState> {
           connection: ConnectionStatus.error,
           error: event.message,
           pane: ActivePane.setup,
+          startFailed: false,
           streaming: false,
         );
       }

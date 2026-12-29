@@ -94,6 +94,18 @@ void main() {
     });
   }
 
+  test('an attempt that was given up does not open a connection', () async {
+    final client = LunaWsClient();
+    addTearDown(client.dispose);
+    final local = config.copyWith(host: '127.0.0.1');
+    final pending = client.connect(local);
+    client.cancelConnect();
+    await expectLater(pending, throwsStateError);
+    expect(client.isConnected, isFalse);
+    await client.connect(local);
+    expect(client.isConnected, isTrue);
+  });
+
   test('a refused connection does not suggest giving up encryption', () async {
     await server.close(force: true);
     await expectLater(

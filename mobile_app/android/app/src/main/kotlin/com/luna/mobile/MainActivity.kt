@@ -1,15 +1,18 @@
 package com.luna.mobile
 
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.drawable.ColorDrawable
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.AcousticEchoCanceler
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognizerIntent
@@ -26,6 +29,7 @@ class MainActivity : FlutterActivity() {
     // Receives config pushed from the phone — used when this APK runs on the watch
     private val CONFIG_SYNC_CHANNEL = "com.luna.mobile.wear/config_sync"
     private val VOICE_AUDIO_CHANNEL = "com.luna.mobile/voice_audio"
+    private val APPEARANCE_CHANNEL = "com.luna.mobile/appearance"
     private val SPEECH_REQUEST_CODE = 100
     private var pendingResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -36,6 +40,34 @@ class MainActivity : FlutterActivity() {
             val json = String(event.data, Charsets.UTF_8)
             mainHandler.post { configEventSink?.success(json) }
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // The first Flutter frame shows the same moon in the same place, so
+            // the splash goes at once instead of sliding away.
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
+    }
+
+    /**
+     * Makes the next start look like the app: light or dark as chosen in Luna,
+     * and in the colours of its theme. Both are remembered by Android 12+.
+     */
+    private fun applyAppearance(mode: String, splashTheme: String, background: Int) {
+        // Seen behind Flutter, e.g. while the window changes its size.
+        window.setBackgroundDrawable(ColorDrawable(background))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val nightMode = when (mode) {
+            "light" -> UiModeManager.MODE_NIGHT_NO
+            "dark" -> UiModeManager.MODE_NIGHT_YES
+            else -> UiModeManager.MODE_NIGHT_AUTO // for an app: like the system
+        }
+        // No restart: the activity handles uiMode changes itself.
+        getSystemService(UiModeManager::class.java).setApplicationNightMode(nightMode)
+        val theme = resources.getIdentifier(splashTheme, "style", packageName)
+        if (theme != 0) splashScreen.setSplashScreenTheme(theme)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -62,6 +94,22 @@ class MainActivity : FlutterActivity() {
                     val port = call.argument<Int>("port") ?: 8080
                     val apiKey = call.argument<String>("apiKey") ?: ""
                     sendConfigToWear(host, port, apiKey, result)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APPEARANCE_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                "apply" -> {
+                    applyAppearance(
+                        call.argument<String>("mode") ?: "system",
+                        call.argument<String>("splashTheme") ?: "",
+                        // Dart sends colours above Int.MAX_VALUE as Long.
+                        call.argument<Number>("background")?.toInt() ?: 0,
+                    )
+                    result.success(null)
                 }
                 else -> result.notImplemented()
             }

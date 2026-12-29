@@ -10,6 +10,9 @@ import '../../core/config/server_config.dart';
 /// Name of the switch on the connection screen; error messages refer to it.
 const kAllowUnencryptedLabel = 'Allow unencrypted connection';
 
+/// Nothing more is known than that there was no answer.
+const kServerUnreachable = "Can't reach the Luna server";
+
 /// The Luna server could not be reached. [message] can be shown as is.
 class ServerUnreachableException implements Exception {
   const ServerUnreachableException(this.message);
@@ -82,13 +85,12 @@ String connectionErrorMessage(ServerConfig config, Object? error) {
     case final status:
       return 'The server answered $status. Check the address and port.';
   }
-  if (!isTlsFailure(error)) return "Can't reach the Luna server";
+  if (!isTlsFailure(error)) return kServerUnreachable;
   final address = '${config.host}:${config.port}';
   if (config.allowsPlainText) {
     return "Can't reach the Luna server at $address, encrypted or not.";
   }
   return "Can't open an encrypted connection to $address. The server needs "
-      'HTTPS with a valid certificate, for example from a reverse proxy. '
-      'If it has none and you trust the network, turn on '
-      '"$kAllowUnencryptedLabel" in Settings > Connection.';
+      'HTTPS with a valid certificate. If it has none and you trust the '
+      'network, turn on "$kAllowUnencryptedLabel" in the connection settings.';
 }

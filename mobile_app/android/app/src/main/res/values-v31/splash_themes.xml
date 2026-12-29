@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from AppPalette, see lib/core/theme/splash_resources.dart -->
+<resources>
+    <style name="Splash_lagoon" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_lagoon</item>
+    </style>
+    <style name="Splash_lagoon_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_lagoon_black</item>
+    </style>
+    <style name="Splash_ocean" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_ocean</item>
+    </style>
+    <style name="Splash_ocean_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_ocean_black</item>
+    </style>
+    <style name="Splash_midnight" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_midnight</item>
+    </style>
+    <style name="Splash_midnight_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_midnight_black</item>
+    </style>
+    <style name="Splash_aurora" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_aurora</item>
+    </style>
+    <style name="Splash_aurora_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_aurora_black</item>
+    </style>
+    <style name="Splash_orchid" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_orchid</item>
+    </style>
+    <style name="Splash_orchid_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_orchid_black</item>
+    </style>
+    <style name="Splash_rose" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_rose</item>
+    </style>
+    <style name="Splash_rose_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_rose_black</item>
+    </style>
+    <style name="Splash_ember" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_ember</item>
+    </style>
+    <style name="Splash_ember_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_ember_black</item>
+    </style>
+    <style name="Splash_honey" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_honey</item>
+    </style>
+    <style name="Splash_honey_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_honey_black</item>
+    </style>
+    <style name="Splash_forest" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_forest</item>
+    </style>
+    <style name="Splash_forest_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_forest_black</item>
+    </style>
+    <style name="Splash_mint" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_mint</item>
+    </style>
+    <style name="Splash_mint_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_mint_black</item>
+    </style>
+    <style name="Splash_mocha" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_mocha</item>
+    </style>
+    <style name="Splash_mocha_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_mocha_black</item>
+    </style>
+    <style name="Splash_graphite" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_graphite</item>
+    </style>
+    <style name="Splash_graphite_black" parent="Theme.LunaMobile">
+        <item name="android:windowSplashScreenBackground">@color/splash_graphite_black</item>
+    </style>
+</resources>

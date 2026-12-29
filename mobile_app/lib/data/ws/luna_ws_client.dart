@@ -34,6 +34,10 @@ class LunaWsClient {
 
   bool _isStreaming = false;
 
+  /// Grows with every connect and cancel; an older attempt that still gets
+  /// through is closed.
+  int _connectRun = 0;
+
   Stream<ServerEvent> get events => _eventController.stream;
   bool get isConnected => _channel != null && !_disposed;
   
@@ -53,13 +57,17 @@ class LunaWsClient {
   /// Throws [ServerUnreachableException] if connection fails - caller should
   /// handle retries.
   Future<void> connect(ServerConfig config) async {
+    final run = ++_connectRun;
     _config = config;
     await _disposeChannel();
     _disposed = false;
-    await _openChannel();
+    await _openChannel(run);
   }
 
-  Future<void> _openChannel() async {
+  /// Gives up connecting. The pending [connect] ends with an error.
+  void cancelConnect() => _connectRun++;
+
+  Future<void> _openChannel(int run) async {
     final config = _config;
     if (config == null) {
       throw Exception('No server config provided');
@@ -73,17 +81,16 @@ class LunaWsClient {
     await requestFirst(config, config.websocketUris(), (uri) async {
       debugPrint('🔌 Connecting to $uri');
       final channel = IOWebSocketChannel.connect(uri, headers: headers);
-      _channel = channel;
-      try {
-        await channel.ready.timeout(
-          _connectionTimeout,
-          onTimeout: () => throw TimeoutException(
-              'Connection timed out', _connectionTimeout),
-        );
-      } catch (_) {
-        _channel = null;
-        rethrow;
+      await channel.ready.timeout(
+        _connectionTimeout,
+        onTimeout: () => throw TimeoutException(
+            'Connection timed out', _connectionTimeout),
+      );
+      if (run != _connectRun) {
+        unawaited(channel.sink.close());
+        throw StateError('Connecting was given up');
       }
+      _channel = channel;
       debugPrint('✅ WebSocket connected via ${uri.scheme}://');
       _setupChannelSubscription(channel);
     });

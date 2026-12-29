@@ -1,0 +1,10 @@
+<resources>
+    <!-- The system splash of Android 12+. MainActivity picks one of the themes in
+         splash_themes.xml for the next start; this one is for the first. -->
+    <style name="Theme.LunaMobile" parent="Theme.LunaMobile.Base">
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightNavigationBar">@bool/splash_is_light</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_lagoon</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_moon</item>
+    </style>
+</resources>

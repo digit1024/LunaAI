@@ -39,6 +39,15 @@
 - `--reorganize-memories` also re-embeds attachments, and handles a changed
   embedding size; the server warns at startup when a rebuild is needed
 
+## Android 1.0.1
+
+- The app starts with one picture: the Luna moon on the background of your own
+  theme, from the first moment until the server answers. Before Android 12 the
+  first moment follows the system's light or dark mode instead
+- The connecting screen names the server, says when it tries again or gives up,
+  and leads to the connection settings at any time
+- Status and navigation bar icons can be read in every theme
+
 ## 1.0.0 — 2026-12-27
 
 First public release.

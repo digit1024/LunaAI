@@ -9,6 +9,7 @@ import '../../application/app_state.dart';
 import '../../core/config/build_config.dart';
 import '../../core/config/server_config.dart';
 import '../../data/http/server_transport.dart';
+import '../widgets/moon_logo.dart';
 
 class SetupScreen extends ConsumerStatefulWidget {
   const SetupScreen({super.key});
@@ -128,6 +129,8 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const MoonLogo(size: 96),
+            const SizedBox(height: 16),
             Text(
               'Welcome to Luna',
               style: Theme.of(context).textTheme.headlineMedium,

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from AppPalette, see lib/core/theme/splash_resources.dart -->
+<resources>
+    <color name="splash_lagoon">#F7FAFC</color>
+    <color name="splash_lagoon_black">#F7FAFC</color>
+    <color name="splash_ocean">#FAF8FF</color>
+    <color name="splash_ocean_black">#FAF8FF</color>
+    <color name="splash_midnight">#FBF8FF</color>
+    <color name="splash_midnight_black">#FBF8FF</color>
+    <color name="splash_aurora">#FEF7FF</color>
+    <color name="splash_aurora_black">#FEF7FF</color>
+    <color name="splash_orchid">#FFF8F9</color>
+    <color name="splash_orchid_black">#FFF8F9</color>
+    <color name="splash_rose">#FFF8F7</color>
+    <color name="splash_rose_black">#FFF8F7</color>
+    <color name="splash_ember">#FFF8F6</color>
+    <color name="splash_ember_black">#FFF8F6</color>
+    <color name="splash_honey">#FFF8F3</color>
+    <color name="splash_honey_black">#FFF8F3</color>
+    <color name="splash_forest">#F7FBF1</color>
+    <color name="splash_forest_black">#F7FBF1</color>
+    <color name="splash_mint">#F5FBF6</color>
+    <color name="splash_mint_black">#F5FBF6</color>
+    <color name="splash_mocha">#FFF8F5</color>
+    <color name="splash_mocha_black">#FFF8F5</color>
+    <color name="splash_graphite">#F9F9F9</color>
+    <color name="splash_graphite_black">#F9F9F9</color>
+    <bool name="splash_is_light">true</bool>
+</resources>
