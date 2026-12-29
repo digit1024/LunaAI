@@ -7,6 +7,13 @@
   request and refuses the next one with "retry later" (402). The app now waits,
   tries again and then asks for one part at a time, instead of switching to the
   phone's voice. When the credit has really run out, voice mode says so.
+- **Mobile 1.0.2: answers sound like one speech, not like single sentences.**
+  Online voices now get text in a few large pieces instead of one request per
+  sentence. A piece is put together at the last moment at which its sound still
+  arrives in time; the app learns how fast the service and the voice are. A very
+  short first sentence takes the next one along. Captions still follow the
+  sentences, and after an interruption Luna is told only what was really heard
+- Mobile 1.0.2: Luna pauses between list items and after headings
 - The server needs much less memory: listing conversations, which clients do after
   every reply, no longer loads all their messages
 - Replies start sooner and leave less memory behind: the table for counting tokens

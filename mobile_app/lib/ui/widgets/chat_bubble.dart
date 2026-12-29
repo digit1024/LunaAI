@@ -440,7 +440,7 @@ class _TtsPlayButtonState extends ConsumerState<_TtsPlayButton> {
       await ttsProvider.stop();
       setState(() => _isPlaying = false);
     } else {
-      final cleanText = prepareMessageForTts(widget.text);
+      final cleanText = prepareMessageForTts(widget.text, paragraphs: true);
 
       if (cleanText.isNotEmpty) {
         setState(() => _isPlaying = true);

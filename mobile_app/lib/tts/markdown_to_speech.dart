@@ -14,7 +14,9 @@ class MarkdownToSpeechConverter {
   );
 
   /// Converts [markdown] to speech-friendly plain text.
-  String convert(String markdown) {
+  ///
+  /// [paragraphs] keeps a line break between paragraphs.
+  String convert(String markdown, {bool paragraphs = false}) {
     final trimmed = markdown.trim();
     if (trimmed.isEmpty) return '';
 
@@ -22,7 +24,7 @@ class MarkdownToSpeechConverter {
     final nodes = _document.parseLines(lines);
     final buffer = StringBuffer();
     _visitNodes(nodes, buffer, blockSep: '\n\n');
-    return _postProcess(buffer.toString());
+    return _postProcess(buffer.toString(), paragraphs);
   }
 
   void _visitNodes(List<md.Node> nodes, StringBuffer buffer, {String blockSep = ' '}) {
@@ -66,7 +68,6 @@ class MarkdownToSpeechConverter {
         _visitChildren(node, buffer);
       case 'br':
         buffer.write(' ');
-      case 'p':
       case 'h1':
       case 'h2':
       case 'h3':
@@ -74,6 +75,14 @@ class MarkdownToSpeechConverter {
       case 'h5':
       case 'h6':
       case 'li':
+        _visitChildren(node, buffer);
+        _endWithPause(buffer);
+      case 'ul':
+      case 'ol':
+        // Also after the text that a nested list follows.
+        _endWithPause(buffer);
+        _visitChildren(node, buffer);
+      case 'p':
       case 'blockquote':
       case 'strong':
       case 'em':
@@ -82,8 +91,6 @@ class MarkdownToSpeechConverter {
       case 'tr':
       case 'th':
       case 'td':
-      case 'ul':
-      case 'ol':
       case 'dl':
       case 'dt':
       case 'dd':
@@ -101,6 +108,28 @@ class MarkdownToSpeechConverter {
     if (children == null || children.isEmpty) return;
     _visitNodes(children, buffer, blockSep: ' ');
   }
+
+  /// Adds a full stop unless what was written so far ends in punctuation, so
+  /// that the voice pauses there.
+  static void _endWithPause(StringBuffer buffer) {
+    // An address at the end is not spoken and would take the full stop along.
+    final text = buffer.toString().replaceAll(_url, '');
+    final spoken = text.trimRight();
+    if (spoken.isEmpty) return;
+    final gap = text.substring(spoken.length);
+    buffer
+      ..clear()
+      ..write(endWithPause(spoken))
+      ..write(gap);
+  }
+
+  static final _url = RegExp(r'https?://\S+');
+
+  /// [text] with a full stop, unless it ends in punctuation already.
+  static String endWithPause(String text) =>
+      text.isEmpty || RegExp('[.!?…:;,][\\s"\'”’»)\\]*_]*\$').hasMatch(text)
+          ? text
+          : '$text.';
 
   void _visitImage(md.Element element, StringBuffer buffer) {
     if (!_config.imageAltOnly) return;
@@ -216,14 +245,14 @@ class MarkdownToSpeechConverter {
         tag == 'svg';
   }
 
-  String _postProcess(String text) {
+  String _postProcess(String text, bool paragraphs) {
     var result = text;
 
     result = result.replaceAll(
       RegExp(r'^\[[^\]]+\]:\s+\S+\s*$', multiLine: true),
       '',
     );
-    result = result.replaceAll(RegExp(r'https?://\S+'), '');
+    result = result.replaceAll(_url, '');
     result = result.replaceAllMapped(
       RegExp(r'<(https?://[^>]+)>'),
       (_) => '',
@@ -245,9 +274,13 @@ class MarkdownToSpeechConverter {
     result = result.replaceAll(RegExp(r'\n{3,}'), '\n\n');
     result = result.replaceAll(RegExp(r'[ \t]+'), ' ');
     result = result.replaceAll(RegExp(r' *\n *'), '\n');
-    result = result.replaceAll(RegExp(r'\n+'), '. ');
-    result = result.replaceAll(RegExp(r'\.(\s*\.)+'), '. ');
-    result = result.replaceAll(RegExp(r'\s+\.'), '.');
+    final lines = result.split(RegExp(r'\n+'));
+    result = [
+      for (final (i, line) in lines.indexed)
+        i < lines.length - 1 ? endWithPause(line) : line,
+    ].join(paragraphs ? '\n' : ' ');
+    result = result.replaceAll(RegExp(r'\.([ \t]*\.)+'), '. ');
+    result = result.replaceAll(RegExp(r'[ \t]+\.'), '.');
 
     return result.trim();
   }

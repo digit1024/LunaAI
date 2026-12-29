@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import 'tts_audio_sink.dart';
+import 'tts_text_chunker.dart';
 
 /// Produces the audio for one text chunk, or `null` when there is nothing to
 /// play for it. Throw [TtsSynthesisFailure] to signal a retryable error.
@@ -115,6 +117,10 @@ class TtsPlaybackPipeline {
     this.onFallback,
     this.onFallbackStarted,
     this.onChunkFailed,
+    this.splitFailedAbove,
+    this.onAnswered,
+    this.onRepair,
+    this.onClipLost,
     this.log = _defaultLog,
   })  : _synthesize = synthesize,
         _sink = sink;
@@ -158,6 +164,20 @@ class TtsPlaybackPipeline {
 
   final TtsChunkFailureHandler? onChunkFailed;
 
+  /// A chunk longer than this that gets no audio is asked for once more in
+  /// parts of about this length, so that a single failure does not leave a long
+  /// passage to the fallback voice.
+  final int? splitFailedAbove;
+
+  /// All attempts at a chunk are over; false when it got no audio.
+  final void Function(int index, bool ok)? onAnswered;
+
+  /// Requests for the parts of a failed chunk begin (true) or are over.
+  final void Function(bool busy)? onRepair;
+
+  /// The player did not accept or play a clip.
+  final void Function(TtsAudioClip clip)? onClipLost;
+
   final void Function(String message) log;
   static void _defaultLog(String message) => debugPrint('TTS: $message');
 
@@ -175,6 +195,7 @@ class TtsPlaybackPipeline {
   bool _othersMayStart = false;
   bool _firstHadFailure = false;
   bool _oneAtATime = false;
+  bool _outOfCredit = false;
   Timer? _headStartTimer;
 
   bool get isCancelled => _cancelled;
@@ -224,14 +245,62 @@ class TtsPlaybackPipeline {
   TtsChunkFeed? _feed;
 
   Future<void> _play(String chunk, int index, TtsAudioClip? clip) async {
+    if (_cancelled) return;
+    final split = splitFailedAbove;
+    if (clip == null &&
+        split != null &&
+        chunk.length > split &&
+        !_outOfCredit) {
+      await _playInParts(chunkTextForTts(chunk, maxLen: split), index);
+      return;
+    }
+    await _playOne(chunk, index, clip);
+  }
+
+  Future<void> _playInParts(List<String> parts, int index) async {
+    log('part $index: again in ${parts.length} smaller ones');
+    onRepair?.call(true);
+    var asking = true;
+    void asked() {
+      if (asking) onRepair?.call(false);
+      asking = false;
+    }
+
+    try {
+      Future<TtsAudioClip?> fetch(int i) async {
+        _active++;
+        try {
+          return await _fetch(parts[i], index, attempts: 2);
+        } finally {
+          _active--;
+          if (i == parts.length - 1) asked();
+        }
+      }
+
+      var next = fetch(0);
+      for (var i = 0; i < parts.length && !_cancelled; i++) {
+        final clip = await next;
+        if (_cancelled) return;
+        // One ahead, so that the voice does not wait after every part.
+        if (i + 1 < parts.length) next = fetch(i + 1);
+        await _playOne(parts[i], index, clip);
+      }
+    } finally {
+      asked();
+      _ensureRequested();
+    }
+  }
+
+  Future<void> _playOne(String chunk, int index, TtsAudioClip? clip) async {
     if (clip != null) {
+      final spoken = clip.text == null ? clip.withText(chunk) : clip;
       try {
-        final spoken = clip.text == null ? clip.withText(chunk) : clip;
         _indexOf[spoken] = index;
         await _sink.add(spoken);
         return;
       } catch (e) {
         log('part $index can not be played: ${e.runtimeType}');
+        if (!_cancelled) onClipLost?.call(spoken);
       }
     }
     if (_cancelled) return;
@@ -245,6 +314,7 @@ class TtsPlaybackPipeline {
   Future<void> replaceClip(TtsAudioClip clip) async {
     final text = clip.text;
     final index = _indexOf[clip];
+    if (!_cancelled) onClipLost?.call(clip);
     if (text != null && index != null) await _speakInstead(text, index);
   }
 
@@ -313,21 +383,25 @@ class TtsPlaybackPipeline {
 
   Future<TtsAudioClip?> _request(String chunk, int index) async {
     _active++;
+    TtsAudioClip? clip;
     try {
-      return await _fetch(chunk, index);
+      return clip = await _fetch(chunk, index);
     } finally {
       _active--;
       if (index == 0) {
         _letOthersStart();
       }
+      if (!_cancelled) onAnswered?.call(index, clip != null);
       _ensureRequested();
     }
   }
 
-  Future<TtsAudioClip?> _fetch(String chunk, int index) async {
-    final clock = Stopwatch()..start();
+  Future<TtsAudioClip?> _fetch(String chunk, int index,
+      {int? attempts}) async {
+    final most = attempts ?? maxAttempts;
+    final watch = clock.stopwatch()..start();
     Duration? left() =>
-        partTimeout == null ? null : partTimeout! - clock.elapsed;
+        partTimeout == null ? null : partTimeout! - watch.elapsed;
     var attempt = 0;
     while (true) {
       attempt++;
@@ -340,6 +414,7 @@ class TtsPlaybackPipeline {
       } on TtsSynthesisFailure catch (failure) {
         log('part $index attempt $attempt: ${failure.message}');
         if (failure.oneAtATime) _oneAtATime = true;
+        if (failure.outOfCredit) _outOfCredit = true;
         if (!failure.retryable) return null;
         asked = failure.retryAfter;
       } catch (e) {
@@ -347,7 +422,7 @@ class TtsPlaybackPipeline {
         log('part $index attempt $attempt: ${e.runtimeType}');
       }
       if (index == 0) _firstHadFailure = true;
-      if (_cancelled || attempt >= maxAttempts) return null;
+      if (_cancelled || attempt >= most) return null;
 
       var wait = retryDelay * math.pow(2, attempt - 1).toInt();
       // So that several requests don't come back at the same moment.

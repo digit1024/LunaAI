@@ -117,6 +117,38 @@ After
     });
   });
 
+  group('pauses', () {
+    test('between list items and after headings', () {
+      expect(convert('# Plan\n\n- jeden\n- dwa.\n- trzy?\n\nKoniec'),
+          'Plan. jeden. dwa. trzy? Koniec');
+      expect(convert('1. jeden\n2. dwa;\n3. „trzy!”'), 'jeden. dwa; „trzy!”');
+    });
+
+    test('before and after a nested list', () {
+      expect(convert('- owoce\n  - jabłka\n  - gruszki\n- chleb'),
+          'owoce. jabłka. gruszki. chleb.');
+      expect(convert('Kup:\n- mleko\n- **ser**'), 'Kup: mleko. ser.');
+    });
+
+    test('punctuation is not doubled between paragraphs', () {
+      expect(convert('Naprawdę?\n\nTak!\n\nDobrze:\n\nto'),
+          'Naprawdę? Tak! Dobrze: to');
+    });
+
+    test('an emoji or an address at the end changes nothing', () {
+      expect(tts('- Super! 🎉\n- Kraków 🏰\n- zobacz https://x.example/a'),
+          'Super! Kraków. zobacz.');
+    });
+
+    test('paragraphs can be kept', () {
+      expect(prepareMessageForTts('Raz\n\nDwa.', paragraphs: true),
+          'Raz.\nDwa.');
+      expect(preparePieceForTts(' Koniec akapitu.\n\n'), 'Koniec akapitu.\n');
+      expect(preparePieceForTts('- punkt\n'), 'punkt.');
+      expect(preparePieceForTts('🎉 '), '');
+    });
+  });
+
   group('prepareMessageForTts', () {
     test('strips emojis after markdown conversion', () {
       expect(tts('Hello 😀 world'), 'Hello world');

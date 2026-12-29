@@ -18,6 +18,17 @@ class TtsAudioClip {
   TtsAudioClip withText(String value) =>
       TtsAudioClip(bytes, extension, text: value);
 
+  /// Length of the sound, if the format tells it easily.
+  Duration? get length {
+    if (extension.toLowerCase() != 'wav' || bytes.length <= 44) return null;
+    // The size in the header is missing when the service streams its answer.
+    final bytesPerSecond =
+        ByteData.sublistView(bytes).getUint32(28, Endian.little);
+    if (bytesPerSecond < 8000 || bytesPerSecond > 800000) return null;
+    return Duration(
+        milliseconds: (bytes.length - 44) * 1000 ~/ bytesPerSecond);
+  }
+
   String? get mimeType => switch (extension.toLowerCase()) {
         'wav' => 'audio/wav',
         'mp3' => 'audio/mpeg',
@@ -79,6 +90,7 @@ class GaplessAudioSink implements TtsAudioSink {
     this.loadTimeout = const Duration(seconds: 3),
     this.audioContext,
     this.onClipStarted,
+    this.onClipFinished,
     this.onUnplayable,
   })  : _playerFactory = playerFactory,
         _idSuffix = _nextPlayerSuffix++;
@@ -88,6 +100,9 @@ class GaplessAudioSink implements TtsAudioSink {
 
   /// Called when a clip becomes audible.
   final void Function(TtsAudioClip clip)? onClipStarted;
+
+  /// Called when a clip was played to its end.
+  final void Function(TtsAudioClip clip)? onClipFinished;
 
   /// Called when a buffered clip fails to play. The next clip waits for it.
   final Future<void> Function(TtsAudioClip clip)? onUnplayable;
@@ -106,6 +121,13 @@ class GaplessAudioSink implements TtsAudioSink {
       } catch (_) {}
     }
   }
+
+  /// Length of the clip that is playing, as the player reports it.
+  Duration? get playingLength => _playing?.duration;
+
+  /// Where in that clip the player is, or null when it can't tell.
+  Future<Duration?> playingPosition() async =>
+      await _playing?.player?.getCurrentPosition();
 
   /// Assumed clip length when the player cannot report one, used only to bound
   /// a stuck playback.
@@ -292,7 +314,10 @@ class GaplessAudioSink implements TtsAudioSink {
     _previousEndAt = DateTime.now();
     if (_playing == slot) _playing = null;
     final pending = slot.pending;
+    final clip = slot.clip;
+    final played = !slot.failed;
     _releaseSlot(slot);
+    if (clip != null && played) onClipFinished?.call(clip);
     _retire(pending);
     _notifyIdle();
 

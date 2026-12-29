@@ -69,6 +69,7 @@ class _FailingTts extends _Tts implements StreamingTtsProvider {
   SpeechStream openStream({
     VoidCallback? onComplete,
     SpeechProgressCallback? onSpeaking,
+    SpeechProgressCallback? onHeard,
     SpeechProblemCallback? onProblem,
   }) {
     onProblem?.call(SpeechProblem.partSkipped);

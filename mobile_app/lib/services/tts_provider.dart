@@ -18,7 +18,8 @@ abstract class TtsProvider {
 /// One utterance whose text arrives in pieces, e.g. a reply that is still
 /// streaming. Text passed to [add] is spoken in order, after what came before.
 abstract class SpeechStream {
-  /// Queues [text] after everything added so far.
+  /// Queues [text] after everything added so far. A line break in it marks the
+  /// end of a paragraph.
   void add(String text);
 
   /// No more text will be added; the stream completes after it has played.
@@ -52,10 +53,12 @@ abstract class StreamingTtsProvider implements TtsProvider {
   /// Starts a new utterance, superseding any current speech.
   ///
   /// [onComplete] runs once, when the stream finishes or is stopped.
-  /// [onSpeaking] runs each time a new piece of text starts playing.
+  /// [onSpeaking] runs each time a new sentence starts, [onHeard] when one was
+  /// spoken to its end. Both are estimates within a longer sound.
   SpeechStream openStream({
     VoidCallback? onComplete,
     SpeechProgressCallback? onSpeaking,
+    SpeechProgressCallback? onHeard,
     SpeechProblemCallback? onProblem,
   });
 }
@@ -67,24 +70,30 @@ abstract class DuckableTts {
 }
 
 /// Opens a [SpeechStream] on any provider. Providers without native streaming
-/// get the queued text spoken in batches through [TtsProvider.speak].
+/// get the queued text spoken in batches through [TtsProvider.speak]; they
+/// don't tell how far they are, so [onHeard] runs with [onSpeaking].
 SpeechStream openSpeechStream(
   TtsProvider provider, {
   VoidCallback? onComplete,
   SpeechProgressCallback? onSpeaking,
+  SpeechProgressCallback? onHeard,
   SpeechProblemCallback? onProblem,
 }) {
   if (provider is StreamingTtsProvider) {
     return provider.openStream(
       onComplete: onComplete,
       onSpeaking: onSpeaking,
+      onHeard: onHeard,
       onProblem: onProblem,
     );
   }
   return SequentialSpeechStream(
     provider,
     onComplete: onComplete,
-    onSpeaking: onSpeaking,
+    onSpeaking: (text) {
+      onSpeaking?.call(text);
+      onHeard?.call(text);
+    },
   );
 }
 

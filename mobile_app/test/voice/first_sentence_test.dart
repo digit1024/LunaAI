@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart';
@@ -10,6 +12,9 @@ import 'fake_speech.dart';
 const first = 'Jasne!';
 const second = 'Zażółć gęślą jaźń, to jest drugie zdanie odpowiedzi.';
 const third = 'A to już trzecie i ostatnie zdanie tej krótkiej odpowiedzi.';
+
+/// The opener is too short to be asked for alone.
+const opener = '$first $second';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -32,20 +37,20 @@ void main() {
   test('nothing is lost to a rate limit on bursts', () async {
     final server = FakeSpeechServer(burst: 4);
     final heard = await withGeminiVoice(server, (tts, _) => speak(tts));
-    expect(players.played, [first, second, third]);
-    expect(heard, players.played);
+    expect(players.played, [opener, third]);
+    expect(heard, [first, second, third]);
   });
 
   test('first slow, second fast: the order stays', () async {
     final server = FakeSpeechServer()
       ..answer = (text, _) async {
-        if (text == first) {
+        if (text == opener) {
           await Future<void>.delayed(const Duration(milliseconds: 150));
         }
         return null;
       };
     await withGeminiVoice(server, (tts, _) => speak(tts));
-    expect(players.played, [first, second, third]);
+    expect(players.played, [opener, third]);
   });
 
   for (final (name, bad) in <(String, http.Response Function())>[
@@ -62,29 +67,29 @@ void main() {
     test('first part: $name twice, then fine', () async {
       final server = FakeSpeechServer()
         ..answer = (text, attempt) async =>
-            text == first && attempt <= 2 ? bad() : null;
+            text == opener && attempt <= 2 ? bad() : null;
       final heard = await withGeminiVoice(server, (tts, _) => speak(tts));
-      expect(players.played, [first, second, third]);
-      expect(heard, players.played);
+      expect(players.played, [opener, third]);
+      expect(heard, [first, second, third]);
     });
   }
 
   test('a clip that fails to load once is loaded again', () async {
     var failed = false;
     players.failure = (method, text) {
-      if (method != 'load' || text != first || failed) return null;
+      if (method != 'load' || text != opener || failed) return null;
       failed = true;
       return Exception('prepare failed');
     };
     await withGeminiVoice(FakeSpeechServer(), (tts, _) => speak(tts));
-    expect(players.played, [first, second, third]);
+    expect(players.played, [opener, third]);
   });
 
   group('a part that never gets audio', () {
     Future<(List<String>, List<SpeechProblem>)> run(
         bool deviceVoiceWorks, http.Response Function() bad) async {
       final server = FakeSpeechServer()
-        ..answer = (text, _) async => text == first ? bad() : null;
+        ..answer = (text, _) async => text == opener ? bad() : null;
       final heard = <String>[];
       final problems = <SpeechProblem>[];
       await withGeminiVoice(server, (tts, _) async {
@@ -103,7 +108,7 @@ void main() {
     test('is spoken by the phone, at its place', () async {
       final (heard, problems) =
           await run(true, () => FakeSpeechServer.error(400));
-      expect(players.played, ['device: $first', second, third]);
+      expect(players.played, ['device: $opener', third]);
       expect(heard, [first, second, third]);
       expect(problems, [
         SpeechProblem.deviceVoiceStarted,
@@ -114,15 +119,15 @@ void main() {
     test('is reported when the phone has no voice either', () async {
       final (heard, problems) =
           await run(false, () => FakeSpeechServer.error(400));
-      expect(players.played, [second, third]);
-      expect(heard, [second, third], reason: 'only what was audible');
+      expect(players.played, [third]);
+      expect(heard, [third], reason: 'only what was audible');
       expect(problems.last, SpeechProblem.partSkipped);
     });
 
     test('does not wait for a long Retry-After', () async {
       final clock = Stopwatch()..start();
       await run(true, () => FakeSpeechServer.error(429, retryAfter: '60'));
-      expect(players.played, ['device: $first', second, third]);
+      expect(players.played, ['device: $opener', third]);
       expect(clock.elapsed, lessThan(const Duration(seconds: 3)));
     });
   });
@@ -131,7 +136,7 @@ void main() {
     test('a clip that no player accepts ($failure) goes to the phone',
         () async {
       players.failure = (method, text) {
-        if (text != first) return null;
+        if (text != opener) return null;
         if (failure == 'load' && method == 'load') return Exception('no');
         if (failure == 'play' && method == 'play') return Exception('no');
         return failure == 'event' && method == 'play' ? 'event' : null;
@@ -141,7 +146,7 @@ void main() {
             deviceFallbackVoiceProvider
                 .overrideWithValue(FakeDeviceVoice(players)),
           ]);
-      expect(players.played, ['device: $first', second, third]);
+      expect(players.played, ['device: $opener', third]);
     });
   }
 
@@ -192,7 +197,8 @@ void main() {
     final server = FakeSpeechServer()
       ..answer = (text, attempt) async => attempt > 1
           ? null
-          : http.Response('{"error":"bad input $text"}', 500);
+          : http.Response.bytes(
+              utf8.encode('{"error":"bad input $text"}'), 500);
     await withGeminiVoice(server, (tts, _) => speak(tts));
     debugPrint = original;
     final all = log.join('\n');

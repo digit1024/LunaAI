@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../tts/sentences.dart';
+
 /// Splits assistant replies that are still streaming into pieces that are
 /// safe to speak right away.
 ///
@@ -10,9 +12,9 @@ import 'dart:math' as math;
 class SpokenReplyTracker {
   SpokenReplyTracker({this.minFollowUpChars = 60});
 
-  /// After the first piece of a turn, shorter pieces wait for more text so a
-  /// fast stream does not turn into a burst of tiny TTS requests.
-  final int minFollowUpChars;
+  /// After the first piece of a turn, shorter pieces wait for more text. For a
+  /// voice that speaks every piece by itself; 0 for one that joins them.
+  int minFollowUpChars;
 
   /// The text handed out so far, per message.
   final Map<String, String> _consumed = {};
@@ -125,7 +127,7 @@ class SpokenReplyTracker {
       }
       if (!inFence &&
           i >= from &&
-          _isSentenceEnd(text, i) &&
+          isSentenceEnd(text, i) &&
           !_isTableLine(text.substring(lineStart, i).trimLeft())) {
         best = i + 1;
       }
@@ -145,32 +147,4 @@ class SpokenReplyTracker {
       line.startsWith('* ') ||
       line.startsWith('+ ') ||
       RegExp(r'^\d+[.)]\s').hasMatch(line);
-
-  static const Set<String> _abbreviations = {
-    'e.g', 'i.e', 'etc', 'vs', 'dr', 'mr', 'mrs', 'ms', 'prof', 'st', 'no',
-    'np', 'tzn', 'itd', 'itp', 'ul', 'nr', 'tj', 'm.in', 'wg', 'ds',
-  };
-
-  static bool _isSentenceEnd(String text, int i) {
-    final c = text[i];
-    if (c != '.' && c != '!' && c != '?' && c != '…') return false;
-    // Must be followed by whitespace that is already present in the stream.
-    if (i + 1 >= text.length) return false;
-    final next = text[i + 1];
-    if (next != ' ' && next != '\n') return false;
-    if (c != '.') return true;
-
-    // Word right before the full stop.
-    var start = i;
-    while (start > 0 && !RegExp(r'\s').hasMatch(text[start - 1])) {
-      start--;
-    }
-    final word = text.substring(start, i).toLowerCase();
-    if (word.isEmpty) return false;
-    if (RegExp(r'^\d+$').hasMatch(word)) return false; // "1. item", "3. "
-    final bare = word.replaceAll(RegExp(r'^[(\["“]+'), '');
-    if (_abbreviations.contains(bare)) return false;
-    if (bare.length == 1 && RegExp(r'[a-z]').hasMatch(bare)) return false;
-    return true;
-  }
 }

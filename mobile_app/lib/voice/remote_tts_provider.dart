@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HttpDate;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/config/server_config.dart';
 import '../services/tts_provider.dart';
+import '../tts/speech_planner.dart';
+import '../tts/speech_progress.dart';
+import '../tts/speech_timing.dart';
 import '../tts/tts_audio_sink.dart';
 import '../tts/tts_playback_pipeline.dart';
 import '../tts/tts_text_chunker.dart';
@@ -41,9 +45,16 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
   /// preferred format is not probed again for every chunk.
   final Map<String, String> _formatCache = {};
 
+  /// What was learned about the speed of each voice.
+  final Map<String, SpeechTiming> _timings = {};
+
+  /// A failed piece longer than this is tried again in smaller ones.
+  static const int _splitFailedAbove = 220;
+
   http.Client? _client;
   TtsAudioSink? _sink;
   TtsPlaybackPipeline? _pipeline;
+  _PieceTracker? _pieces;
   VoidCallback? _pendingOnComplete;
   int _generation = 0;
 
@@ -64,6 +75,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
   SpeechStream openStream({
     VoidCallback? onComplete,
     SpeechProgressCallback? onSpeaking,
+    SpeechProgressCallback? onHeard,
     SpeechProblemCallback? onProblem,
   }) {
     final generation = ++_generation;
@@ -71,7 +83,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
     _callComplete();
     _pendingOnComplete = onComplete;
     final stream = _RemoteSpeechStream();
-    unawaited(_runStream(generation, stream, onSpeaking, onProblem));
+    unawaited(_runStream(generation, stream, onSpeaking, onHeard, onProblem));
     return stream;
   }
 
@@ -90,6 +102,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
     int generation,
     _RemoteSpeechStream stream,
     SpeechProgressCallback? onSpeaking,
+    SpeechProgressCallback? onHeard,
     SpeechProblemCallback? onProblem,
   ) async {
     void problem(SpeechProblem value) {
@@ -150,24 +163,46 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
       return;
     }
 
-    void speaking(String text) {
-      if (generation == _generation) onSpeaking?.call(text);
-    }
+    void log(String message) => debugPrint('TTS[$generation]: $message');
+
+    final timing = _timings['$endpoint|$model|$voice'] ??= SpeechTiming();
+    final feed = TtsChunkFeed();
+    final planner = SpeechPlanner(
+      timing: timing,
+      maxChars: preset.maxChars,
+      release: feed.add,
+      onDone: feed.close,
+      log: log,
+    );
+    late final GaplessAudioSink sink;
+    final pieces = _PieceTracker(
+      planner: planner,
+      timing: timing,
+      position: () => sink.playingPosition(),
+      onSentence: (text) {
+        if (generation == _generation) onSpeaking?.call(text);
+      },
+      onHeard: (text) {
+        if (generation == _generation) onHeard?.call(text);
+      },
+      log: log,
+    );
 
     final client = http.Client();
     late final TtsPlaybackPipeline pipeline;
-    final sink = GaplessAudioSink(
+    sink = GaplessAudioSink(
       audioContext: VoiceAudioRoute.ttsContext,
-      onClipStarted: (clip) {
-        if (clip.text case final text?) speaking(text);
-      },
+      onClipStarted: (clip) =>
+          pieces.clipStarted(clip, sink.playingLength),
+      onClipFinished: (_) => pieces.speechFinished(),
       onUnplayable: (clip) => pipeline.replaceClip(clip),
     );
     final protocol = provider.ttsProtocol ?? VoiceApiProtocol.openAiSpeech;
     pipeline = TtsPlaybackPipeline(
       synthesize: (chunk, index) async {
+        final watch = clock.stopwatch()..start();
         try {
-          return await _synthesize(
+          final clip = await _synthesize(
             text: chunk,
             protocol: protocol,
             endpoint: endpoint,
@@ -180,51 +215,55 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
             client: client,
             label: '[$generation]: part $index',
           );
+          if (clip == null) return null;
+          timing.learnSynthesis(chunk.length, watch.elapsed);
+          final spoken = clip.withText(chunk);
+          pieces.clipReady(spoken);
+          return spoken;
         } on TtsSynthesisFailure catch (failure) {
           if (failure.outOfCredit) problem(SpeechProblem.outOfCredit);
           rethrow;
         }
       },
       sink: sink,
+      prefetchDepth: 1,
       protectFirst: true,
       maxConcurrent: 2,
       maxAttempts: 4,
       retryDelay: const Duration(milliseconds: 400),
       partTimeout: kTtsRequestTimeout,
       fallback: _fallback,
-      onFallback: (speaking) => problem(speaking
-          ? SpeechProblem.deviceVoiceStarted
-          : SpeechProblem.deviceVoiceEnded),
-      onFallbackStarted: speaking,
-      onChunkFailed: (_) => problem(SpeechProblem.partSkipped),
-      log: (message) => debugPrint('TTS[$generation]: $message'),
+      splitFailedAbove: _splitFailedAbove,
+      onAnswered: (_, ok) => planner.onAnswered(ok),
+      onRepair: (busy) => planner.onRepair(busy: busy),
+      onClipLost: pieces.clipLost,
+      onFallback: (speaking) {
+        if (!speaking) pieces.fallbackEnded();
+        problem(speaking
+            ? SpeechProblem.deviceVoiceStarted
+            : SpeechProblem.deviceVoiceEnded);
+      },
+      onFallbackStarted: pieces.fallbackStarted,
+      onChunkFailed: (_) {
+        planner.onSkipped();
+        problem(SpeechProblem.partSkipped);
+      },
+      log: log,
     );
 
     _client = client;
     _sink = sink;
     _pipeline = pipeline;
+    _pieces = pieces;
 
-    final feed = TtsChunkFeed();
-    var first = true;
-    stream._attach(
-      (text) {
-        // Only the very first chunk of the utterance is kept short: it is the
-        // one the listener is waiting on.
-        feed.addAll(chunkTextForTts(
-          text,
-          maxLen: preset.maxChars,
-          firstMaxLen: first ? kDefaultTtsFirstChunkLength : null,
-        ));
-        first = false;
-      },
-      feed.close,
-    );
+    stream._attach(planner.add, planner.close);
 
     try {
       await pipeline.runFeed(feed);
     } catch (e, st) {
       debugPrint('TTS[$generation]: failed: ${e.runtimeType}\n$st');
     } finally {
+      pieces.dispose();
       await _teardown(pipeline, sink, client);
       // A newer speak()/stop() already reported completion for this session.
       if (generation == _generation) _callComplete();
@@ -254,6 +293,8 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
     final pipeline = _pipeline;
     final sink = _sink;
     final client = _client;
+    _pieces?.dispose();
+    _pieces = null;
     _pipeline = null;
     _sink = null;
     _client = null;
@@ -686,6 +727,103 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
   }
 }
 
+/// Tells the planner and the listener what is audible.
+class _PieceTracker {
+  _PieceTracker({
+    required this.planner,
+    required this.timing,
+    required this.position,
+    required this.onSentence,
+    required this.onHeard,
+    required this.log,
+  });
+
+  final SpeechPlanner planner;
+  final SpeechTiming timing;
+  final Future<Duration?> Function() position;
+  final void Function(String text) onSentence;
+  final void Function(String text) onHeard;
+  final void Function(String message) log;
+
+  SpeechProgress? _progress;
+  final Stopwatch _silence = clock.stopwatch();
+  int _played = 0;
+  bool _disposed = false;
+
+  Duration _lengthOf(TtsAudioClip clip) =>
+      clip.length ?? timing.speech(clip.text?.length ?? 0);
+
+  void clipReady(TtsAudioClip clip) {
+    if (!_disposed) planner.onAudioReady(clip, _lengthOf(clip));
+  }
+
+  void clipStarted(TtsAudioClip clip, Duration? reported) {
+    if (_disposed) return;
+    final text = clip.text ?? '';
+    final known = reported != null && reported > Duration.zero
+        ? reported
+        : clip.length;
+    if (known != null) timing.learnSpeech(text.length, known);
+    final length = known ?? timing.speech(text.length);
+    _started(text, length, position);
+    planner.onClipStarted(clip, length);
+  }
+
+  /// It stays silent, or broke off.
+  void clipLost(TtsAudioClip clip) {
+    if (_disposed) return;
+    _progress?.stop();
+    _progress = null;
+    planner
+      ..onClipLost(clip)
+      ..onSpeechEnded();
+  }
+
+  void fallbackStarted(String text) {
+    if (_disposed) return;
+    // The phone does not tell how long it will take.
+    final length = Duration(milliseconds: text.length * 1000 ~/ 13);
+    _started(text, length, null);
+    planner.onSpeechStarted(length);
+  }
+
+  void fallbackEnded() {
+    if (_progress != null) speechFinished();
+  }
+
+  void _started(
+      String text, Duration length, Future<Duration?> Function()? position) {
+    log('clip ${_played++} starts, ${text.length} chars, '
+        '${length.inMilliseconds}ms, silence before it '
+        '${_silence.elapsedMilliseconds}ms');
+    _silence
+      ..stop()
+      ..reset();
+    _progress?.stop();
+    _progress = SpeechProgress(
+      text: text,
+      length: length,
+      position: position,
+      onSentence: onSentence,
+      onHeard: onHeard,
+    );
+  }
+
+  void speechFinished() {
+    if (_disposed) return;
+    _silence.start();
+    _progress?.finish();
+    _progress = null;
+    planner.onSpeechEnded();
+  }
+
+  void dispose() {
+    _disposed = true;
+    _progress?.stop();
+    planner.dispose();
+  }
+}
+
 /// Buffers text until the provider has resolved its configuration, then
 /// forwards it to the playback feed.
 class _RemoteSpeechStream implements SpeechStream {
@@ -704,9 +842,9 @@ class _RemoteSpeechStream implements SpeechStream {
     if (_closed || _finished || text.trim().isEmpty) return;
     final onText = _onText;
     if (onText != null) {
-      onText(text.trim());
+      onText(text);
     } else {
-      _buffered.add(text.trim());
+      _buffered.add(text);
     }
   }
 

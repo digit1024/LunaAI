@@ -435,7 +435,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _playTtsForMessage(ChatMessage message) async {
     // Voice mode speaks replies through VoiceConversation while they stream.
     if (ref.read(appControllerProvider).isVoiceModeActive) return;
-    final cleanText = prepareMessageForTts(message.content);
+    final cleanText = prepareMessageForTts(message.content, paragraphs: true);
     if (cleanText.trim().isEmpty) return;
 
     final ttsProvider = ref.read(ttsProviderResolver);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -123,7 +124,7 @@ class VoiceConversation {
   DateTime _speechBusyUntil = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, String> _toolStatus = {};
   Timer? _workingTimer;
-  DateTime _lastActivityAt = DateTime.now();
+  DateTime _lastActivityAt = clock.now();
 
   // Barge-in: listening while Luna speaks.
   final VoiceAudioRoute _route = VoiceAudioRoute.instance;
@@ -140,7 +141,7 @@ class VoiceConversation {
   /// What was learned about Luna's echo in this voice session.
   LearnedEcho _echo = LearnedEcho();
 
-  /// Text that became audible in the current reply, in order.
+  /// Sentences of the current reply that were spoken to their end, in order.
   final List<String> _heard = [];
 
   /// What the user heard of the reply they cut into; sent with their turn.
@@ -593,8 +594,8 @@ class VoiceConversation {
       // the server accepts the new message.
       if (readState().streaming) {
         stopStreaming();
-        final deadline = DateTime.now().add(const Duration(seconds: 4));
-        while (readState().streaming && DateTime.now().isBefore(deadline)) {
+        final deadline = clock.now().add(const Duration(seconds: 4));
+        while (readState().streaming && clock.now().isBefore(deadline)) {
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
         if (!_active || session != _session) return;
@@ -646,9 +647,9 @@ class VoiceConversation {
   void _startElapsed() {
     _stopElapsed();
     elapsedSeconds.value = 0;
-    final started = DateTime.now();
+    final started = clock.now();
     _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      elapsedSeconds.value = DateTime.now().difference(started).inSeconds;
+      elapsedSeconds.value = clock.now().difference(started).inSeconds;
     });
   }
 
@@ -669,11 +670,13 @@ class VoiceConversation {
     _turnSnapshot = readState().chatMessages.map((m) => m.id).toSet();
     _oldReplyStreams = streaming;
     speechNotice.value = null;
-    _tracker.reset();
+    _tracker
+      ..reset()
+      ..minFollowUpChars = tts() is StreamingTtsProvider ? 0 : 60;
     _spokeThisTurn = false;
     _heard.clear();
     _toolStatus.clear();
-    _lastActivityAt = DateTime.now();
+    _lastActivityAt = clock.now();
     _workingTimer = Timer.periodic(
       const Duration(milliseconds: 500),
       (_) => _workingTick(),
@@ -699,7 +702,7 @@ class VoiceConversation {
         case BubbleType.assistant:
           final isFinal = !m.isStreaming || i < turn.length - 1;
           final piece = _tracker.take(m.id, m.content, isFinal: isFinal);
-          if (piece != null) _enqueue(prepareMessageForTts(piece));
+          if (piece != null) _enqueue(preparePieceForTts(piece));
         case BubbleType.toolRequest:
           _onToolStatus(m);
         case BubbleType.user:
@@ -729,7 +732,7 @@ class VoiceConversation {
     final previous = _toolStatus[id];
     if (previous == status) return;
     _toolStatus[id] = status;
-    _lastActivityAt = DateTime.now();
+    _lastActivityAt = clock.now();
     final family = toolFamilyOf(m.toolName);
     final quiet = _isSpeechBusy;
 
@@ -761,11 +764,10 @@ class VoiceConversation {
 
   /// Rough guess whether speech is still audible, so earcons do not talk over
   /// it. Assumes about 14 characters per second.
-  bool get _isSpeechBusy => DateTime.now().isBefore(_speechBusyUntil);
+  bool get _isSpeechBusy => clock.now().isBefore(_speechBusyUntil);
 
   void _enqueue(String text) {
-    final speakable = text.trim();
-    if (speakable.isEmpty || !_active) return;
+    if (text.trim().isEmpty || !_active) return;
     var stream = _stream;
     if (stream == null) {
       final id = ++_streamId;
@@ -775,25 +777,28 @@ class VoiceConversation {
         tts(),
         onComplete: () => _onSpeechDone(id),
         onSpeaking: (text) => _onSpeaking(id, text),
+        onHeard: (text) {
+          if (id == _streamId && _active) _heard.add(text);
+        },
         onProblem: (problem) => _onSpeechProblem(id, problem),
       );
       _stream = stream;
     }
-    stream.add(speakable);
+    stream.add(text);
     _spokeThisTurn = true;
-    _lastActivityAt = DateTime.now();
-    final now = DateTime.now();
-    final start = _speechBusyUntil.isAfter(now) ? _speechBusyUntil : now;
-    _speechBusyUntil = start.add(
-      Duration(milliseconds: 600 + speakable.length * 1000 ~/ 14),
-    );
+    _lastActivityAt = clock.now();
+    final now = clock.now();
+    final start = _speechBusyUntil.isAfter(now)
+        ? _speechBusyUntil
+        : now.add(const Duration(milliseconds: 600));
+    _speechBusyUntil =
+        start.add(Duration(milliseconds: text.length * 1000 ~/ 14));
     if (_mode == VoiceModeState.thinking) setMode(VoiceModeState.speaking);
   }
 
   void _onSpeaking(int id, String text) {
     if (id != _streamId || !_active) return;
     _ambient.stop();
-    _heard.add(text);
     caption.value = text;
     if (!_monitoring) unawaited(_startMonitoring());
   }
@@ -833,7 +838,7 @@ class VoiceConversation {
     for (final m in _turnMessages(messages)
         .where((m) => m.bubbleType == BubbleType.assistant)) {
       final piece = _tracker.take(m.id, m.content, isFinal: true);
-      if (piece != null) _enqueue(prepareMessageForTts(piece));
+      if (piece != null) _enqueue(preparePieceForTts(piece));
     }
     _endTurnTracking();
     activity.value = null;
@@ -882,7 +887,7 @@ class VoiceConversation {
     if (_isSpeechBusy || (_gate?.isSuspected ?? false)) return;
     // Something audible happened recently; no need to fill the silence yet.
     if (mode == VoiceModeState.speaking &&
-        DateTime.now().difference(_lastActivityAt) <
+        clock.now().difference(_lastActivityAt) <
         const Duration(milliseconds: 1800)) {
       return;
     }

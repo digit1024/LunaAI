@@ -11,6 +11,9 @@ const parts = [
   'A czwarte i ostatnie zdanie kończy całą tę odpowiedź w spokojny sposób.',
 ];
 
+/// How they are asked for: the short first one takes the second along.
+final pieces = ['${parts[0]} ${parts[1]}', parts[2], parts[3]];
+
 /// OpenRouter holds the highest possible cost of every running and recent
 /// request against a small balance.
 http.Response reserved({String? retryAfter}) => http.Response(
@@ -54,11 +57,11 @@ void main() {
     test('credit reserved by other requests, Retry-After $retryAfter',
         () async {
       final server = FakeSpeechServer(latency: const Duration(milliseconds: 40))
-        ..answer = (text, attempt) async => text != parts.first && attempt == 1
+        ..answer = (text, attempt) async => text != pieces.first && attempt == 1
             ? reserved(retryAfter: retryAfter)
             : null;
       final problems = await speak(server);
-      expect(players.played, parts, reason: 'the chosen voice speaks it all');
+      expect(players.played, pieces, reason: 'the chosen voice speaks it all');
       expect(problems, isEmpty);
     });
   }
@@ -67,7 +70,7 @@ void main() {
     var active = 0, most = 0, refused = false;
     final server = FakeSpeechServer()
       ..answer = (text, attempt) async {
-        if (text == parts[1] && attempt == 1) {
+        if (text == pieces[1] && attempt == 1) {
           refused = true;
           return reserved();
         }
@@ -78,7 +81,7 @@ void main() {
         return null;
       };
     await speak(server);
-    expect(players.played, parts);
+    expect(players.played, pieces);
     expect(most, 1);
   });
 
@@ -86,7 +89,7 @@ void main() {
     final server = FakeSpeechServer()..answer = (_, __) async => noCredit();
     final problems = await speak(server);
     expect(players.played, isEmpty);
-    expect(server.requests.length, parts.length);
+    expect(server.requests.length, pieces.length);
     expect(problems, contains(SpeechProblem.outOfCredit));
   });
 }
