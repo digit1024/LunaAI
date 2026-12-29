@@ -165,19 +165,26 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
     );
     final protocol = provider.ttsProtocol ?? VoiceApiProtocol.openAiSpeech;
     pipeline = TtsPlaybackPipeline(
-      synthesize: (chunk, index) => _synthesize(
-        text: chunk,
-        protocol: protocol,
-        endpoint: endpoint,
-        model: model,
-        voice: voice,
-        language: prefs.language,
-        apiKey: apiKey,
-        extraParams: config.extraParamsJson,
-        responseFormat: preset.responseFormat,
-        client: client,
-        label: '[$generation]: part $index',
-      ),
+      synthesize: (chunk, index) async {
+        try {
+          return await _synthesize(
+            text: chunk,
+            protocol: protocol,
+            endpoint: endpoint,
+            model: model,
+            voice: voice,
+            language: prefs.language,
+            apiKey: apiKey,
+            extraParams: config.extraParamsJson,
+            responseFormat: preset.responseFormat,
+            client: client,
+            label: '[$generation]: part $index',
+          );
+        } on TtsSynthesisFailure catch (failure) {
+          if (failure.outOfCredit) problem(SpeechProblem.outOfCredit);
+          rethrow;
+        }
+      },
       sink: sink,
       protectFirst: true,
       maxConcurrent: 2,
@@ -630,12 +637,20 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
   }
 
   /// The body stays out of it: it goes to the log and can quote the text.
-  static TtsSynthesisFailure _statusFailure(http.Response response) =>
-      TtsSynthesisFailure(
-        'error ${response.statusCode}',
-        retryable: _isRetryableStatus(response.statusCode),
-        retryAfter: parseRetryAfter(response.headers['retry-after']),
-      );
+  static TtsSynthesisFailure _statusFailure(http.Response response) {
+    final status = response.statusCode;
+    // OpenRouter sets the highest possible cost of every running and recent
+    // request against a small balance. That passes, unlike a lack of credit.
+    final reserved =
+        status == 402 && response.body.contains('openrouter_in_flight_budget');
+    return TtsSynthesisFailure(
+      reserved ? 'error 402, credit reserved' : 'error $status',
+      retryable: reserved || _isRetryableStatus(status),
+      retryAfter: parseRetryAfter(response.headers['retry-after']),
+      oneAtATime: reserved,
+      outOfCredit: status == 402 && !reserved,
+    );
+  }
 
   /// Reads a `Retry-After` header: seconds or an HTTP date.
   @visibleForTesting

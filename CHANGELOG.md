@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Mobile 1.0.2: voice mode reads the whole answer on a small OpenRouter
+  balance.** OpenRouter reserves the highest possible cost of every running
+  request and refuses the next one with "retry later" (402). The app now waits,
+  tries again and then asks for one part at a time, instead of switching to the
+  phone's voice. When the credit has really run out, voice mode says so.
 - `cosmic_llm --pair` shows a QR code in the terminal that connects the phone app.
   Set the server's public address with `public_host` in `[server]`, or use
   `--local` on your own network. The setup wizard asks for the address

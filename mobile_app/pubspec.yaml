@@ -1,7 +1,7 @@
 name: luna_mobile
 description: Luna AI companion for Android/iOS with websocket streaming chat.
 publish_to: "none"
-version: 1.0.1+3
+version: 1.0.2+4
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

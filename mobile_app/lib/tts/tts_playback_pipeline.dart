@@ -18,6 +18,8 @@ class TtsSynthesisFailure implements Exception {
     this.message, {
     this.retryable = false,
     this.retryAfter,
+    this.oneAtATime = false,
+    this.outOfCredit = false,
   });
 
   /// Goes to the log: no text, key or address in it.
@@ -26,6 +28,12 @@ class TtsSynthesisFailure implements Exception {
 
   /// How long the service asked to wait before the next attempt.
   final Duration? retryAfter;
+
+  /// Refused because of other requests that are running or just ended.
+  final bool oneAtATime;
+
+  /// The account can't pay for it.
+  final bool outOfCredit;
 
   @override
   String toString() => 'TtsSynthesisFailure($message, retryable: $retryable)';
@@ -166,6 +174,7 @@ class TtsPlaybackPipeline {
   int _active = 0;
   bool _othersMayStart = false;
   bool _firstHadFailure = false;
+  bool _oneAtATime = false;
   Timer? _headStartTimer;
 
   bool get isCancelled => _cancelled;
@@ -283,6 +292,7 @@ class TtsPlaybackPipeline {
       if (_inflight.containsKey(i)) continue;
       if (i > _position) {
         if (!_othersMayStart) break;
+        if (_oneAtATime && _active > 0) break;
         if (_active >= (maxConcurrent ?? _active + 1)) break;
       }
       _inflight[i] = _request(feed[i], i);
@@ -329,6 +339,7 @@ class TtsPlaybackPipeline {
         return await (limit == null ? result : result.timeout(limit));
       } on TtsSynthesisFailure catch (failure) {
         log('part $index attempt $attempt: ${failure.message}');
+        if (failure.oneAtATime) _oneAtATime = true;
         if (!failure.retryable) return null;
         asked = failure.retryAfter;
       } catch (e) {

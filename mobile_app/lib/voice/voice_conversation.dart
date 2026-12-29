@@ -807,8 +807,12 @@ class VoiceConversation {
       case SpeechProblem.deviceVoiceEnded:
         // Monitoring goes on with the next part.
         _deviceVoice = false;
-      case SpeechProblem.partSkipped:
+      case SpeechProblem.outOfCredit:
         speechNotice.value =
+            'Your speech service has no credit left. The phone\'s own voice '
+            'reads the answer.';
+      case SpeechProblem.partSkipped:
+        speechNotice.value ??=
             'Part of the answer could not be spoken. You can read it in the '
             'chat.';
     }

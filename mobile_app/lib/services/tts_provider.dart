@@ -38,6 +38,9 @@ enum SpeechProblem {
   deviceVoiceStarted,
   deviceVoiceEnded,
 
+  /// The speech service refuses because the account has no credit left.
+  outOfCredit,
+
   /// A part could not be spoken at all.
   partSkipped,
 }
