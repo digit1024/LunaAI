@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 /// Splits assistant replies that are still streaming into pieces that are
 /// safe to speak right away.
 ///
@@ -12,7 +14,8 @@ class SpokenReplyTracker {
   /// fast stream does not turn into a burst of tiny TTS requests.
   final int minFollowUpChars;
 
-  final Map<String, int> _consumed = {};
+  /// The text handed out so far, per message.
+  final Map<String, String> _consumed = {};
   bool _anyTaken = false;
 
   /// Whether anything was handed out since the last [reset].
@@ -28,9 +31,7 @@ class SpokenReplyTracker {
   /// Pass [isFinal] once the message is complete (or another bubble followed
   /// it); the remainder is then returned whatever its shape.
   String? take(String id, String content, {required bool isFinal}) {
-    var consumed = _consumed[id] ?? 0;
-    // The completed message may differ slightly from the streamed deltas.
-    if (consumed > content.length) consumed = content.length;
+    final consumed = _continueAt(content, _consumed[id] ?? '');
 
     int end;
     if (isFinal) {
@@ -49,14 +50,48 @@ class SpokenReplyTracker {
     }
 
     if (end <= consumed) {
-      _consumed[id] = consumed;
+      _consumed[id] = content.substring(0, consumed);
       return null;
     }
     final piece = content.substring(consumed, end);
-    _consumed[id] = end;
+    _consumed[id] = content.substring(0, end);
     if (piece.trim().isEmpty) return null;
     _anyTaken = true;
     return piece;
+  }
+
+  /// Where [content] goes on after [taken]. The completed message may differ
+  /// from the streamed deltas, e.g. in whitespace or in an added opening.
+  static int _continueAt(String content, String taken) {
+    if (content.startsWith(taken)) return taken.length;
+
+    bool blank(String s, int i) => s[i].trim().isEmpty;
+    var i = 0, j = 0;
+    while (true) {
+      while (i < taken.length && blank(taken, i)) {
+        i++;
+      }
+      if (i == taken.length) return j;
+      while (j < content.length && blank(content, j)) {
+        j++;
+      }
+      if (j == content.length || content[j] != taken[i]) break;
+      i++;
+      j++;
+    }
+
+    // Look for the end of what was handed out.
+    final said = taken.trimRight();
+    for (final length in const [60, 30, 12]) {
+      if (said.length < length && length > 12) continue;
+      final tail = said.substring(math.max(0, said.length - length));
+      final at = content.lastIndexOf(tail);
+      if (tail.isNotEmpty && at >= 0) return at + tail.length;
+    }
+
+    // Rewritten: go on at about the same place, on a whole word.
+    if (taken.length >= content.length) return content.length;
+    return content.lastIndexOf(RegExp(r'\s'), taken.length) + 1;
   }
 
   /// Index just past the last safe boundary at or after [from], or -1.

@@ -70,6 +70,9 @@ class VoiceConversation {
   /// The piece of the reply that is audible right now.
   final ValueNotifier<String?> caption = ValueNotifier(null);
 
+  /// Tells that part of the current reply could not be spoken.
+  final ValueNotifier<String?> speechNotice = ValueNotifier(null);
+
   /// True while the user holds the orb to keep the turn open.
   final ValueNotifier<bool> holding = ValueNotifier(false);
 
@@ -106,6 +109,14 @@ class VoiceConversation {
   // Turn state
   bool _inTurn = false;
   Set<String> _turnSnapshot = const {};
+
+  /// The turn began while the reply it interrupts was still streaming; the
+  /// next end of streaming belongs to that one.
+  bool _oldReplyStreams = false;
+  Timer? _replyTimer;
+
+  /// Longest wait for a reply to begin after the old one ended late.
+  static const _replyTimeout = Duration(seconds: 20);
   SpeechStream? _stream;
   int _streamId = 0;
   bool _spokeThisTurn = false;
@@ -121,6 +132,10 @@ class VoiceConversation {
   BargeInGate? _gate;
   bool _monitoring = false;
   bool _ducked = false;
+
+  /// The phone's own voice speaks a part. It can't be ducked, so its echo
+  /// could pass for the user.
+  bool _deviceVoice = false;
 
   /// What was learned about Luna's echo in this voice session.
   LearnedEcho _echo = LearnedEcho();
@@ -149,6 +164,7 @@ class VoiceConversation {
     _session++;
     userTranscript.value = null;
     caption.value = null;
+    speechNotice.value = null;
     activity.value = null;
     _pendingInterruption = null;
     locked.value = false;
@@ -235,6 +251,7 @@ class VoiceConversation {
     activity.dispose();
     userTranscript.dispose();
     caption.dispose();
+    speechNotice.dispose();
     holding.dispose();
     hearingSpeech.dispose();
     locked.dispose();
@@ -372,7 +389,7 @@ class VoiceConversation {
   /// whatever echo is left after cancellation.
   Future<void> _startMonitoring() async {
     if (!_active || !_handsFree || !readPrefs().bargeIn) return;
-    if (locked.value || !voiceInterrupts.value) return;
+    if (locked.value || !voiceInterrupts.value || _deviceVoice) return;
     if (_monitoring || _listening || _starting || _committing) return;
     if (!_mayRecord) return;
     final remoteTts = tts() is DuckableTts;
@@ -586,7 +603,7 @@ class VoiceConversation {
       if (!_active || session != _session) return;
       final interrupted = _pendingInterruption;
       _pendingInterruption = null;
-      _armTurn();
+      _armTurn(streaming: readState().streaming);
       await sendPrompt(trimmed, interrupted);
     } on SttException catch (e) {
       if (!_active || session != _session) return;
@@ -644,10 +661,14 @@ class VoiceConversation {
   // ── The reply ─────────────────────────────────────────────────────────────
 
   /// Starts tracking a reply turn; messages that exist now are not part of it.
-  void _armTurn() {
+  ///
+  /// [streaming] tells that the previous reply has not ended yet.
+  void _armTurn({bool streaming = false}) {
     _endTurnTracking();
     _inTurn = true;
     _turnSnapshot = readState().chatMessages.map((m) => m.id).toSet();
+    _oldReplyStreams = streaming;
+    speechNotice.value = null;
     _tracker.reset();
     _spokeThisTurn = false;
     _heard.clear();
@@ -662,6 +683,7 @@ class VoiceConversation {
   /// The server started streaming. A turn that was not started by speaking
   /// (e.g. a resumed agent) is tracked from here.
   void onStreamingStarted() {
+    _replyTimer?.cancel();
     if (!_active || _inTurn) return;
     if (_mode == VoiceModeState.listening) return;
     _armTurn();
@@ -669,9 +691,8 @@ class VoiceConversation {
 
   /// Forwarded on every chat-message change while voice mode is active.
   void onMessages(List<ChatMessage> messages) {
-    if (!_active || !_inTurn) return;
-    final turn =
-        messages.where((m) => !_turnSnapshot.contains(m.id)).toList();
+    if (!_active || !_inTurn || _oldReplyStreams) return;
+    final turn = _turnMessages(messages);
     for (var i = 0; i < turn.length; i++) {
       final m = turn[i];
       switch (m.bubbleType) {
@@ -687,6 +708,18 @@ class VoiceConversation {
           break;
       }
     }
+  }
+
+  /// What came after the user's message and was not there before the turn.
+  /// Ids alone don't tell: earlier messages get new ones when the
+  /// conversation is loaded again.
+  List<ChatMessage> _turnMessages(List<ChatMessage> messages) {
+    final start =
+        messages.lastIndexWhere((m) => m.bubbleType == BubbleType.user) + 1;
+    return messages
+        .skip(start)
+        .where((m) => !_turnSnapshot.contains(m.id))
+        .toList();
   }
 
   void _onToolStatus(ChatMessage m) {
@@ -737,10 +770,12 @@ class VoiceConversation {
     if (stream == null) {
       final id = ++_streamId;
       _ducked = false;
+      _deviceVoice = false;
       stream = openSpeechStream(
         tts(),
         onComplete: () => _onSpeechDone(id),
         onSpeaking: (text) => _onSpeaking(id, text),
+        onProblem: (problem) => _onSpeechProblem(id, problem),
       );
       _stream = stream;
     }
@@ -763,12 +798,36 @@ class VoiceConversation {
     if (!_monitoring) unawaited(_startMonitoring());
   }
 
+  void _onSpeechProblem(int id, SpeechProblem problem) {
+    if (id != _streamId || !_active) return;
+    switch (problem) {
+      case SpeechProblem.deviceVoiceStarted:
+        _deviceVoice = true;
+        unawaited(_stopMonitoring());
+      case SpeechProblem.deviceVoiceEnded:
+        // Monitoring goes on with the next part.
+        _deviceVoice = false;
+      case SpeechProblem.partSkipped:
+        speechNotice.value =
+            'Part of the answer could not be spoken. You can read it in the '
+            'chat.';
+    }
+  }
+
   /// The server finished the turn: speak what is left and close the stream.
   void onTurnFinished(List<ChatMessage> messages) {
     if (!_active || !_inTurn) return;
+    if (_oldReplyStreams) {
+      // That was the interrupted reply. The new one is still to come.
+      _oldReplyStreams = false;
+      _turnSnapshot = messages.map((m) => m.id).toSet();
+      _replyTimer = Timer(
+          _replyTimeout, () => onTurnFinished(readState().chatMessages));
+      return;
+    }
     onMessages(messages);
-    for (final m in messages.where((m) =>
-        !_turnSnapshot.contains(m.id) && m.bubbleType == BubbleType.assistant)) {
+    for (final m in _turnMessages(messages)
+        .where((m) => m.bubbleType == BubbleType.assistant)) {
       final piece = _tracker.take(m.id, m.content, isFinal: true);
       if (piece != null) _enqueue(prepareMessageForTts(piece));
     }
@@ -828,6 +887,8 @@ class VoiceConversation {
 
   void _endTurnTracking() {
     _inTurn = false;
+    _oldReplyStreams = false;
+    _replyTimer?.cancel();
     _workingTimer?.cancel();
     _workingTimer = null;
   }

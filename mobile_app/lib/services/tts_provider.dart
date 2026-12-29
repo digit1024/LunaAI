@@ -32,6 +32,18 @@ abstract class SpeechStream {
 /// Reports the text that just became audible.
 typedef SpeechProgressCallback = void Function(String text);
 
+/// Something the listener should know about the speech.
+enum SpeechProblem {
+  /// The phone's own voice takes over for a part.
+  deviceVoiceStarted,
+  deviceVoiceEnded,
+
+  /// A part could not be spoken at all.
+  partSkipped,
+}
+
+typedef SpeechProblemCallback = void Function(SpeechProblem problem);
+
 /// A provider that can start speaking before the whole text is known.
 abstract class StreamingTtsProvider implements TtsProvider {
   /// Starts a new utterance, superseding any current speech.
@@ -41,6 +53,7 @@ abstract class StreamingTtsProvider implements TtsProvider {
   SpeechStream openStream({
     VoidCallback? onComplete,
     SpeechProgressCallback? onSpeaking,
+    SpeechProblemCallback? onProblem,
   });
 }
 
@@ -56,9 +69,14 @@ SpeechStream openSpeechStream(
   TtsProvider provider, {
   VoidCallback? onComplete,
   SpeechProgressCallback? onSpeaking,
+  SpeechProblemCallback? onProblem,
 }) {
   if (provider is StreamingTtsProvider) {
-    return provider.openStream(onComplete: onComplete, onSpeaking: onSpeaking);
+    return provider.openStream(
+      onComplete: onComplete,
+      onSpeaking: onSpeaking,
+      onProblem: onProblem,
+    );
   }
   return SequentialSpeechStream(
     provider,

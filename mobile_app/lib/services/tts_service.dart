@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +17,9 @@ class TtsService implements DeviceTtsEngine {
 
   /// One callback per utterance handed to [speak], in submission order.
   final List<VoidCallback> _utteranceCallbacks = [];
+
+  /// Runs when the next utterance becomes audible, see [speakOnce].
+  VoidCallback? _onStart;
 
   bool _initialized = false;
   bool _queueing = false;
@@ -43,6 +48,12 @@ class TtsService implements DeviceTtsEngine {
     await _flutterTts.setSpeechRate(0.5); // Slower speech rate
     await _flutterTts.setVolume(1.0);
     await _flutterTts.setPitch(1.0);
+
+    _flutterTts.setStartHandler(() {
+      final callback = _onStart;
+      _onStart = null;
+      callback?.call();
+    });
 
     // The engine reports the end of an utterance through one of three
     // handlers; each means "no further event will arrive for it".
@@ -100,6 +111,42 @@ class TtsService implements DeviceTtsEngine {
     await _flutterTts.speak(text);
   }
 
+  /// Speaks [text] and completes when it has ended; false when nothing was
+  /// heard, e.g. because the phone has no voice for the language.
+  Future<bool> speakOnce(
+    String text, {
+    required String languageCode,
+    required VoidCallback onStart,
+  }) async {
+    if (!isMobile) return false;
+    await init();
+    if (await _flutterTts.isLanguageAvailable(languageCode) != true) {
+      return false;
+    }
+    await _flutterTts.setLanguage(languageCode);
+    await _flutterTts.stop();
+    var started = false;
+    final done = Completer<void>();
+    void finish() => done.complete();
+    _utteranceCallbacks.add(finish);
+    _onStart = () {
+      started = true;
+      onStart();
+    };
+    if (await _flutterTts.speak(text) != 1) {
+      _onStart = null;
+      _utteranceCallbacks.remove(finish);
+      return false;
+    }
+    // Bounds an engine that never reports the end.
+    await done.future.timeout(
+      Duration(seconds: 10 + text.length ~/ 8),
+      onTimeout: () => _utteranceCallbacks.remove(finish),
+    );
+    _onStart = null;
+    return started;
+  }
+
   @override
   Future<void> stop() async {
     if (!isMobile) return; // Desktop: No-op
@@ -109,6 +156,7 @@ class TtsService implements DeviceTtsEngine {
     // forwarding its events would desynchronise the queue. Callers own
     // completion reporting for an interrupted message.
     _utteranceCallbacks.clear();
+    _onStart = null;
     if (_queueing) await setUtteranceQueueing(false);
     await _flutterTts.stop();
   }

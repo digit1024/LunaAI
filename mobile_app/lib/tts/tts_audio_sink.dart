@@ -37,6 +37,7 @@ abstract class TtsAudioSink {
   ///
   /// Returns as soon as the clip is buffered — it does not wait for the audio
   /// itself. Implementations apply backpressure when their buffers are full.
+  /// Throws [TtsPlaybackFailure] when the clip can't be buffered.
   Future<void> add(TtsAudioClip clip);
 
   /// Completes when every clip passed to [add] has finished playing.
@@ -47,6 +48,15 @@ abstract class TtsAudioSink {
 
   /// Releases the underlying players.
   Future<void> dispose();
+}
+
+/// A clip that no player accepted, thrown by [TtsAudioSink.add].
+class TtsPlaybackFailure implements Exception {
+  const TtsPlaybackFailure(this.cause);
+  final Object cause;
+
+  @override
+  String toString() => 'TtsPlaybackFailure(${cause.runtimeType})';
 }
 
 typedef AudioPlayerFactory = AudioPlayer Function(String playerId);
@@ -66,8 +76,10 @@ class GaplessAudioSink implements TtsAudioSink {
     AudioPlayerFactory playerFactory = _defaultPlayerFactory,
     this.fallbackDuration = const Duration(seconds: 120),
     this.watchdogGrace = const Duration(seconds: 15),
+    this.loadTimeout = const Duration(seconds: 8),
     this.audioContext,
     this.onClipStarted,
+    this.onUnplayable,
   })  : _playerFactory = playerFactory,
         _idSuffix = _nextPlayerSuffix++;
 
@@ -76,6 +88,12 @@ class GaplessAudioSink implements TtsAudioSink {
 
   /// Called when a clip becomes audible.
   final void Function(TtsAudioClip clip)? onClipStarted;
+
+  /// Called when a buffered clip fails to play. The next clip waits for it.
+  final Future<void> Function(TtsAudioClip clip)? onUnplayable;
+
+  /// Longest time for a player to prepare a clip.
+  final Duration loadTimeout;
 
   double _volume = 1.0;
 
@@ -127,12 +145,19 @@ class GaplessAudioSink implements TtsAudioSink {
     }
 
     try {
-      await slot.load(clip, volume: _volume, audioContext: audioContext);
+      try {
+        await _load(slot, clip);
+      } catch (e) {
+        debugPrint('TTS: buffering failed (${e.runtimeType}), new player');
+        if (_stopped || _disposed) rethrow;
+        await slot.replacePlayer();
+        await _load(slot, clip);
+      }
     } catch (e) {
-      debugPrint('TTS: failed to buffer audio chunk: $e');
       _releaseSlot(slot);
       _retire(finished);
-      return;
+      if (_stopped || _disposed) return;
+      throw TtsPlaybackFailure(e);
     }
 
     if (!slot.isReady || _stopped || _disposed) {
@@ -146,6 +171,10 @@ class GaplessAudioSink implements TtsAudioSink {
       await _start(slot);
     }
   }
+
+  Future<void> _load(_Slot slot, TtsAudioClip clip) => slot
+      .load(clip, volume: _volume, audioContext: audioContext)
+      .timeout(loadTimeout);
 
   @override
   Future<void> drain() async {
@@ -215,17 +244,38 @@ class GaplessAudioSink implements TtsAudioSink {
     final token = slot.beginPlayback();
     _playing = slot;
     final clip = slot.clip;
-    if (clip != null) onClipStarted?.call(clip);
+    var reported = false;
+    void audible() {
+      if (reported || slot.playToken != token) return;
+      reported = true;
+      if (clip != null) onClipStarted?.call(clip);
+    }
+
     // Subscribe before resuming so a very short clip cannot complete first.
-    slot.completionSubscription =
-        slot.events.listen((_) => _onSlotDone(slot, token));
+    slot.completionSubscription = slot.events.listen(
+      (_) {
+        audible();
+        _onSlotDone(slot, token);
+      },
+      onError: (Object e) => _onPlaybackError(slot, token, e),
+    );
     slot.armWatchdog(_watchdogFor(slot), () => _onSlotDone(slot, token));
     try {
       await slot.player?.resume();
+      audible();
     } catch (e) {
-      debugPrint('TTS: playback failed: $e');
-      _onSlotDone(slot, token);
+      await _onPlaybackError(slot, token, e);
     }
+  }
+
+  Future<void> _onPlaybackError(_Slot slot, int token, Object error) async {
+    if (slot.playToken != token || slot.failed) return;
+    slot.failed = true;
+    slot.cancelWatchdog();
+    debugPrint('TTS: playback failed (${error.runtimeType})');
+    final clip = slot.clip;
+    if (clip != null) await onUnplayable?.call(clip);
+    _onSlotDone(slot, token);
   }
 
   Duration _watchdogFor(_Slot slot) {
@@ -295,6 +345,9 @@ class _Slot {
   Duration? duration;
   TtsAudioClip? clip;
   int playToken = 0;
+
+  /// Playback of the current clip failed.
+  bool failed = false;
   bool _contextApplied = false;
 
   bool get isIdle => state == _SlotState.idle;
@@ -317,6 +370,7 @@ class _Slot {
     _player = player;
     _logSubscription = player.onLog.listen(
       (message) => debugPrint('TTS[$_playerId]: $message'),
+      onError: (Object _) {}, // reported by whoever loads or plays
     );
     return player;
   }
@@ -349,6 +403,7 @@ class _Slot {
   }
 
   int beginPlayback() {
+    failed = false;
     state = _SlotState.playing;
     return ++playToken;
   }
@@ -364,6 +419,18 @@ class _Slot {
     final subscription = _completionSubscription;
     _completionSubscription = null;
     if (subscription != null) unawaited(subscription.cancel());
+  }
+
+  /// Starts over with a new player after an error.
+  Future<void> replacePlayer() async {
+    final old = _player;
+    _player = null;
+    _contextApplied = false;
+    unawaited(_logSubscription?.cancel());
+    _logSubscription = null;
+    try {
+      await old?.dispose().timeout(const Duration(seconds: 1));
+    } catch (_) {}
   }
 
   void armWatchdog(Duration timeout, void Function() onTimeout) {

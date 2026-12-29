@@ -47,6 +47,12 @@
 - The connecting screen names the server, says when it tries again or gives up,
   and leads to the connection settings at any time
 - Status and navigation bar icons can be read in every theme
+- Voice mode no longer loses the beginning of an answer. The first sentence is
+  requested before the rest, a busy speech service gets more tries, and a part it
+  still fails to speak is read by the phone's own voice. If that is not possible
+  either, voice mode says so. No other online service is used
+- Voice mode: the late end of an interrupted answer no longer silences the next
+  one, and the first answer of a new chat is not cut off when the chat loads
 
 ## 1.0.0 — 2026-12-27
 

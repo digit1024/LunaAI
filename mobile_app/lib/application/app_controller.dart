@@ -126,6 +126,9 @@ class AppController extends Notifier<AppState> {
   int _connectRun = 0;
   bool _isUploading = false;
   
+  /// Conversation whose reply is arriving over the present connection.
+  String? _streamingConversationId;
+
   /// Tracks current assistant bubble ID for streaming
   /// Reset when tools interrupt or new turn starts
   String? _currentAssistantBubbleId;
@@ -302,6 +305,7 @@ class AppController extends Notifier<AppState> {
 
   /// Neither a reply nor voice mode can go on without the connection.
   void _onConnectionLost() {
+    _streamingConversationId = null;
     _endReply(keepConversation: true);
     if (!state.isVoiceModeActive) return;
     stopVoiceMode();
@@ -1025,11 +1029,16 @@ class AppController extends Notifier<AppState> {
         // The server reports only on the conversation that is open.
         if (_replyConversationId != event.conversation.id) _endReply();
       }
+      // A new chat is loaded while its first reply already arrives.
+      final midReply =
+          state.streaming && _streamingConversationId == event.conversation.id;
+      if (!midReply) _streamingConversationId = null;
+      final loaded = _mapMessages(event.conversation.messages);
       state = state.copyWith(
         activeConversation: event.conversation,
         pane: ActivePane.chat,
-        chatMessages: _mapMessages(event.conversation.messages),
-        streaming: false,
+        chatMessages: midReply ? _withReply(loaded) : loaded,
+        streaming: midReply,
         error: null,
         currentProfile: profileToUse, // Track server's current profile
       );
@@ -1056,6 +1065,7 @@ class AppController extends Notifier<AppState> {
       _resumeReply();
       _currentAssistantBubbleId = null; // Reset for new streaming session
       wsClient.setStreaming(true); // Extend timeout and disable health checks during streaming
+      _streamingConversationId = event.conversationId;
       state = state.copyWith(streaming: true);
     } else if (event is AssistantDeltaEvent) {
       _resumeReply();
@@ -1224,6 +1234,20 @@ class AppController extends Notifier<AppState> {
         error: 'Connection to server lost. Please reconnect.',
       );
     }
+  }
+
+  /// [loaded] with the present turn as received so far. The server's copy of
+  /// a reply in progress is behind, and has other message ids.
+  List<ChatMessage> _withReply(List<ChatMessage> loaded) {
+    bool isUser(ChatMessage m) => m.bubbleType == BubbleType.user;
+    final current = state.chatMessages;
+    final sentAt = current.lastIndexWhere(isUser);
+    final loadedAt = loaded.lastIndexWhere(isUser);
+    if (sentAt < 0 || loadedAt < 0) return current;
+    return [
+      ...loaded.take(loadedAt + 1),
+      ...current.skip(sentAt + 1),
+    ];
   }
 
   List<ChatMessage> _mapMessages(List<MessageView> messages) {

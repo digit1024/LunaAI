@@ -269,6 +269,7 @@ class _VoiceModeOverlayState extends State<VoiceModeOverlay> {
               listenable: _voice.caption,
               visible: widget.state == VoiceModeState.speaking,
             ),
+            _SpeechNotice(listenable: _voice.speechNotice),
           ],
         );
       },
@@ -440,6 +441,37 @@ class _Caption extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// Says that a part of the reply was not spoken.
+class _SpeechNotice extends StatelessWidget {
+  const _SpeechNotice({required this.listenable});
+
+  final ValueListenable<String?> listenable;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<String?>(
+      valueListenable: listenable,
+      builder: (context, text, _) => text == null
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(36, 8, 36, 0),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFFFFD79A),
+                    fontSize: 14,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }

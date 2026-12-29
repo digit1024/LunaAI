@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,15 +20,22 @@ import 'voice_preferences.dart';
 /// playback of chunk N, so this only needs to cover a badly stalled provider.
 const Duration kTtsRequestTimeout = Duration(seconds: 60);
 
+/// The same for a short text such as the opener, which the listener waits for.
+const Duration kTtsShortRequestTimeout = Duration(seconds: 25);
+
 /// TTS adapter for OpenAI-compatible `/audio/speech` and DashScope TTS.
 ///
 /// Long messages are split into chunks that are synthesised ahead of time and
 /// handed to a [GaplessAudioSink], which keeps one clip prepared while the
 /// previous one is still audible.
 class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
-  RemoteTtsProvider(this._ref);
+  RemoteTtsProvider(this._ref, {TtsFallbackVoice? fallback})
+      : _fallback = fallback;
 
   final Ref _ref;
+
+  /// The phone's own voice, for parts the service gave no audio for.
+  final TtsFallbackVoice? _fallback;
 
   /// Remembered `response_format` per model, so a provider that rejects the
   /// preferred format is not probed again for every chunk.
@@ -56,10 +64,14 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
   SpeechStream openStream({
     VoidCallback? onComplete,
     SpeechProgressCallback? onSpeaking,
+    SpeechProblemCallback? onProblem,
   }) {
     final generation = ++_generation;
+    // The speech this one replaces is over.
+    _callComplete();
+    _pendingOnComplete = onComplete;
     final stream = _RemoteSpeechStream();
-    unawaited(_runStream(generation, stream, onComplete, onSpeaking));
+    unawaited(_runStream(generation, stream, onSpeaking, onProblem));
     return stream;
   }
 
@@ -77,15 +89,19 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
   Future<void> _runStream(
     int generation,
     _RemoteSpeechStream stream,
-    VoidCallback? onComplete,
     SpeechProgressCallback? onSpeaking,
+    SpeechProblemCallback? onProblem,
   ) async {
+    void problem(SpeechProblem value) {
+      if (generation == _generation) onProblem?.call(value);
+    }
+
+
     await _cancelCurrent();
     if (generation != _generation) {
       stream._finish();
       return;
     }
-    _pendingOnComplete = onComplete;
 
     final prefs = _ref.read(voicePreferencesProvider);
     final config = prefs.tts;
@@ -101,6 +117,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
 
     if (endpoint.isEmpty || model.isEmpty) {
       debugPrint('TTS: endpoint/model is not configured');
+      problem(SpeechProblem.partSkipped);
       _callComplete();
       stream._finish();
       return;
@@ -109,6 +126,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
     if (endpointUri == null ||
         !_ref.read(serverConfigProvider).allowsUri(endpointUri)) {
       debugPrint('TTS: unencrypted endpoint is not allowed');
+      problem(SpeechProblem.partSkipped);
       _callComplete();
       stream._finish();
       return;
@@ -121,6 +139,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
           .getApiKey(config.providerId);
       if (apiKey == null || apiKey.trim().isEmpty) {
         debugPrint('TTS: API key is not configured');
+        problem(SpeechProblem.partSkipped);
         if (generation == _generation) _callComplete();
         stream._finish();
         return;
@@ -131,16 +150,21 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
       return;
     }
 
+    void speaking(String text) {
+      if (generation == _generation) onSpeaking?.call(text);
+    }
+
     final client = http.Client();
+    late final TtsPlaybackPipeline pipeline;
     final sink = GaplessAudioSink(
       audioContext: VoiceAudioRoute.ttsContext,
       onClipStarted: (clip) {
-        final text = clip.text;
-        if (text != null && generation == _generation) onSpeaking?.call(text);
+        if (clip.text case final text?) speaking(text);
       },
+      onUnplayable: (clip) => pipeline.replaceClip(clip),
     );
     final protocol = provider.ttsProtocol ?? VoiceApiProtocol.openAiSpeech;
-    final pipeline = TtsPlaybackPipeline(
+    pipeline = TtsPlaybackPipeline(
       synthesize: (chunk, index) => _synthesize(
         text: chunk,
         protocol: protocol,
@@ -152,11 +176,21 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
         extraParams: config.extraParamsJson,
         responseFormat: preset.responseFormat,
         client: client,
+        label: '[$generation]: part $index',
       ),
       sink: sink,
-      onChunkFailed: (index) => debugPrint(
-        'TTS: no audio for chunk ${index + 1}, skipping',
-      ),
+      protectFirst: true,
+      maxConcurrent: 2,
+      maxAttempts: 4,
+      retryDelay: const Duration(milliseconds: 400),
+      partTimeout: kTtsRequestTimeout,
+      fallback: _fallback,
+      onFallback: (speaking) => problem(speaking
+          ? SpeechProblem.deviceVoiceStarted
+          : SpeechProblem.deviceVoiceEnded),
+      onFallbackStarted: speaking,
+      onChunkFailed: (_) => problem(SpeechProblem.partSkipped),
+      log: (message) => debugPrint('TTS[$generation]: $message'),
     );
 
     _client = client;
@@ -182,7 +216,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
     try {
       await pipeline.runFeed(feed);
     } catch (e, st) {
-      debugPrint('TTS: synthesis/playback failed: $e\n$st');
+      debugPrint('TTS[$generation]: failed: ${e.runtimeType}\n$st');
     } finally {
       await _teardown(pipeline, sink, client);
       // A newer speak()/stop() already reported completion for this session.
@@ -194,8 +228,11 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
   @override
   Future<void> stop() async {
     _generation++;
+    // Taken now: speech that starts during the teardown sets its own.
+    final callback = _pendingOnComplete;
+    _pendingOnComplete = null;
     await _cancelCurrent();
-    _callComplete();
+    callback?.call();
   }
 
   Future<void> dispose() async {
@@ -251,6 +288,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
     required String extraParams,
     required String responseFormat,
     required http.Client client,
+    required String label,
   }) async {
     final stopwatch = Stopwatch()..start();
     try {
@@ -277,7 +315,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
         client: client,
       );
     } finally {
-      debugPrint('TTS: synthesised ${text.length} chars in '
+      debugPrint('TTS$label, ${text.length} chars, '
           '${stopwatch.elapsedMilliseconds}ms');
     }
   }
@@ -314,9 +352,9 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
 
     final contentType = (response.headers['content-type'] ?? '').toLowerCase();
     if (contentType.contains('json')) {
-      throw TtsSynthesisFailure(
-        'non-audio response - ${_short(response.body)}',
-      );
+      // Some gateways report an upstream error this way.
+      throw const TtsSynthesisFailure('200 without audio (JSON)',
+          retryable: true);
     }
 
     var format = negotiated.format;
@@ -344,11 +382,14 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
 
     var bytes = response.bodyBytes;
     if (bytes.isEmpty) {
-      throw TtsSynthesisFailure('empty audio response '
-          'content-type="$contentType"');
+      throw const TtsSynthesisFailure('200 with empty audio', retryable: true);
     }
     if (format == 'pcm') {
-      bytes = _wrapPcmAsWav(bytes);
+      bytes = _wrapPcmAsWav(
+        bytes,
+        sampleRate: _pcmParameter(contentType, 'rate', 8000, 96000) ?? 24000,
+        channels: _pcmParameter(contentType, 'channels', 1, 2) ?? 1,
+      );
       format = 'wav';
     }
     debugPrint('TTS: ${bytes.length} bytes content-type="$contentType" '
@@ -398,14 +439,10 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
             lowercase.contains('pcm') ||
             lowercase.contains('mp3'));
     if (!isFormatError || formats.length < 2) {
-      throw TtsSynthesisFailure(
-        'error ${last.statusCode} - ${_short(bodyText)}',
-        retryable: _isRetryableStatus(last.statusCode),
-      );
+      throw _statusFailure(last);
     }
 
-    debugPrint('TTS: error ${last.statusCode} format=${formats.first} '
-        '- ${_short(bodyText)}; retrying with ${formats.last}');
+    debugPrint('TTS: ${formats.first} not accepted, trying ${formats.last}');
     last = await _postSpeech(
       client: client,
       endpoint: endpoint,
@@ -417,10 +454,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
       format: formats.last,
     );
     if (last.statusCode != 200) {
-      throw TtsSynthesisFailure(
-        'error ${last.statusCode} - ${_short(last.body)}',
-        retryable: _isRetryableStatus(last.statusCode),
-      );
+      throw _statusFailure(last);
     }
     return (response: last, format: formats.last);
   }
@@ -439,6 +473,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
       client: client,
       endpoint: endpoint,
       apiKey: apiKey,
+      textLength: text.length,
       body: <String, dynamic>{
         'model': model,
         'input': text,
@@ -454,7 +489,11 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
     required String endpoint,
     required String? apiKey,
     required Map<String, dynamic> body,
+    required int textLength,
   }) async {
+    final timeout = textLength <= kDefaultTtsFirstChunkLength
+        ? kTtsShortRequestTimeout
+        : kTtsRequestTimeout;
     final request = http.Request('POST', Uri.parse(endpoint))
       ..headers.addAll({
         if (apiKey != null && apiKey.isNotEmpty)
@@ -464,14 +503,23 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
       ..body = jsonEncode(body);
 
     try {
-      final streamed = await client.send(request).timeout(kTtsRequestTimeout);
-      return await http.Response.fromStream(streamed);
+      return await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout);
     } on TimeoutException {
       throw TtsSynthesisFailure(
-        'request timed out after ${kTtsRequestTimeout.inSeconds}s',
+        'request timed out after ${timeout.inSeconds}s',
         retryable: true,
       );
     }
+  }
+
+  /// Reads e.g. `audio/pcm;rate=24000;channels=1`.
+  static int? _pcmParameter(String type, String name, int min, int max) {
+    final value = int.tryParse(
+        RegExp('[; ]$name=(\\d+)').firstMatch(type)?.group(1) ?? '');
+    return value != null && value >= min && value <= max ? value : null;
   }
 
   /// OpenRouter returns raw PCM for some providers. Wrap it so the player can
@@ -525,6 +573,7 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
       client: client,
       endpoint: endpoint,
       apiKey: apiKey,
+      textLength: text.length,
       body: <String, dynamic>{
         'model': model,
         'input': {
@@ -539,20 +588,19 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
       },
     );
     if (response.statusCode != 200) {
-      throw TtsSynthesisFailure(
-        'error ${response.statusCode} - ${_short(response.body)}',
-        retryable: _isRetryableStatus(response.statusCode),
-      );
+      throw _statusFailure(response);
     }
 
     final json = jsonDecode(response.body) as Map<String, dynamic>;
     final output = json['output'];
     if (output is! Map) {
-      throw const TtsSynthesisFailure('DashScope response has no output');
+      throw const TtsSynthesisFailure('DashScope response has no output',
+          retryable: true);
     }
     final audio = output['audio'];
     if (audio is! Map) {
-      throw const TtsSynthesisFailure('DashScope output has no audio');
+      throw const TtsSynthesisFailure('DashScope output has no audio',
+          retryable: true);
     }
 
     final data = audio['data'];
@@ -569,14 +617,42 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
           .get(secure ? audioUri.replace(scheme: 'https') : audioUri)
           .timeout(kTtsRequestTimeout);
       if (download.statusCode != 200) {
-        throw TtsSynthesisFailure(
-          'audio download failed with ${download.statusCode}',
-          retryable: _isRetryableStatus(download.statusCode),
-        );
+        throw _statusFailure(download);
+      }
+      if (download.bodyBytes.isEmpty) {
+        throw const TtsSynthesisFailure('200 with empty audio',
+            retryable: true);
       }
       return TtsAudioClip(download.bodyBytes, 'wav');
     }
-    return null;
+    throw const TtsSynthesisFailure('DashScope answer without audio',
+        retryable: true);
+  }
+
+  /// The body stays out of it: it goes to the log and can quote the text.
+  static TtsSynthesisFailure _statusFailure(http.Response response) =>
+      TtsSynthesisFailure(
+        'error ${response.statusCode}',
+        retryable: _isRetryableStatus(response.statusCode),
+        retryAfter: parseRetryAfter(response.headers['retry-after']),
+      );
+
+  /// Reads a `Retry-After` header: seconds or an HTTP date.
+  @visibleForTesting
+  static Duration? parseRetryAfter(String? value, {DateTime? now}) {
+    if (value == null) return null;
+    final seconds = double.tryParse(value.trim());
+    if (seconds != null) {
+      if (!seconds.isFinite || seconds < 0 || seconds > 86400) return null;
+      return Duration(milliseconds: (seconds * 1000).ceil());
+    }
+    try {
+      final wait =
+          HttpDate.parse(value.trim()).difference(now ?? DateTime.now());
+      return wait.isNegative ? Duration.zero : wait;
+    } catch (_) {
+      return null;
+    }
   }
 
   static bool _isRetryableStatus(int status) =>
@@ -589,15 +665,9 @@ class RemoteTtsProvider implements StreamingTtsProvider, DuckableTts {
       if (decoded is Map<String, dynamic>) return decoded;
       if (decoded is Map) return decoded.cast<String, dynamic>();
     } catch (e) {
-      debugPrint('TTS: ignoring invalid extra params JSON: $e');
+      debugPrint('TTS: ignoring invalid extra params: ${e.runtimeType}');
     }
     return const {};
-  }
-
-  static String _short(String value) {
-    final trimmed = value.trim();
-    if (trimmed.length <= 300) return trimmed;
-    return '${trimmed.substring(0, 300)}…';
   }
 }
 

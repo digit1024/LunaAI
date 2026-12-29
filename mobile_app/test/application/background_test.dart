@@ -219,6 +219,40 @@ void main() {
     });
   });
 
+  test('a new chat that loads while the reply streams keeps the reply',
+      () async {
+    await launch(); // no chat yet
+    await app.sendPrompt('Cześć');
+    socket
+      ..event(const ConversationCreatedEvent('c9'))
+      ..event(const StreamingStartedEvent('c9'))
+      ..event(const AssistantDeltaEvent('c9', 'Jasne! Już ', 0))
+      // The answer to the app's own request, without the reply.
+      ..event(ConversationLoadedEvent(ConversationView.fromJson({
+        'id': 'c9',
+        'title': 'Nowy',
+        'messages': [
+          {'id': 'u1', 'role': 'user', 'content': 'Cześć', 'timestamp': 0},
+        ],
+      })))
+      ..event(const AssistantDeltaEvent('c9', 'sprawdzam. ', 1));
+    List<String> replies() => [
+          for (final m in state().chatMessages)
+            if (m.bubbleType == BubbleType.assistant) m.content,
+        ];
+    expect(state().activeConversation?.id, 'c9');
+    expect(state().streaming, isTrue);
+    expect(replies(), ['Jasne! Już sprawdzam. ']);
+    expect(
+        state().chatMessages.where((m) => m.bubbleType == BubbleType.user),
+        hasLength(1));
+    socket
+      ..event(const AssistantCompleteEvent('c9', 'Jasne! Już sprawdzam.', null))
+      ..event(const ConversationCompleteEvent('c9'));
+    expect(replies(), ['Jasne! Już sprawdzam.']);
+    expect(state().streaming, isFalse);
+  });
+
   group('returning to the app', () {
     test('a live connection reloads the chat', () async {
       app.setBackgrounded(true);

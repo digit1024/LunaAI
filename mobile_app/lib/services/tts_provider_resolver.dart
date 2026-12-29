@@ -4,6 +4,7 @@ import '../voice/language_detector.dart';
 import '../voice/remote_tts_provider.dart';
 import '../voice/voice_preferences.dart';
 import 'built_in_tts_provider.dart';
+import 'device_fallback_voice.dart';
 import 'tts_provider.dart';
 import 'tts_service.dart';
 
@@ -24,7 +25,10 @@ final ttsProviderResolver = Provider<TtsProvider>((ref) {
     );
   }
 
-  final remote = RemoteTtsProvider(ref);
+  final remote = RemoteTtsProvider(
+    ref,
+    fallback: ref.read(deviceFallbackVoiceProvider),
+  );
   ref.onDispose(remote.dispose);
   return remote;
 });

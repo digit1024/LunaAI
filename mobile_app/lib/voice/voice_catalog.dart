@@ -592,6 +592,7 @@ class VoiceCatalog {
       maxChars: 600,
       voices: geminiVoices,
       defaultVoice: 'Kore',
+      responseFormat: 'pcm', // the only one besides wav
       supportsInstructions: true,
     ),
     TtsModelPreset(
@@ -602,6 +603,7 @@ class VoiceCatalog {
       maxChars: 600,
       voices: geminiVoices,
       defaultVoice: 'Kore',
+      responseFormat: 'pcm', // the only one besides wav
       supportsInstructions: true,
     ),
     TtsModelPreset(
