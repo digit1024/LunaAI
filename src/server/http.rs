@@ -475,6 +475,27 @@ pub async fn remove_file_handler(
     Ok(Json(RemoveFileResponse { success: removed }))
 }
 
+#[derive(Debug, Serialize)]
+pub struct PairingAddressResponse {
+    /// `null` when no (valid) public address is configured.
+    host: Option<String>,
+    port: u16,
+    tls: bool,
+}
+
+/// Address for a pairing code (see docs/pairing.md). Never the key: whoever
+/// may ask already has it.
+async fn pairing_address_handler(
+    State(ctx): State<Arc<ServerContext>>,
+) -> Json<PairingAddressResponse> {
+    let server = &ctx.server_cfg;
+    Json(PairingAddressResponse {
+        host: server.public_host().ok().flatten().map(str::to_string),
+        port: server.public_port,
+        tls: server.public_tls,
+    })
+}
+
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     State(ctx): State<Arc<ServerContext>>,
@@ -587,6 +608,7 @@ pub fn create_http_router(ctx: Arc<ServerContext>) -> Router {
         .route("/api/scheduled-tasks/{id}/resume", post(super::scheduled_api::resume_handler))
         .route("/api/scheduled-tasks/{id}/run", post(super::scheduled_api::run_handler))
         .route("/api/mcp-gallery", get(super::mcp_manage::gallery_handler))
+        .route("/api/pairing", get(pairing_address_handler))
         // Remote MCP OAuth (the client relays the authorization callback).
         .route("/api/mcp-servers/oauth/complete", post(super::mcp_api::oauth_complete_handler))
         .route("/api/mcp-servers/{name}/oauth/start", post(super::mcp_api::oauth_start_handler))
@@ -1008,6 +1030,41 @@ pub(in crate::server) mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn pairing_address_needs_the_key_and_omits_it() {
+        use tower::ServiceExt;
+
+        const KEY: &str = "test-key-0123456789abcdef";
+        let get = |host: Option<&str>, key: &str| {
+            let mut ctx = test_ctx(KEY);
+            let mut server = (*ctx.server_cfg).clone();
+            server.public_host = host.map(str::to_string);
+            Arc::get_mut(&mut ctx).unwrap().server_cfg = Arc::new(server);
+            let request = Request::builder()
+                .uri("/api/pairing")
+                .header("x-api-key", key)
+                .body(Body::empty())
+                .unwrap();
+            async move {
+                let resp = create_http_router(ctx).oneshot(request).await.unwrap();
+                let status = resp.status();
+                let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+                (status, String::from_utf8(body.to_vec()).unwrap())
+            }
+        };
+
+        let (status, body) = get(Some("luna.example.com"), "wrong").await;
+        assert_eq!((status, body.as_str()), (StatusCode::UNAUTHORIZED, ""));
+
+        let (status, body) = get(Some("luna.example.com"), KEY).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, r#"{"host":"luna.example.com","port":443,"tls":true}"#);
+
+        for unset in [None, Some("https://user:pw@x")] {
+            assert_eq!(get(unset, KEY).await.1, r#"{"host":null,"port":443,"tls":true}"#);
+        }
     }
 
     #[test]
