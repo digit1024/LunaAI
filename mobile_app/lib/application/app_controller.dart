@@ -118,7 +118,8 @@ class AppController extends Notifier<AppState> {
 
   /// Voice mode passed its checks and may use the microphone.
   bool _voiceSession = false;
-  bool _checkingConnection = false;
+  Future<void>? _connectionCheck;
+  bool _hurry = false;
   bool _connecting = false;
 
   /// Grows when connecting is given up, so that an attempt still under way
@@ -128,6 +129,17 @@ class AppController extends Notifier<AppState> {
   
   /// Conversation whose reply is arriving over the present connection.
   String? _streamingConversationId;
+
+  /// A new chat is open that the server does not know yet. Whatever still
+  /// arrives about another one does not belong on the screen.
+  bool _unsentChat = false;
+
+  /// Chats that were left while their reply was arriving.
+  final Set<String> _leftChats = {};
+
+  /// A message without a conversation was sent; its id is not known yet.
+  bool _awaitingCreated = false;
+  int _leftBeforeCreated = 0;
 
   /// Tracks current assistant bubble ID for streaming
   /// Reset when tools interrupt or new turn starts
@@ -147,14 +159,16 @@ class AppController extends Notifier<AppState> {
   static const int maxConnectionAttempts = 3;
   static const Duration _connectionRetryDelay = Duration(seconds: 2);
   static const Duration _aliveCheckTimeout = Duration(seconds: 4);
+  static const Duration _hurriedCheckTimeout = Duration(milliseconds: 1500);
   static const int _memoriesListLimit = 100;
 
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
-    await notifications.init();
     guard.onStopRequested = _stopEverything;
-    await guard.init();
+    // Not needed to connect; the guard waits for this by itself.
+    unawaited(notifications.init());
+    unawaited(guard.init());
     // Wait for saved config to load before auto-connecting
     await ref.read(serverConfigProvider.notifier).ensureLoaded();
     // Auto-connect on startup
@@ -305,6 +319,10 @@ class AppController extends Notifier<AppState> {
 
   /// Neither a reply nor voice mode can go on without the connection.
   void _onConnectionLost() {
+    // No answer to anything sent before will come.
+    _awaitingCreated = false;
+    _leftBeforeCreated = 0;
+    _leftChats.clear();
     _streamingConversationId = null;
     _endReply(keepConversation: true);
     if (!state.isVoiceModeActive) return;
@@ -594,6 +612,7 @@ class AppController extends Notifier<AppState> {
   }
 
   void selectConversation(String id) {
+    _unsentChat = false;
     wsClient.send(ClientCommand.loadConversation(id));
     state = state.copyWith(pane: ActivePane.chat);
   }
@@ -607,24 +626,37 @@ class AppController extends Notifier<AppState> {
   /// meanwhile, so the connection can be dead without looking so. Reconnects
   /// if needed, keeping the screen, and reloads the open conversation: a reply
   /// may have finished in the meantime.
-  Future<void> checkAndReconnect() async {
-    if (_checkingConnection || _connecting) return;
-    _checkingConnection = true;
-    try {
-      if (!await _connectionAnswers()) {
-        debugPrint('Connection lost, attempting silent reconnect...');
-        await connect(silent: true);
-        if (!wsClient.isConnected) return;
-      } else if (_replyActive || state.streaming || state.isVoiceModeActive) {
-        // Everything arrives over the live connection.
-        return;
-      }
-      final conversationId = state.activeConversation?.id;
-      if (state.pane == ActivePane.chat && conversationId != null) {
-        wsClient.send(ClientCommand.loadConversation(conversationId));
-      }
-    } finally {
-      _checkingConnection = false;
+  Future<void> checkAndReconnect() {
+    if (_connecting && _connectionCheck == null) return Future.value();
+    return _connectionCheck ??= _checkAndReconnect().whenComplete(() {
+      _connectionCheck = null;
+      _hurry = false;
+    });
+  }
+
+  /// Someone waits for the connection check: a dead connection has to show
+  /// sooner. Checking again costs little.
+  void hurryConnectionCheck() => _hurry = true;
+
+  /// The app is trying to reach the server, or is about to.
+  bool get isReconnecting => _connecting || _connectionCheck != null;
+
+  /// Whether messages can be sent right now, as far as is known.
+  bool get isOnline =>
+      wsClient.isConnected && state.connection == ConnectionStatus.online;
+
+  Future<void> _checkAndReconnect() async {
+    if (!await _connectionAnswers()) {
+      debugPrint('Connection lost, attempting silent reconnect...');
+      await connect(silent: true);
+      if (!wsClient.isConnected) return;
+    } else if (_replyActive || state.streaming || state.isVoiceModeActive) {
+      // Everything arrives over the live connection.
+      return;
+    }
+    final conversationId = state.activeConversation?.id;
+    if (state.pane == ActivePane.chat && conversationId != null) {
+      wsClient.send(ClientCommand.loadConversation(conversationId));
     }
   }
 
@@ -632,7 +664,8 @@ class AppController extends Notifier<AppState> {
     if (!wsClient.isConnected || state.connection != ConnectionStatus.online) {
       return false;
     }
-    final answer = wsClient.events.first.timeout(_aliveCheckTimeout);
+    final answer = wsClient.events.first.timeout(
+        _hurry ? _hurriedCheckTimeout : _aliveCheckTimeout);
     wsClient.send(ClientCommand.healthCheck());
     try {
       return await answer is! DisconnectedEvent;
@@ -643,7 +676,49 @@ class AppController extends Notifier<AppState> {
     }
   }
 
+  /// Opens an empty chat on the phone only. A reply that is being written in
+  /// another chat goes on at the server.
+  void openUnsentChat() {
+    final left = _streamingConversationId ??
+        _replyConversationId ??
+        state.activeConversation?.id;
+    if (left != null) _leftChats.add(left);
+    if (_awaitingCreated) {
+      _awaitingCreated = false;
+      _leftBeforeCreated++;
+    }
+    _unsentChat = true;
+    _streamingConversationId = null;
+    _currentAssistantBubbleId = null;
+    _endReply();
+    wsClient.setStreaming(false);
+    state = state.withNewChat();
+  }
+
+  /// True when [event] is about a chat that is no longer on the screen.
+  bool _isAboutLeftChat(ServerEvent event) {
+    if (event is ConversationCreatedEvent) {
+      if (_leftBeforeCreated == 0) {
+        _awaitingCreated = false;
+        _unsentChat = false;
+        return false;
+      }
+      _leftBeforeCreated--;
+      _leftChats.add(event.conversationId);
+      return true;
+    }
+    // Asked for before the new chat was opened.
+    if (event is ConversationLoadedEvent) {
+      if (_unsentChat) return true;
+      _leftChats.remove(event.conversation.id);
+      return false;
+    }
+    final id = event.replyConversationId;
+    return id != null && (_unsentChat || _leftChats.contains(id));
+  }
+
   Future<void> startNewConversation() async {
+    _unsentChat = false;
     // Ensure profile is set before starting a new conversation
     _ensureProfileIsSet(null);
     wsClient.send(ClientCommand.startConversation(
@@ -714,6 +789,7 @@ class AppController extends Notifier<AppState> {
     }
 
     final conversationId = state.activeConversation?.id;
+    if (conversationId == null) _awaitingCreated = true;
     _beginReply(conversationId);
     wsClient.send(ClientCommand.sendMessage(
       conversationId: conversationId,
@@ -934,6 +1010,7 @@ class AppController extends Notifier<AppState> {
   }
 
   void _handleEvent(ServerEvent event) {
+    if (_isAboutLeftChat(event)) return;
     if (event is HealthOkEvent) {
       // Only change pane if we're not already on a specific screen
       // This prevents keepalive health checks from kicking user out of chat

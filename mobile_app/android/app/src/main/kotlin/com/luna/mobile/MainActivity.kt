@@ -1,6 +1,7 @@
 package com.luna.mobile
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
@@ -30,9 +31,13 @@ class MainActivity : FlutterActivity() {
     private val CONFIG_SYNC_CHANNEL = "com.luna.mobile.wear/config_sync"
     private val VOICE_AUDIO_CHANNEL = "com.luna.mobile/voice_audio"
     private val APPEARANCE_CHANNEL = "com.luna.mobile/appearance"
+    private val ASSISTANT_CHANNEL = "com.luna.mobile/assistant"
     private val SPEECH_REQUEST_CODE = 100
     private var pendingResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var assistantChannel: MethodChannel? = null
+    private var isInFront = false
 
     private var configEventSink: EventChannel.EventSink? = null
     private val messageListener = MessageClient.OnMessageReceivedListener { event ->
@@ -115,6 +120,18 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        val assistantRole = AssistantRole(this)
+        assistantChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ASSISTANT_CHANNEL).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "takeCall" -> result.success(takeAssistantCall())
+                    "state" -> result.success(assistantRole.state())
+                    "openSettings" -> result.success(assistantRole.openSettings())
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOICE_AUDIO_CHANNEL).setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -146,12 +163,24 @@ class MainActivity : FlutterActivity() {
             })
     }
 
+    /** Age of a call for the assistant in ms, or null. Only for the visible app. */
+    private fun takeAssistantCall(): Long? {
+        val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        return if (isInFront && !locked) AssistantCall.take() else null
+    }
+
     override fun onResume() {
+        isInFront = true
+        // Before Flutter learns that the app is visible, so that it checks the
+        // connection with the call in mind. During a cold start nobody listens
+        // yet; Dart asks by itself then.
+        if (AssistantCall.isWaiting) assistantChannel?.invokeMethod("called", null)
         super.onResume()
         Wearable.getMessageClient(this).addListener(messageListener)
     }
 
     override fun onPause() {
+        isInFront = false
         super.onPause()
         Wearable.getMessageClient(this).removeListener(messageListener)
     }

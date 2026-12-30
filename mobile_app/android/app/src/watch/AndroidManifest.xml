@@ -12,4 +12,11 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         tools:node="remove" />
+
+    <application>
+        <!-- The phone's assistant only. -->
+        <activity
+            android:name="com.luna.mobile.AssistActivity"
+            tools:node="remove" />
+    </application>
 </manifest>

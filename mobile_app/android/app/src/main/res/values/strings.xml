@@ -2,5 +2,6 @@
     <string name="app_name">Luna Mobile</string>
     <!-- Release builds for the phone; the same as on Google Play. -->
     <string name="phone_app_name">Luna AI</string>
+    <string name="assist_unlock_first">Unlock the phone first, then call Luna.</string>
 </resources>
 

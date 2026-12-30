@@ -52,7 +52,7 @@ if ! $check_only; then
 fi
 
 java_bin="${JAVA_HOME:+$JAVA_HOME/bin/}"
-for tool in flutter unzip "${java_bin}jarsigner" "${java_bin}keytool"; do
+for tool in flutter unzip python3 "${java_bin}jarsigner" "${java_bin}keytool"; do
     command -v "$tool" >/dev/null || fail "$tool was not found."
 done
 
@@ -73,22 +73,34 @@ manifest="$(unzip -p "$built" base/manifest/AndroidManifest.xml | tr -d '\0')"
 [[ "$manifest" == *"$app_id"* ]] || fail "The application id is not $app_id."
 [[ "$manifest" != *android.hardware.type.watch* ]] \
     || fail "The bundle is marked as a watch app: phones could not install it."
-for unwanted in Manifest.permission.CAPTURE_AUDIO_OUTPUT \
-    android.permission.RECEIVE_BOOT_COMPLETED android.permission.BLUETOOTH \
-    android.permission.WRITE_EXTERNAL_STORAGE \
-    android.permission.READ_EXTERNAL_STORAGE; do
-    [[ "$manifest" != *"$unwanted"* ]] \
-        || fail "The bundle asks for $unwanted, see src/phone/AndroidManifest.xml."
-done
-# For scanning the pairing code. The scan needs no camera on the phone, and must
-# not bring in a library that reports to Google.
-[[ "$manifest" == *android.permission.CAMERA* ]] \
-    || fail "The bundle lacks the camera permission: scanning can't work."
-for feature in android.hardware.camera android.hardware.camera.any \
-    android.hardware.camera.autofocus; do
-    [[ "$manifest" == *"$feature"* ]] \
-        || fail "$feature must be declared as not required, see src/main/AndroidManifest.xml."
-done
+# Everything the app asks for and lets others open. Plugins add to it unasked;
+# what is not wanted is removed in src/phone/AndroidManifest.xml.
+# AssistActivity is the call for the phone's assistant.
+expected="exported activity com.linusu.flutter_web_auth_2.CallbackActivity android.intent.action.VIEW
+exported activity com.luna.mobile.AssistActivity android.intent.action.ASSIST
+exported activity com.luna.mobile.MainActivity android.intent.action.MAIN
+exported receiver androidx.profileinstaller.ProfileInstallReceiver androidx.profileinstaller.action.INSTALL_PROFILE,androidx.profileinstaller.action.SKIP_FILE,androidx.profileinstaller.action.SAVE_PROFILE,androidx.profileinstaller.action.BENCHMARK_OPERATION
+feature android.hardware.camera optional
+feature android.hardware.camera.any optional
+feature android.hardware.camera.autofocus optional
+permission $app_id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+permission android.permission.ACCESS_NETWORK_STATE
+permission android.permission.CAMERA
+permission android.permission.FOREGROUND_SERVICE
+permission android.permission.FOREGROUND_SERVICE_DATA_SYNC
+permission android.permission.FOREGROUND_SERVICE_MICROPHONE
+permission android.permission.INTERNET
+permission android.permission.MODIFY_AUDIO_SETTINGS
+permission android.permission.POST_NOTIFICATIONS
+permission android.permission.RECORD_AUDIO
+permission android.permission.VIBRATE
+permission android.permission.WAKE_LOCK"
+found="$(python3 "$root/scripts/bundle_manifest.py" "$built")"
+if ! difference="$(diff <(LC_ALL=C sort <<<"$expected") <(LC_ALL=C sort <<<"$found"))"; then
+    echo "$difference" >&2
+    fail "The manifest is not what was decided (< expected, > in the bundle)."
+fi
+# The scan of the pairing code must not bring in a library that reports to Google.
 [[ "$manifest" != *com.google.mlkit* ]] || fail "The bundle contains ML Kit."
 
 if $check_only; then

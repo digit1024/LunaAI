@@ -5,6 +5,23 @@ import '../http/mcp_dto.dart';
 sealed class ServerEvent {
   const ServerEvent();
 
+  /// The conversation whose reply this event reports on, or null.
+  String? get replyConversationId => switch (this) {
+        StreamingStartedEvent(:final conversationId) ||
+        AssistantDeltaEvent(:final conversationId) ||
+        ReasoningContentDeltaEvent(:final conversationId) ||
+        AssistantCompleteEvent(:final conversationId) ||
+        ToolPlannedEvent(:final conversationId) ||
+        ToolStartedEvent(:final conversationId) ||
+        ToolResultEvent(:final conversationId) ||
+        ToolErrorEvent(:final conversationId) ||
+        ConversationCompleteEvent(:final conversationId) ||
+        StreamingStoppedEvent(:final conversationId) ||
+        MessageAcceptedEvent(:final conversationId) =>
+          conversationId,
+        _ => null,
+      };
+
   factory ServerEvent.fromJson(Map<String, dynamic> json) {
     switch (json['type']) {
       case 'health_ok':

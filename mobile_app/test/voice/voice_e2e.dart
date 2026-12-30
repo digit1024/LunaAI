@@ -310,6 +310,18 @@ class FakePhone extends FlutterSoundRecorderPlatform {
             : 1);
   }
 
+  /// [install] with all that the chat screen needs.
+  Future<void> installFor(WidgetTester tester) async {
+    install();
+    final temporary = Directory.systemTemp.createTempSync('luna_voice_test');
+    addTearDown(() => temporary.deleteSync(recursive: true));
+    _messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (_) async => temporary.path);
+    // Lives as long as the app, so it must not belong to one test's time.
+    await tester.runAsync(AudioPlayer.global.ensureInitialized);
+  }
+
   void _event(String id, Map<String, Object?> event) =>
       unawaited(_messenger.handlePlatformMessage(
         'xyz.luan/audioplayers/events/$id',
@@ -655,14 +667,7 @@ Future<void> voiceSession(
   Future<void> Function(VoiceSession session) body, {
   String? existingChat,
 }) async {
-  phone.install();
-  final temporary = Directory.systemTemp.createTempSync('luna_voice_test');
-  addTearDown(() => temporary.deleteSync(recursive: true));
-  FakePhone._messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => temporary.path);
-  // Lives as long as the app, so it must not belong to one test's time.
-  await tester.runAsync(AudioPlayer.global.ensureInitialized);
+  await phone.installFor(tester);
   // The body can't pump: that is done below, once for all.
   final screen = ValueNotifier<Widget>(const SizedBox());
   var shown = true;

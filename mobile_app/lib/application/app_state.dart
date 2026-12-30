@@ -272,6 +272,41 @@ class AppState extends Equatable {
         newChatInternal: false,
       );
 
+  /// An empty chat; the server hears of it with the first message.
+  AppState withNewChat() => AppState(
+        connection: connection,
+        pane: ActivePane.chat,
+        conversations: conversations,
+        searchResults: searchResults,
+        searchQuery: searchQuery,
+        activeConversation: null,
+        chatMessages: const [],
+        streaming: false,
+        backgrounded: backgrounded,
+        error: null,
+        infoMessage: infoMessage,
+        availableProfiles: availableProfiles,
+        defaultProfile: defaultProfile,
+        currentProfile: currentProfile,
+        staticToken: staticToken,
+        connectionAttempt: connectionAttempt,
+        startFailed: false,
+        isVoiceModeActive: isVoiceModeActive,
+        voiceModeState: voiceModeState,
+        voiceModeError: voiceModeError,
+        attachedFiles: const [],
+        memories: memories,
+        memoriesSearch: memoriesSearch,
+        editingMemoryId: editingMemoryId,
+        mcpServers: mcpServers,
+        expandedMcpServers: expandedMcpServers,
+        mcpFlows: mcpFlows,
+        mcpErrors: mcpErrors,
+        mcpAuthPrompts: mcpAuthPrompts,
+        showInternal: showInternal,
+        newChatInternal: newChatInternal,
+      );
+
   AppState copyWith({
     ConnectionStatus? connection,
     ActivePane? pane,

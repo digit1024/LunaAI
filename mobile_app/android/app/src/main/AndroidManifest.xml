@@ -45,6 +45,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Makes Luna available as the phone's digital assistant. In a task of
+             its own, which is gone at once and never in the recent apps. -->
+        <activity
+            android:name=".AssistActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LunaMobile.Assist">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- OAuth sign-in for remote MCP servers: catches luna://oauth/callback
              (flutter_web_auth_2). -->
         <activity

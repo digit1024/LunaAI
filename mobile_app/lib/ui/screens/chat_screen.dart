@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../application/app_controller.dart';
 import '../../application/app_state.dart';
+import '../../assistant/assistant_calls.dart';
 import '../../application/mcp_oauth.dart';
 import '../../core/config/server_config.dart';
 import '../../core/theme/app_theme.dart';
@@ -63,6 +64,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   late final ProviderSubscription<List<ChatMessage>> _toolCompletionSubscription;
   late final ProviderSubscription<List<ChatMessage>> _ttsSubscription;
   late final ProviderSubscription<bool> _voiceModeSubscription;
+  late final ProviderSubscription<AssistantStage> _assistantSubscription;
   final Set<String> _completedToolIds = {}; // Track completed tools to avoid replaying
   final Set<String> _processedMessageIds = {}; // Track messages that have been processed for sound/TTS
   Set<String>? _messageIdsAtStreamingStart;
@@ -135,7 +137,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             _streamingConversationId = null;
             _voice.onTurnFinished(state.chatMessages);
           } else {
-            _stopTypingFeedback(playCompletion: true);
+            // Not when the reply was left for a new chat.
+            _stopTypingFeedback(
+                playCompletion: state.chatMessages.isNotEmpty);
             _finishStreamingTurn(state);
           }
         }
@@ -220,6 +224,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         if (next && previous != true) unawaited(_enterVoiceMode());
       },
     );
+    // A call for the assistant opens a new chat on this screen.
+    _assistantSubscription = ref.listenManual<AssistantStage>(
+      assistantCallsProvider,
+      (_, stage) {
+        if (stage == AssistantStage.starting) _answerAssistantCall();
+      },
+    );
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _answerAssistantCall());
     ref.read(appControllerProvider.notifier).onVoiceModeStopped =
         () => unawaited(_exitVoiceMode());
     
@@ -238,6 +251,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void dispose() {
     _voiceModeSubscription.close();
+    _assistantSubscription.close();
     // The state must not change while widgets are being removed.
     _app.onVoiceModeStopped = null;
     scheduleMicrotask(_app.stopVoiceMode);
@@ -445,7 +459,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Gates the voice loop on a working TTS provider: it answers out loud, so
   /// without one the conversation would be silent.
-  Future<void> _requestVoiceMode() async {
+  Future<void> _requestVoiceMode({bool forAssistant = false}) async {
     final notifier = ref.read(voicePreferencesProvider.notifier);
     await notifier.ensureLoaded();
     if (!mounted) return;
@@ -460,11 +474,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ref.read(appControllerProvider.notifier).startVoiceMode();
       return;
     }
-    await _showTtsSetupDialog(problem);
+    final setUp = await _showTtsSetupDialog(problem);
+    if (!setUp || !mounted) return;
+    await _openVoiceSettings();
+    // Whoever called the assistant wants to talk; ask again what is missing.
+    if (forAssistant && mounted && ref.read(assistantCallsProvider.notifier).isWanted) {
+      await _requestVoiceMode(forAssistant: true);
+    }
   }
 
-  Future<void> _showTtsSetupDialog(String problem) {
-    return showDialog<void>(
+  /// Starts voice mode, if a call for the assistant waits for it.
+  Future<void> _answerAssistantCall() async {
+    if (!mounted) return;
+    final calls = ref.read(assistantCallsProvider.notifier);
+    if (!calls.takeStart()) return;
+    _pendingJumpToBottom = false;
+    unawaited(ref.read(ttsProviderResolver).stop());
+    try {
+      await _requestVoiceMode(forAssistant: true);
+    } finally {
+      calls.finished();
+    }
+  }
+
+  /// True when the user wants to set it up.
+  Future<bool> _showTtsSetupDialog(String problem) async {
+    return await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Voice replies need TTS'),
@@ -478,15 +513,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              _openVoiceSettings();
-            },
+            onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Set up'),
           ),
         ],
       ),
-    );
+    ) ??
+        false;
   }
 
   Future<void> _enterVoiceMode() async {
@@ -531,12 +564,37 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
     await _askForNotifications();
     if (!mounted || !ref.read(appControllerProvider).isVoiceModeActive) return;
+    if (!await _isInFront()) {
+      // Left or locked meanwhile: nobody expects the microphone now.
+      if (mounted) controller.stopVoiceMode();
+      return;
+    }
+    if (!mounted || !ref.read(appControllerProvider).isVoiceModeActive) return;
     // The service needs the microphone permission and a visible app.
     controller.startVoiceSession();
-    if (isMobile) {
-      await WakelockPlus.enable();
-    }
+    // The microphone need not wait for this.
+    if (isMobile) unawaited(WakelockPlus.enable());
     await _voice.start();
+    if (mounted && _voice.isActive) {
+      ref.read(assistantCallsProvider.notifier).listening();
+    }
+  }
+
+  /// Whether the app is visible on an unlocked phone. A permission question
+  /// that was just answered needs a moment to go away.
+  Future<bool> _isInFront() async {
+    bool resumed() => switch (WidgetsBinding.instance.lifecycleState) {
+          null || AppLifecycleState.resumed => true,
+          _ => false,
+        };
+    if (resumed()) return true;
+    final back = Completer<void>();
+    final listener = AppLifecycleListener(onResume: () {
+      if (!back.isCompleted) back.complete();
+    });
+    await back.future.timeout(const Duration(seconds: 3), onTimeout: () {});
+    listener.dispose();
+    return resumed();
   }
 
   /// Asked when there is something to notify about, not at launch.
@@ -592,8 +650,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const VoiceSettingsScreen()),
     );
+    if (!mounted) return;
     // Another provider may have been chosen in the middle of a conversation.
-    if (mounted && _voice.isActive) await _confirmAudioConsent();
+    if (_voice.isActive) {
+      await _confirmAudioConsent();
+    } else if (ref.read(appControllerProvider).voiceModeState ==
+        VoiceModeState.error) {
+      // It could not start; perhaps it can now.
+      _retryVoiceMode();
+    }
   }
 
   /// Full attach flow: pick file → size check → optional downscale → stage.

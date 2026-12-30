@@ -240,7 +240,7 @@ class VoiceConversation {
       return;
     }
     voiceInterrupts.value = canInterruptByVoice(_route.route, car: car);
-    await _route.logState();
+    unawaited(_route.logState());
   }
 
   Future<void> dispose() async {

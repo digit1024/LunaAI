@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'application/app_controller.dart';
 import 'application/app_state.dart';
+import 'assistant/assistant_calls.dart';
 import 'core/config/theme_config.dart';
 import 'services/app_appearance.dart';
 import 'services/foreground_guard.dart';
@@ -65,6 +66,9 @@ class _LunaAppState extends ConsumerState<LunaApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // Note: init() is called automatically in AppController.build() via Future.microtask
     // No need to call it explicitly here
+
+    // Finds out whether the assistant gesture started the app.
+    ref.read(assistantCallsProvider);
 
     // After the first frame, not to delay it.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -128,6 +132,8 @@ class _LunaAppState extends ConsumerState<LunaApp> with WidgetsBindingObserver {
 
     return MaterialApp(
       title: 'Luna AI',
+      navigatorKey: ref.watch(appNavigatorKeyProvider),
+      scaffoldMessengerKey: ref.watch(appMessengerKeyProvider),
       themeMode: themeConfig.themeMode,
       theme: themeConfig.palette.theme(Brightness.light),
       darkTheme: themeConfig.palette.theme(
@@ -164,8 +170,15 @@ class _HomeRouter extends ConsumerWidget {
       ActivePane.settings => const SettingsScreen(),
     };
 
-    return Scaffold(
-      body: SafeArea(child: child),
+    // Laid over the screen, which keeps e.g. a message being typed.
+    final waits = state.pane != ActivePane.setup &&
+        ref.watch(assistantCallsProvider) == AssistantStage.waitingVisibly;
+    return Stack(
+      children: [
+        Scaffold(body: SafeArea(child: child)),
+        if (waits)
+          const Positioned.fill(child: Scaffold(body: ConnectingScreen())),
+      ],
     );
   }
 }

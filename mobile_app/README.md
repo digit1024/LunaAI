@@ -23,6 +23,14 @@ the loudspeaker doesn't interrupt Luna herself, and a Lock button that freezes
 interruptions for noisy rooms. Recognition and voice language follow whatever
 you're speaking; earcons and an ambient sound mark working states.
 
+**Phone assistant.** Luna can be the phone's digital assistant: the assistant
+gesture opens a new chat in voice mode. Settings → Phone assistant shows whether
+she is chosen and opens the system screen for it. On Samsung phones the side
+button also has to be set to the digital assistant. The app only handles
+`android.intent.action.ASSIST` (`AssistActivity.kt`, `lib/assistant/`): no wake
+word, no access to the screen, no extra permission, and a locked phone asks for
+the unlock first. The watch app has none of this.
+
 **History.** Conversation list with search, swipe actions, rename, and
 load-more paging.
 

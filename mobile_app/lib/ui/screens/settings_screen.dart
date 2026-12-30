@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/app_controller.dart';
+import '../../assistant/assistant_platform.dart';
 import '../../core/config/build_config.dart';
 import '../../voice/audio_consent.dart';
 import '../../voice/voice_preferences.dart';
 import 'appearance_screen.dart';
+import 'phone_assistant_screen.dart';
 import 'vocabulary_screen.dart';
 import 'voice_settings_screen.dart';
 
@@ -77,6 +79,20 @@ class SettingsScreen extends ConsumerWidget {
               );
             },
           ),
+          if (ref.watch(hasPhoneAssistantProvider))
+            ListTile(
+              leading: const Icon(Icons.assistant_outlined),
+              title: const Text('Phone assistant'),
+              subtitle: const Text('Call Luna with the assistant gesture'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const PhoneAssistantScreen(),
+                  ),
+                );
+              },
+            ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.dns_outlined),

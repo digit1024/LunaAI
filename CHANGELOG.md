@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Mobile 1.1.0: Luna can be the phone's digital assistant.** Choose her under
+  Settings > Phone assistant. The assistant gesture, for example a long press on
+  the power button, then opens a new chat in voice mode. A locked phone has to be
+  unlocked first. Luna does not read the screen and does not listen for a wake
+  word, and needs no new permission
+- Mobile 1.1.0: voice mode starts by itself after a missing API key was entered
+  from its error screen, and does not start when the app is left meanwhile
 - **Mobile 1.0.2: voice mode reads the whole answer on a small OpenRouter
   balance.** OpenRouter reserves the highest possible cost of every running
   request and refuses the next one with "retry later" (402). The app now waits,
