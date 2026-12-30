@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:luna_mobile/assistant/assistant_platform.dart';
+import 'package:luna_mobile/core/config/assistant_preferences.dart';
 import 'package:luna_mobile/ui/screens/phone_assistant_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _Android extends AssistantPlatform {
   AssistantRole current = AssistantRole.no;
@@ -30,7 +32,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  setUp(() => android = _Android());
+  setUp(() {
+    android = _Android();
+    SharedPreferences.setMockInitialValues({});
+  });
 
   testWidgets('shows the state again after a visit to the settings',
       (tester) async {
@@ -54,6 +59,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Luna is your phone assistant'), findsOneWidget);
     expect(find.text('Change in Android settings'), findsOneWidget);
+  });
+
+  testWidgets('which chat is opened can be chosen', (tester) async {
+    SharedPreferences.setMockInitialValues({'assistant_last_chat': 'c'});
+    await pump(tester);
+    AssistantChat chosen() => tester
+        .widget<RadioGroup<AssistantChat>>(
+            find.byType(RadioGroup<AssistantChat>))
+        .groupValue!;
+    expect(chosen(), AssistantChat.fresh);
+    await tester.tap(find.text('Continue the last chat'));
+    await tester.pumpAndSettle();
+    expect(chosen(), AssistantChat.last);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('assistant_chat'), 'last');
+    expect(prefs.getString('assistant_last_chat'), 'c');
   });
 
   testWidgets('says what to do when no settings screen opens',

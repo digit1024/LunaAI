@@ -576,7 +576,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (isMobile) unawaited(WakelockPlus.enable());
     await _voice.start();
     if (mounted && _voice.isActive) {
-      ref.read(assistantCallsProvider.notifier).listening();
+      final calls = ref.read(assistantCallsProvider.notifier)..listening();
+      if (calls.takeNotice() case final notice?) {
+        _voice.speechNotice.value = notice;
+      }
     }
   }
 

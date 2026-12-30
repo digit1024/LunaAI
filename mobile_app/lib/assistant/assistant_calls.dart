@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../application/app_controller.dart';
 import '../application/app_state.dart';
+import '../core/config/assistant_preferences.dart';
 import '../voice/voice_preferences.dart';
 import 'assistant_platform.dart';
 
@@ -20,7 +21,7 @@ enum AssistantStage {
   /// Taking longer than a moment; the screen says so.
   waitingVisibly,
 
-  /// A new chat is open and starts voice mode, or shows what it lacks.
+  /// The chat is open and starts voice mode, or shows what it lacks.
   starting,
 }
 
@@ -30,7 +31,7 @@ final appNavigatorKeyProvider =
 final appMessengerKeyProvider =
     Provider((_) => GlobalKey<ScaffoldMessengerState>());
 
-/// Answers the assistant gesture: a new chat in voice mode.
+/// Answers the assistant gesture: a new chat, or the last one, in voice mode.
 ///
 /// One call starts voice mode at most once. It waits for what is missing while
 /// the user stays with it, and is forgotten when they leave the app, turn to
@@ -53,7 +54,9 @@ class AssistantCalls extends Notifier<AssistantStage> {
   Timer? _limit;
   Timer? _visible;
   bool _checking = false;
+  bool _opening = false;
   bool _startReady = false;
+  String? _notice;
 
   /// The call that is being answered still has the user's attention.
   bool _wanted = false;
@@ -145,7 +148,8 @@ class AssistantCalls extends Notifier<AssistantStage> {
   }
 
   void _onAppState(AppState? previous, AppState next) {
-    if (!_isWaiting) return;
+    // The chat being opened moves the panes, too.
+    if (!_isWaiting || _opening) return;
     final from = previous?.pane;
     if (from != null &&
         from != next.pane &&
@@ -160,7 +164,7 @@ class AssistantCalls extends Notifier<AssistantStage> {
   }
 
   void _proceed() {
-    if (_checking) return;
+    if (_checking || _opening) return;
     if (_app.isOnline) {
       // Not in the middle of a state change.
       scheduleMicrotask(_start);
@@ -190,16 +194,54 @@ class AssistantCalls extends Notifier<AssistantStage> {
         );
   }
 
-  void _start() {
-    if (!ref.mounted || !_isWaiting || !_app.isOnline) return;
-    _stopWaiting();
+  Future<void> _start() async {
+    if (!ref.mounted || !_isWaiting || _opening || !_app.isOnline) return;
+    _opening = true;
     _onlineAfter = _sinceCall.elapsedMilliseconds;
+    try {
+      final opened = await _openChat();
+      // Left the app, or lost the server, in the meantime.
+      if (!ref.mounted || !_isWaiting) return;
+      if (!_app.isOnline) return _giveUp();
+      if (!opened) _app.openUnsentChat();
+    } finally {
+      _opening = false;
+    }
+    _stopWaiting();
     _startReady = true;
-    _app.openUnsentChat();
     state = AssistantStage.starting;
     _limit = Timer(_screenWait, () {
       if (_startReady) _forget();
     });
+  }
+
+  /// Opens the last chat if that is what the user wants. False: a new one.
+  Future<bool> _openChat() async {
+    _notice = null;
+    final notifier = ref.read(assistantPreferencesProvider.notifier);
+    await notifier.ensureLoaded();
+    if (!ref.mounted) return false;
+    final preferences = ref.read(assistantPreferencesProvider);
+    if (preferences.chat == AssistantChat.fresh) return false;
+    switch (await _app.openLastChat(preferences.lastChatId)) {
+      case LastChat.opened:
+        return true;
+      case LastChat.none:
+        return false;
+      case LastChat.failed:
+        _notice = 'Your last chat could not be opened. This is a new one.';
+        if (ref.mounted && _app.isOnline) {
+          unawaited(notifier.rememberChat(null));
+        }
+        return false;
+    }
+  }
+
+  /// Something to tell the user in voice mode, once.
+  String? takeNotice() {
+    final notice = _notice;
+    _notice = null;
+    return notice;
   }
 
   /// For the chat screen: true once per call, when it is to start voice mode.

@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'assistant_preferences.dart';
 
 class ServerConfig {
   final String host;
@@ -264,11 +268,20 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
   }
 
   void updateHost(String value) {
+    _leaveServer(value.trim(), state.port);
     state = state.copyWith(host: value.trim());
     _saveToPrefs();
   }
 
+  /// The chat remembered for the assistant belongs to the server used so far.
+  void _leaveServer(String host, int port) {
+    if (host == state.host && port == state.port) return;
+    unawaited(
+        ref.read(assistantPreferencesProvider.notifier).rememberChat(null));
+  }
+
   void updatePort(int value) {
+    _leaveServer(state.host, value);
     state = state.copyWith(port: value);
     _saveToPrefs();
   }
@@ -288,6 +301,7 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
 
   /// Takes all settings at once, e.g. from a pairing code.
   void replaceWith(ServerConfig config) {
+    _leaveServer(config.host, config.port);
     state = config;
     _saveToPrefs();
     updateApiKey(config.apiKey);

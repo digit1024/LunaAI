@@ -4,14 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/app_controller.dart';
-import '../../core/config/server_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/http/scheduled_tasks_client.dart';
 import 'task_editor_screen.dart';
-
-final scheduledTasksClientProvider = Provider<ScheduledTasksClient>(
-  (ref) => ScheduledTasksClient(ref.watch(serverConfigProvider)),
-);
 
 void openScheduledTasks(BuildContext context) {
   Navigator.of(context).push(

@@ -21,11 +21,14 @@ speaks. Three input modes — hands-free, tap, and hold — with live captions o
 what you said. Barge-in interruption (just start talking), echo cancellation so
 the loudspeaker doesn't interrupt Luna herself, and a Lock button that freezes
 interruptions for noisy rooms. Recognition and voice language follow whatever
-you're speaking; earcons and an ambient sound mark working states.
+you're speaking; earcons and an ambient sound, whose loudness you can set, mark
+working states.
 
 **Phone assistant.** Luna can be the phone's digital assistant: the assistant
-gesture opens a new chat in voice mode. Settings → Phone assistant shows whether
-she is chosen and opens the system screen for it. On Samsung phones the side
+gesture opens a new chat in voice mode, or the last one you opened or wrote in on
+this phone. Settings → Phone assistant has that choice, shows whether Luna is
+chosen and opens the system screen for it. Without a remembered chat the most
+recent one is taken that is neither transient nor made by a scheduled task. On Samsung phones the side
 button also has to be set to the digital assistant. The app only handles
 `android.intent.action.ASSIST` (`AssistActivity.kt`, `lib/assistant/`): no wake
 word, no access to the screen, no extra permission, and a locked phone asks for

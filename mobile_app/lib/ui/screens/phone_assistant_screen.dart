@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../assistant/assistant_platform.dart';
+import '../../core/config/assistant_preferences.dart';
 
 /// Explains how to call Luna with the phone's assistant gesture, and leads to
 /// the system screen where she is chosen.
@@ -86,9 +87,35 @@ class _PhoneAssistantScreenState extends ConsumerState<PhoneAssistantScreen> {
           const Text(
             'Call Luna from anywhere with the gesture for the assistant, for '
             'example a long press on the power button or a swipe from a lower '
-            'corner. A new chat opens and voice mode starts.',
+            'corner. Voice mode starts right away.',
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          RadioGroup<AssistantChat>(
+            groupValue: ref.watch(assistantPreferencesProvider).chat,
+            onChanged: (chat) {
+              if (chat == null) return;
+              unawaited(ref
+                  .read(assistantPreferencesProvider.notifier)
+                  .setChat(chat));
+            },
+            child: const Column(
+              children: [
+                RadioListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Start a new chat'),
+                  value: AssistantChat.fresh,
+                ),
+                RadioListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Continue the last chat'),
+                  subtitle: Text('The one you last opened or wrote in on this '
+                      'phone'),
+                  value: AssistantChat.last,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           const Text(
             'Choose Luna AI as the "digital assistant app". On a Samsung phone, '
             'also set the long press of the side button to the digital '

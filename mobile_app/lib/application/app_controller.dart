@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/config/assistant_preferences.dart';
 import '../core/config/server_config.dart';
 import '../data/http/file_client.dart'
     show FileAttachment, FileClient, mimeTypeFromExtension;
 import '../data/http/mcp_client.dart';
 import '../data/http/mcp_dto.dart';
+import '../data/http/scheduled_tasks_client.dart';
 import '../data/http/server_transport.dart';
 import '../data/ws/luna_ws_client.dart';
 import '../data/ws/ws_dto.dart';
@@ -47,6 +49,9 @@ final wsClientProvider = Provider<LunaWsClient>((ref) {
 /// Singleton AppController - does NOT recreate on config/wsClient changes!
 final appControllerProvider =
     NotifierProvider<AppController, AppState>(AppController.new);
+
+/// What became of opening the last chat.
+enum LastChat { opened, none, failed }
 
 class AppController extends Notifier<AppState> {
   late final LunaWsClient _wsClient;
@@ -136,6 +141,18 @@ class AppController extends Notifier<AppState> {
 
   /// Chats that were left while their reply was arriving.
   final Set<String> _leftChats = {};
+
+  /// Of these, the ones whose reply was not finished.
+  final Set<String> _leftRunning = {};
+
+  /// A chat was just loaded that may have a reply running at the server, which
+  /// says so only with the next piece of it.
+  String? _mayBeRunning;
+
+  /// The chat being opened for a call of the assistant; no other one may come
+  /// in between.
+  ({String id, Completer<bool> loaded})? _opening;
+  bool _choosingChat = false;
 
   /// A message without a conversation was sent; its id is not known yet.
   bool _awaitingCreated = false;
@@ -323,6 +340,11 @@ class AppController extends Notifier<AppState> {
     _awaitingCreated = false;
     _leftBeforeCreated = 0;
     _leftChats.clear();
+    _leftRunning.clear();
+    _mayBeRunning = null;
+    if (_opening case final opening? when !opening.loaded.isCompleted) {
+      opening.loaded.complete(false);
+    }
     _streamingConversationId = null;
     _endReply(keepConversation: true);
     if (!state.isVoiceModeActive) return;
@@ -611,8 +633,13 @@ class AppController extends Notifier<AppState> {
     state = state.copyWith(pane: ActivePane.setup);
   }
 
+  /// For the assistant. A chat that the app opened by itself does not count.
+  void _rememberChat(String id) => unawaited(
+      ref.read(assistantPreferencesProvider.notifier).rememberChat(id));
+
   void selectConversation(String id) {
     _unsentChat = false;
+    _rememberChat(id);
     wsClient.send(ClientCommand.loadConversation(id));
     state = state.copyWith(pane: ActivePane.chat);
   }
@@ -682,7 +709,10 @@ class AppController extends Notifier<AppState> {
     final left = _streamingConversationId ??
         _replyConversationId ??
         state.activeConversation?.id;
-    if (left != null) _leftChats.add(left);
+    if (left != null) {
+      _leftChats.add(left);
+      if (state.streaming || _replyActive) _leftRunning.add(left);
+    }
     if (_awaitingCreated) {
       _awaitingCreated = false;
       _leftBeforeCreated++;
@@ -695,12 +725,93 @@ class AppController extends Notifier<AppState> {
     state = state.withNewChat();
   }
 
+  /// Opens the chat that the user last had on this phone, [id], or else the
+  /// one that was written in most recently. Tells whether it is on the screen
+  /// now; otherwise nothing has changed.
+  Future<LastChat> openLastChat(String? id) async {
+    _choosingChat = true;
+    try {
+      id ??= await _mostRecentChat();
+      if (id == null) return LastChat.none;
+      if (state.activeConversation?.id == id && !_unsentChat) {
+        // With a reply that may be arriving: loading it could cut that.
+        state = state.copyWith(pane: ActivePane.chat);
+        return LastChat.opened;
+      }
+      final left = _streamingConversationId ?? _replyConversationId;
+      if (left != null && left != id && (state.streaming || _replyActive)) {
+        _leftRunning.add(left);
+      }
+      final opening = (id: id, loaded: Completer<bool>());
+      _opening = opening;
+      wsClient.send(ClientCommand.loadConversation(id));
+      final loaded = await opening.loaded.future
+          .timeout(_openChatTimeout, onTimeout: () => false);
+      _opening = null;
+      return loaded ? LastChat.opened : LastChat.failed;
+    } finally {
+      _choosingChat = false;
+    }
+  }
+
+  static const Duration _openChatTimeout = Duration(seconds: 6);
+  static const Duration _chatListTimeout = Duration(seconds: 3);
+
+  /// Neither internal nor made by a scheduled task. Null when there is none, or
+  /// when it can't be told.
+  Future<String?> _mostRecentChat() async {
+    if (state.conversations.isEmpty) {
+      try {
+        await wsClient.events
+            .firstWhere((e) => e is ConversationsListEvent)
+            .timeout(_chatListTimeout);
+        await Future<void>.delayed(Duration.zero); // into the state
+      } catch (_) {
+        return null;
+      }
+    }
+    final chats = state.conversations.where((c) => !c.internal).toList();
+    if (chats.isEmpty) return null;
+    final List<ScheduledTask> tasks;
+    try {
+      tasks = (await ref
+              .read(scheduledTasksClientProvider)
+              .list()
+              .timeout(_chatListTimeout))
+          .tasks;
+    } catch (e) {
+      debugPrint('Scheduled tasks are not known: ${e.runtimeType}');
+      return null;
+    }
+    // The server names only the last run; earlier ones have the same title.
+    bool isRun(ConversationSummary chat) => tasks.any((task) =>
+        task.conversationId == null &&
+        (task.lastRun?.conversationId == chat.id ||
+            chat.title == taskChatTitle(task)));
+    for (final chat in chats) {
+      if (!isRun(chat)) return chat.id;
+    }
+    return null;
+  }
+
   /// True when [event] is about a chat that is no longer on the screen.
   bool _isAboutLeftChat(ServerEvent event) {
+    if (_opening case final opening?) {
+      if (event is ConversationLoadedEvent) {
+        if (event.conversation.id != opening.id) return true;
+        _unsentChat = false;
+        if (!opening.loaded.isCompleted) opening.loaded.complete(true);
+      } else if (event is ErrorEvent) {
+        // It was deleted. That is said where the call is answered.
+        if (!opening.loaded.isCompleted) opening.loaded.complete(false);
+        return true;
+      }
+    }
     if (event is ConversationCreatedEvent) {
       if (_leftBeforeCreated == 0) {
         _awaitingCreated = false;
         _unsentChat = false;
+        _rememberChat(event.conversationId);
         return false;
       }
       _leftBeforeCreated--;
@@ -789,7 +900,11 @@ class AppController extends Notifier<AppState> {
     }
 
     final conversationId = state.activeConversation?.id;
-    if (conversationId == null) _awaitingCreated = true;
+    if (conversationId == null) {
+      _awaitingCreated = true;
+    } else {
+      _rememberChat(conversationId);
+    }
     _beginReply(conversationId);
     wsClient.send(ClientCommand.sendMessage(
       conversationId: conversationId,
@@ -1009,8 +1124,25 @@ class AppController extends Notifier<AppState> {
     }
   }
 
+  /// A chat was opened in the middle of a reply; it is shown as such.
+  void _noticeRunningReply(ServerEvent event) {
+    final id = _mayBeRunning;
+    if (id == null || event.replyConversationId != id) return;
+    if (event is MessageAcceptedEvent) return;
+    _mayBeRunning = null;
+    if (event is AssistantDeltaEvent ||
+        event is ReasoningContentDeltaEvent ||
+        event is ToolPlannedEvent ||
+        event is ToolStartedEvent) {
+      _streamingConversationId = id;
+      wsClient.setStreaming(true);
+      state = state.copyWith(streaming: true);
+    }
+  }
+
   void _handleEvent(ServerEvent event) {
     if (_isAboutLeftChat(event)) return;
+    _noticeRunningReply(event);
     if (event is HealthOkEvent) {
       // Only change pane if we're not already on a specific screen
       // This prevents keepalive health checks from kicking user out of chat
@@ -1106,6 +1238,7 @@ class AppController extends Notifier<AppState> {
       // 2. We're not currently in a chat (to avoid disrupting user)
       // 3. We have conversations available
       if (state.activeConversation == null && 
+          !_choosingChat &&
           state.pane != ActivePane.chat && 
           updatedConversations.isNotEmpty) {
         wsClient.send(ClientCommand.loadConversation(updatedConversations.first.id));
@@ -1123,13 +1256,25 @@ class AppController extends Notifier<AppState> {
       // A new chat is loaded while its first reply already arrives.
       final midReply =
           state.streaming && _streamingConversationId == event.conversation.id;
-      if (!midReply) _streamingConversationId = null;
       final loaded = _mapMessages(event.conversation.messages);
+      // Left while Luna was answering, and the answer is not there yet.
+      final stillRunning = _leftRunning.remove(event.conversation.id) &&
+          !midReply &&
+          loaded.isNotEmpty &&
+          loaded.last.bubbleType != BubbleType.assistant;
+      if (stillRunning) {
+        _streamingConversationId = event.conversation.id;
+        _currentAssistantBubbleId = null;
+        wsClient.setStreaming(true);
+      } else if (!midReply) {
+        _streamingConversationId = null;
+        _mayBeRunning = event.conversation.id;
+      }
       state = state.copyWith(
         activeConversation: event.conversation,
         pane: ActivePane.chat,
         chatMessages: midReply ? _withReply(loaded) : loaded,
-        streaming: midReply,
+        streaming: midReply || stillRunning,
         error: null,
         currentProfile: profileToUse, // Track server's current profile
       );

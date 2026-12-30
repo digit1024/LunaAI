@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,7 +11,9 @@ import 'package:luna_mobile/application/app_controller.dart';
 import 'package:luna_mobile/application/app_state.dart';
 import 'package:luna_mobile/assistant/assistant_calls.dart';
 import 'package:luna_mobile/assistant/assistant_platform.dart';
+import 'package:luna_mobile/core/config/assistant_preferences.dart';
 import 'package:luna_mobile/core/config/server_config.dart';
+import 'package:luna_mobile/data/http/scheduled_tasks_client.dart';
 import 'package:luna_mobile/data/http/server_transport.dart';
 import 'package:luna_mobile/data/ws/ws_dto.dart';
 import 'package:luna_mobile/main.dart';
@@ -114,6 +117,13 @@ class _Notifications extends NotificationService {
 
 void main() {
   late _Android android;
+  var chats = <(String id, String title, bool internal)>[];
+  Map<String, Object?>? tasks;
+  setUp(() {
+    chats = [];
+    tasks = null;
+  });
+
   late _Server server;
   late _Permissions permissions;
   late FakePhone phone;
@@ -159,6 +169,9 @@ void main() {
     bool reachable = true,
     int connectMs = 50,
     VoiceInputMode mode = VoiceInputMode.handsFree,
+    bool continues = false,
+    String? last,
+    int loadMs = 0,
   }) async {
     phone = FakePhone();
     await phone.installFor(tester);
@@ -166,6 +179,8 @@ void main() {
     SharedPreferences.setMockInitialValues({
       if (configured) 'server_host': 'a.example',
       'server_port': 443,
+      if (continues) 'assistant_chat': 'last',
+      if (last != null) 'assistant_last_chat': last,
       if (consent) 'audio_consent_v1': ['groq'],
       'voice_prefs_v1': '{"inputMode":"${mode.name}",'
           '"stt":{"providerId":"groq"},"tts":{"providerId":"openrouter","modelId":"openrouter-gemini-3.8-flash-tts"}}',
@@ -178,7 +193,24 @@ void main() {
     android = _Android()..waiting = calling;
     server = _Server()
       ..reachable = reachable
-      ..connectMs = connectMs;
+      ..connectMs = connectMs
+      ..loadMs = loadMs;
+    server.listed.addAll([
+      for (final (id, title, internal) in chats)
+        {
+          'id': id,
+          'title': title,
+          'internal': internal,
+          'created_at': 0,
+          'updated_at': 100 - chats.indexWhere((c) => c.$1 == id),
+        },
+    ]);
+    for (final (id, _, _) in chats) {
+      server.stored[id] = [
+        {'id': 'u$id', 'role': 'user', 'content': 'Q $id', 'timestamp': 0},
+        {'id': 'a$id', 'role': 'assistant', 'content': 'A', 'timestamp': 0},
+      ];
+    }
     server.stored['old'] = [
       {'id': '1', 'role': 'user', 'content': 'Stare pytanie', 'timestamp': 0},
     ];
@@ -191,7 +223,14 @@ void main() {
       foregroundGuardProvider
           .overrideWithValue(ForegroundGuard(service: FakeGuardService())),
       appPermissionsProvider.overrideWithValue(permissions),
+      scheduledTasksClientProvider.overrideWith((ref) => ScheduledTasksClient(
+            ref.watch(serverConfigProvider),
+            httpClient: MockClient((_) async => tasks == null
+                ? http.Response('', 500)
+                : http.Response.bytes(utf8.encode(jsonEncode(tasks)), 200)),
+          )),
     ]);
+    container.read(assistantPreferencesProvider);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await http.runWithClient(
       () => tester.pumpWidget(UncontrolledProviderScope(
@@ -600,5 +639,262 @@ void main() {
     expect(app().started, 0);
     expect(state().pane, isNot(ActivePane.setup));
     await end(tester);
+  });
+
+  group('continues the last chat', () {
+    Map<String, Object?> task(String id, String prompt, String lastRun) => {
+          'id': id,
+          'title': null,
+          'prompt': prompt,
+          'repeat': {'kind': 'daily', 'time': '08:00'},
+          'schedule_text': 'Every day',
+          'profile': null,
+          'conversation_id': null,
+          'conversation_title': null,
+          'state': 'scheduled',
+          'next_run_text': null,
+          'last_run': {
+            'status': 'ok',
+            'text': 'today',
+            'error': null,
+            'conversation_id': lastRun,
+          },
+        };
+    Map<String, Object?> taskList(List<Object> tasks) => {
+          'timezone': 'UTC',
+          'now': '2026-01-01T00:00',
+          'default_profile': 'default',
+          'profiles': ['default'],
+          'tasks': tasks,
+        };
+    String? remembered() =>
+        container.read(assistantPreferencesProvider).lastChatId;
+
+    void expectListeningIn(String id) {
+      expect(state().voiceModeState, VoiceModeState.listening);
+      expect(state().activeConversation?.id, id);
+      expect(app().started, 1);
+      expect(micStarts(), 1);
+    }
+
+    testWidgets('at a cold start, not the newest one', (tester) async {
+      chats = [('newest', 'N', false), ('mine', 'M', false)];
+      await start(tester, calling: true, continues: true, last: 'mine');
+      await pass(tester, 3000);
+      expectListeningIn('mine');
+      await pass(tester, 3000);
+      expectListeningIn('mine');
+      // The words go there.
+      server.replies.add([Say('Dobrze.')]);
+      unawaited(app().sendPrompt('Dalej', voiceMode: true));
+      await pass(tester, 1500);
+      expect(
+          server.commands
+              .lastWhere((c) => c['type'] == 'send_message')['conversation_id'],
+          'mine');
+      await end(tester);
+    });
+
+    testWidgets('listens only once it is loaded', (tester) async {
+      chats = [('mine', 'M', false)];
+      await start(tester, continues: true, last: 'mine', loadMs: 2500);
+      await pass(tester, 4000);
+      app().openConversations();
+      await pass(tester, 300);
+      app().selectConversation('mine');
+      app().openUnsentChat();
+      await pass(tester, 3000);
+      android.call();
+      await pass(tester, 1500);
+      expect(micStarts(), 0);
+      expect(find.byType(ConnectingScreen), findsOneWidget);
+      await pass(tester, 3000);
+      expect(find.byType(ConnectingScreen), findsNothing);
+      expectListeningIn('mine');
+      await end(tester);
+    });
+
+    testWidgets('while a different chat is open', (tester) async {
+      chats = [('auto', 'A', false), ('mine', 'M', false)];
+      await start(tester, continues: true, last: 'mine');
+      await pass(tester, 2000);
+      expect(state().activeConversation?.id, 'auto',
+          reason: 'opened by the app itself, not by the user');
+      expect(remembered(), 'mine');
+      android.call();
+      await pass(tester, 2000);
+      expectListeningIn('mine');
+      await end(tester);
+    });
+
+    testWidgets('remembers what the user opens and writes in',
+        (tester) async {
+      chats = [('a', 'A', false), ('internal', 'I', true)];
+      await start(tester, continues: true);
+      await pass(tester, 2000);
+      expect(remembered(), isNull);
+      app().selectConversation('internal');
+      await pass(tester, 300);
+      expect(remembered(), 'internal', reason: 'the user chose it');
+
+      app().openUnsentChat();
+      server.replies.add([Say('Cześć.')]);
+      unawaited(app().sendPrompt('Nowy'));
+      await pass(tester, 1500);
+      final id = state().activeConversation!.id;
+      expect(id, startsWith('conv-'));
+      expect(remembered(), id);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('assistant_last_chat'), id);
+
+      app().selectConversation('a');
+      await pass(tester, 300);
+      android.call();
+      await pass(tester, 1500);
+      expectListeningIn('a');
+      await end(tester);
+    });
+
+    testWidgets('unknown: the newest that is nobody else\'s',
+        (tester) async {
+      final prompt = 'Podsumuj wiadomości z całego świata, z Polski i z '
+          'Krakowa, a potem dodaj prognozę pogody na dziś i jutro';
+      chats = [
+        ('internal', 'I', true),
+        ('today', 'Renamed by the user', false),
+        ('yesterday', '${prompt.substring(0, 57)}...', false),
+        ('mine', 'M', false),
+        ('older', 'O', false),
+      ];
+      tasks = taskList([task('t', prompt, 'today')]);
+      await start(tester, calling: true, continues: true);
+      await pass(tester, 3000);
+      expectListeningIn('mine');
+      await end(tester);
+    });
+
+    testWidgets('unknown, and the tasks are too: a new chat',
+        (tester) async {
+      chats = [('perhaps a task', 'P', false)];
+      await start(tester, calling: true, continues: true);
+      await pass(tester, 3000);
+      expectListening();
+      await end(tester);
+    });
+
+    testWidgets('no chat at all: a new one', (tester) async {
+      tasks = taskList([]);
+      await start(tester, calling: true, continues: true);
+      await pass(tester, 5000);
+      expectListening();
+      await end(tester);
+    });
+
+    testWidgets('deleted: a new one, and a word about it', (tester) async {
+      chats = [('other', 'O', false)];
+      await start(tester, calling: true, continues: true, last: 'gone');
+      await pass(tester, 3000);
+      expect(state().voiceModeState, VoiceModeState.listening);
+      expect(state().activeConversation, isNull);
+      expect(state().chatMessages, isEmpty);
+      expect(state().pane, ActivePane.chat);
+      expect(find.textContaining('could not be opened'), findsOneWidget);
+      expect(remembered(), isNull);
+      await end(tester);
+    });
+
+    testWidgets('one that does not load in time: a new one', (tester) async {
+      chats = [('mine', 'M', false)];
+      await start(tester,
+          calling: true, continues: true, last: 'mine', loadMs: 20000);
+      await pass(tester, 5000);
+      expect(micStarts(), 0);
+      await pass(tester, 3500);
+      expect(state().voiceModeState, VoiceModeState.listening);
+      expect(state().activeConversation, isNull);
+      // It comes after all, and must not take over.
+      await pass(tester, 15000);
+      expect(state().activeConversation, isNull);
+      expect(micStarts(), 1);
+      await end(tester);
+    });
+
+    testWidgets('its reply is still arriving: nothing is cut',
+        (tester) async {
+      chats = [('mine', 'M', false)];
+      await start(tester, continues: true);
+      await pass(tester, 1500);
+      app().selectConversation('mine');
+      await pass(tester, 300);
+      final reply = 'Długa odpowiedź na pytanie. ' * 12;
+      server.replies.add([Say(reply)]);
+      unawaited(app().sendPrompt('Pytanie'));
+      await pass(tester, 1200);
+      expect(state().streaming, isTrue);
+      android.call();
+      await pass(tester, 1000);
+      expectListeningIn('mine');
+      expect(state().streaming, isTrue);
+      await pass(tester, 4000);
+      expect(state().streaming, isFalse);
+      expect(state().chatMessages.last.content, reply);
+      expect(server.types, isNot(contains('stop_streaming')));
+      await end(tester);
+    });
+
+    testWidgets('left in the middle of a reply and opened again',
+        (tester) async {
+      chats = [('mine', 'M', false)];
+      await start(tester, continues: true);
+      await pass(tester, 1500);
+      app().selectConversation('mine');
+      await pass(tester, 300);
+      final reply = 'Długa odpowiedź na pytanie. ' * 20;
+      server.replies.add([Say(reply)]);
+      unawaited(app().sendPrompt('Pytanie'));
+      await pass(tester, 1200);
+      app().openUnsentChat();
+      await pass(tester, 500);
+      expect(state().streaming, isFalse);
+      android.call();
+      await pass(tester, 1000);
+      expectListeningIn('mine');
+      expect(state().streaming, isTrue, reason: 'the server still writes');
+      await pass(tester, 6000);
+      expect(state().streaming, isFalse);
+      expect(state().chatMessages.last.content, reply);
+      expect(server.types, isNot(contains('stop_streaming')));
+      await end(tester);
+    });
+
+    testWidgets('another server: nothing is remembered', (tester) async {
+      await start(tester, continues: true, last: 'mine');
+      await pass(tester, 1500);
+      expect(remembered(), 'mine');
+      container.read(serverConfigProvider.notifier).updateApiKey('new');
+      expect(remembered(), 'mine', reason: 'the same server');
+      unawaited(app().switchServer(const ServerConfig(
+          host: 'b.example', port: 443, apiKey: 'k', profile: 'default')));
+      await pass(tester, 1500);
+      expect(remembered(), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('assistant_last_chat'), isNull);
+      await end(tester);
+    });
+
+    testWidgets('leaving the app while it loads starts nothing',
+        (tester) async {
+      chats = [('mine', 'M', false)];
+      await start(tester,
+          calling: true, continues: true, last: 'mine', loadMs: 2000);
+      await pass(tester, 1000);
+      lifecycle(tester, visible: false);
+      await pass(tester, 3000);
+      lifecycle(tester, visible: true);
+      await pass(tester, 3000);
+      expect(app().started, 0);
+      expect(micStarts(), 0);
+      await end(tester);
+    });
   });
 }

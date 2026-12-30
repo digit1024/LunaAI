@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/server_config.dart';
@@ -272,4 +273,19 @@ class ScheduledTasksClient {
         await _http.send(request).timeout(const Duration(seconds: 20));
     return http.Response.fromStream(streamed);
   }
+}
+
+final scheduledTasksClientProvider = Provider<ScheduledTasksClient>(
+  (ref) => ScheduledTasksClient(ref.watch(serverConfigProvider)),
+);
+
+/// The title that the server gives to the chat of a run of [task], see
+/// `truncate_preview` in src/server/handlers/helpers.rs.
+String taskChatTitle(ScheduledTask task) {
+  final title = task.title;
+  if (title != null) return title;
+  final prompt = task.prompt.runes;
+  return prompt.length > 60
+      ? '${String.fromCharCodes(prompt.take(57))}...'
+      : task.prompt;
 }
