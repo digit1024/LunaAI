@@ -53,7 +53,7 @@ class _PhoneAssistantScreenState extends ConsumerState<PhoneAssistantScreen> {
     final (icon, status) = switch (_role) {
       AssistantRole.yes => (Icons.check_circle, 'Luna is your phone assistant'),
       AssistantRole.no => (
-          Icons.radio_button_unchecked,
+          Icons.info_outline, // not to be taken for a choice
           'Another app, or none, is your phone assistant'
         ),
       AssistantRole.unavailable => (
