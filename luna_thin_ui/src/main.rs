@@ -8,7 +8,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 #[derive(Parser, Debug)]
 #[command(name = "luna-thin")]
 #[command(author = "Michał Banaś")]
-#[command(version = "0.1.0")]
+#[command(version)]
 #[command(about = "Luna AI Thin Client - connects to Luna server")]
 struct Args {
     /// Enable debug logging

@@ -7,6 +7,8 @@
 - Security: fixes for `zbus` and `zvariant` in the desktop app (RUSTSEC-2026-0740,
   RUSTSEC-2026-0741), and a malformed start of an answer can no longer stop a reply
   from a Claude or ChatGPT subscription (RUSTSEC-2026-0733)
+- The Debian packages ask for glibc 2.39 (Ubuntu 24.04, Debian 13), which they
+  always needed, and the desktop app shows its real version
 - **Mobile 1.0.2: voice mode reads the whole answer on a small OpenRouter
   balance.** OpenRouter reserves the highest possible cost of every running
   request and refuses the next one with "retry later" (402). The app now waits,

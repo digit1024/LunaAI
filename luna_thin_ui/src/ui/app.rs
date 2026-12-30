@@ -864,7 +864,7 @@ impl LunaThinApp {
         widget::about::About::default()
             .name("Luna AI Thin Client")
             .icon(cosmic::widget::icon::Named::new(Self::APP_ID))
-            .version("0.1.0")
+            .version(env!("CARGO_PKG_VERSION"))
             .license("GPL-3.0")
             .links([
                 ("Repository", "https://github.com/digit1024/LunaAI"),
