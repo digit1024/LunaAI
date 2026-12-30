@@ -663,7 +663,7 @@ async fn parse_sse_stream<S>(
 where
     S: Stream<Item = Result<bytes::Bytes, String>> + Unpin,
 {
-    let mut stream = stream.eventsource();
+    let mut stream = crate::sse::without_bom(stream).eventsource();
     let mut collected = String::new();
 
     loop {

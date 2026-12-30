@@ -726,7 +726,7 @@ impl CodexChatGptProvider {
         S: Stream<Item = Result<bytes::Bytes, String>> + Unpin,
     {
         let mut result = ResponsesResult::default();
-        let mut stream = stream.eventsource();
+        let mut stream = crate::sse::without_bom(stream).eventsource();
 
         loop {
             match tokio::time::timeout(idle_timeout, stream.next()).await {

@@ -23,6 +23,8 @@
 // stay diff-friendly against upstream.
 #![allow(dead_code)]
 
+mod sse;
+
 // --- vendored ironclaw_common utilities (flat, matching upstream paths) ---
 pub mod env_helpers;
 pub mod llm_costs;

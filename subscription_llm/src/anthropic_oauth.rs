@@ -596,10 +596,12 @@ impl AnthropicOAuthProvider {
             ));
         }
 
-        let mut events = response
-            .bytes_stream()
-            .map(|chunk| chunk.map_err(|error| error.to_string()))
-            .eventsource();
+        let mut events = crate::sse::without_bom(
+            response
+                .bytes_stream()
+                .map(|chunk| chunk.map_err(|error| error.to_string())),
+        )
+        .eventsource();
         let mut streamed = AnthropicStreamingResponse::default();
         loop {
             let next = tokio::time::timeout(self.stream_idle_timeout, events.next())
