@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../application/app_controller.dart';
 import '../../core/config/server_config.dart';
 import '../../data/http/server_transport.dart';
 import '../../services/tts_provider_resolver.dart';
+import '../../voice/ambient_sound.dart';
 import '../../voice/language_detector.dart';
 import '../../voice/stt_service.dart';
 import '../../voice/turn_detector.dart';
@@ -75,9 +77,16 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
   bool _testingMic = false;
   bool _previewing = false;
 
+  /// Plays while its loudness is being set.
+  AmbientSound? _workingSound;
+  Future<void>? _workingSoundReady;
+  late final AppLifecycleListener _lifecycle =
+      AppLifecycleListener(onInactive: () => _workingSound?.stop());
+
   @override
   void initState() {
     super.initState();
+    _lifecycle;
     _sttKey = TextEditingController();
     _ttsKey = TextEditingController();
     _sttEndpoint = TextEditingController();
@@ -113,6 +122,8 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    unawaited(_workingSound?.dispose());
     _sttKey.dispose();
     _ttsKey.dispose();
     _sttEndpoint.dispose();
@@ -123,6 +134,18 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
     _ttsVoice.dispose();
     _ttsExtra.dispose();
     super.dispose();
+  }
+
+  Future<void> _previewWorkingSound(double loudness) async {
+    // A running voice mode has the new loudness already, and its microphone
+    // would take the preview for somebody speaking.
+    if (ref.read(appControllerProvider).isVoiceModeActive) return;
+    final sound = _workingSound ??=
+        AmbientSound(playerId: 'voice_ambient_preview');
+    sound.loudness = loudness;
+    await (_workingSoundReady ??= sound.init());
+    if (!mounted || !ref.read(voicePreferencesProvider).ambientSound) return;
+    sound.preview();
   }
 
   Future<void> _previewVoice() async {
@@ -310,7 +333,19 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
               'A soft background sound while Luna thinks or uses tools.',
             ),
             value: prefs.ambientSound,
-            onChanged: notifier.setAmbientSound,
+            onChanged: (value) {
+              if (!value) _workingSound?.stop();
+              notifier.setAmbientSound(value);
+            },
+          ),
+          _LoudnessSlider(
+            value: prefs.ambientLoudness,
+            enabled: prefs.ambientSound,
+            onChanged: (value) {
+              notifier.setAmbientLoudness(value, save: false);
+              unawaited(_previewWorkingSound(value));
+            },
+            onChangeEnd: notifier.setAmbientLoudness,
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -676,6 +711,56 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
           .textTheme
           .titleMedium
           ?.copyWith(fontWeight: FontWeight.w600),
+    );
+  }
+}
+
+class _LoudnessSlider extends StatelessWidget {
+  const _LoudnessSlider({
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  final double value;
+  final bool enabled;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final percent = '${(value * 100).round()}%';
+    return Row(
+      children: [
+        ExcludeSemantics(
+          child: Icon(
+            Icons.volume_down,
+            color: enabled ? null : Theme.of(context).disabledColor,
+          ),
+        ),
+        Expanded(
+          child: MergeSemantics(
+            child: Semantics(
+              label: 'Loudness of the working sound',
+              child: Slider(
+                value: value,
+                divisions: 20,
+                label: percent,
+                semanticFormatterCallback: (v) => '${(v * 100).round()}%',
+                onChanged: enabled ? onChanged : null,
+                onChangeEnd: enabled ? onChangeEnd : null,
+              ),
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 48,
+          child: ExcludeSemantics(
+            child: Text(percent, textAlign: TextAlign.end),
+          ),
+        ),
+      ],
     );
   }
 }

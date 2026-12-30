@@ -94,6 +94,8 @@ class VoiceConversation {
   final MicStream _mic;
   final EarconPlayer _earcons = EarconPlayer();
   final AmbientSound _ambient = AmbientSound();
+  AmbientLimit _ambientLimit = AmbientLimit();
+  bool _ambientSuspected = false;
   final SpokenReplyTracker _tracker = SpokenReplyTracker();
   TurnDetector _detector = TurnDetector();
 
@@ -170,6 +172,7 @@ class VoiceConversation {
     _pendingInterruption = null;
     locked.value = false;
     _echo = LearnedEcho();
+    _ambientLimit = AmbientLimit();
     _bluetoothFailed = false;
     final session = _session;
     await _prepareRoute();
@@ -434,9 +437,13 @@ class VoiceConversation {
         case BargeInEvent.suspect:
           hearingSpeech.value = true;
           // If the ambient sound was what it heard, this gives it away.
+          _ambientSuspected = _ambient.isOn;
           _ambient.stop();
           _setDucked(true);
         case BargeInEvent.cancel:
+          if (_ambientSuspected) {
+            _ambientLimit.mistaken(readPrefs().ambientLoudness);
+          }
           hearingSpeech.value = false;
           _setDucked(false);
         case BargeInEvent.confirm:
@@ -635,7 +642,11 @@ class VoiceConversation {
   }
 
   void _startAmbient() {
-    if (readPrefs().ambientSound) _ambient.start();
+    final prefs = readPrefs();
+    if (!prefs.ambientSound) return _ambient.stop();
+    _ambient
+      ..loudness = _ambientLimit.apply(prefs.ambientLoudness)
+      ..start();
   }
 
   void _fail(String message) {

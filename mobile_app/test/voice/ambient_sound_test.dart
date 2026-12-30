@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:luna_mobile/voice/ambient_sound.dart';
 import 'package:luna_mobile/voice/voice_audio_route.dart';
+import 'package:luna_mobile/voice/voice_preferences.dart';
 
 void main() {
   test('chimes and working sound use the channel of her voice', () {
@@ -55,7 +56,43 @@ void main() {
       peak = math.max(peak, at(i).abs());
       if (i >= 12000 && i < 24000) sum += at(i) * at(i);
     }
-    expect(math.sqrt(sum / 12000), greaterThan(0.03));
-    expect(peak, lessThan(0.6)); // far from clipping
+    final usual = AmbientSound.volumeFor(AmbientSound.defaultLoudness);
+    expect(math.sqrt(sum / 12000) * usual, greaterThan(0.03));
+    expect(peak * AmbientSound.volumeFor(1), lessThan(0.96)); // no clipping
+    // As loud as before there was a slider: half of full scale, played at 0.7.
+    expect(0.95 * usual, closeTo(0.5 * 0.7, 0.005));
+  });
+
+  test('the loudness rises in even steps for the ear', () {
+    double db(double loudness) =>
+        20 * math.log(AmbientSound.volumeFor(loudness)) / math.ln10;
+    const usual = AmbientSound.defaultLoudness;
+    expect(db(1), 0);
+    expect(db(1) - db(usual), closeTo(8.7, 0.1), reason: 'clearly louder');
+    expect(db(usual) - db(0), closeTo(20.3, 0.1), reason: 'very quiet');
+    for (var i = 0; i < 10; i++) {
+      expect(db((i + 1) / 10) - db(i / 10), closeTo(2.9, 0.01));
+    }
+  });
+
+  test('preferences: the usual loudness unless set', () {
+    double read(Map<String, dynamic> json) =>
+        VoicePreferences.fromJson(json).ambientLoudness;
+    expect(read({}), AmbientSound.defaultLoudness);
+    expect(read({'ambientLoudness': 1}), 1);
+    expect(read({'ambientLoudness': 7}), 1);
+    expect(read(const VoicePreferences(ambientLoudness: 0.25).toJson()), 0.25);
+  });
+
+  test('gets quieter only after a second mistake', () {
+    final limit = AmbientLimit()..mistaken(1);
+    expect(limit.apply(1), 1);
+    limit.mistaken(1);
+    expect(limit.apply(1), closeTo(0.85, 0.001));
+    expect(limit.apply(0.5), 0.5);
+    for (var i = 0; i < 20; i++) {
+      limit.mistaken(1);
+    }
+    expect(limit.apply(1), 0.25);
   });
 }

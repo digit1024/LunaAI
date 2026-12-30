@@ -10,10 +10,11 @@ import 'tts_service.dart';
 
 /// Resolves the active TTS provider from voice preferences.
 final ttsProviderResolver = Provider<TtsProvider>((ref) {
-  final prefs = ref.watch(voicePreferencesProvider);
+  // Not for other voice settings: that would cut off what is being spoken.
+  final tts = ref.watch(voicePreferencesProvider.select((p) => p.tts));
   final ttsService = ref.read(ttsServiceProvider);
 
-  if (prefs.tts.providerId == 'builtin') {
+  if (tts.providerId == 'builtin') {
     return BuiltInTtsProvider(
       engine: ttsService,
       getLanguage: (text) {

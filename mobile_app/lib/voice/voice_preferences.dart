@@ -1,3 +1,4 @@
+import 'ambient_sound.dart';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,7 @@ class VoicePreferences {
     this.turnPatience = VoiceTurnPatience.balanced,
     this.bargeIn = true,
     this.ambientSound = true,
+    this.ambientLoudness = AmbientSound.defaultLoudness,
     this.bluetoothMic = false,
     this.language = kAutoLanguage,
     this.stt = const SttConfig(),
@@ -36,6 +38,9 @@ class VoicePreferences {
   /// Plays a soft sound while Luna works without speaking.
   final bool ambientSound;
 
+  /// Loudness of that sound, 0 to 1, as on the slider.
+  final double ambientLoudness;
+
   /// Talks through Bluetooth headphones or the car like in a phone call.
   final bool bluetoothMic;
   /// A locale such as `pl-PL`, or [kAutoLanguage].
@@ -50,6 +55,7 @@ class VoicePreferences {
     VoiceTurnPatience? turnPatience,
     bool? bargeIn,
     bool? ambientSound,
+    double? ambientLoudness,
     bool? bluetoothMic,
     String? language,
     SttConfig? stt,
@@ -62,6 +68,7 @@ class VoicePreferences {
       turnPatience: turnPatience ?? this.turnPatience,
       bargeIn: bargeIn ?? this.bargeIn,
       ambientSound: ambientSound ?? this.ambientSound,
+      ambientLoudness: ambientLoudness ?? this.ambientLoudness,
       bluetoothMic: bluetoothMic ?? this.bluetoothMic,
       language: language ?? this.language,
       stt: stt ?? this.stt,
@@ -76,6 +83,7 @@ class VoicePreferences {
         'turnPatience': turnPatience.name,
         'bargeIn': bargeIn,
         'ambientSound': ambientSound,
+        'ambientLoudness': ambientLoudness,
         'bluetoothMic': bluetoothMic,
         'language': language,
         'stt': stt.toJson(),
@@ -103,6 +111,9 @@ class VoicePreferences {
       turnPatience: patience,
       bargeIn: json['bargeIn'] as bool? ?? true,
       ambientSound: json['ambientSound'] as bool? ?? true,
+      ambientLoudness: ((json['ambientLoudness'] as num?)?.toDouble() ??
+              AmbientSound.defaultLoudness)
+          .clamp(0.0, 1.0),
       bluetoothMic: json['bluetoothMic'] as bool? ?? false,
       language: json['language'] as String? ?? kAutoLanguage,
       stt: json['stt'] is Map<String, dynamic>
@@ -222,6 +233,12 @@ class VoicePreferencesNotifier extends Notifier<VoicePreferences> {
   Future<void> setAmbientSound(bool value) async {
     state = state.copyWith(ambientSound: value);
     await _save();
+  }
+
+  /// While the slider moves, [save] is false.
+  Future<void> setAmbientLoudness(double value, {bool save = true}) async {
+    state = state.copyWith(ambientLoudness: value.clamp(0.0, 1.0));
+    if (save) await _save();
   }
 
   Future<void> setBluetoothMic(bool value) async {

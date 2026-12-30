@@ -57,6 +57,12 @@ class FakeLunaServer extends LunaWsClient {
   final commands = <Map<String, dynamic>>[];
   final stored = <String, List<Map<String, dynamic>>>{};
 
+  /// What list_conversations answers, newest first.
+  final listed = <Map<String, dynamic>>[];
+
+  /// Time to load a chat.
+  int loadMs = 0;
+
   /// One entry per user message.
   final replies = <List<Step>>[];
   bool online = false;
@@ -101,7 +107,7 @@ class FakeLunaServer extends LunaWsClient {
           'static_token': 't',
         });
       case 'list_conversations':
-        _send({'type': 'conversations_list', 'conversations': <Object>[]});
+        _send({'type': 'conversations_list', 'conversations': listed});
       case 'list_profiles':
         _send({
           'type': 'profiles_list',
@@ -110,6 +116,11 @@ class FakeLunaServer extends LunaWsClient {
         });
       case 'load_conversation':
         final id = json['conversation_id'] as String;
+        await wait(loadMs);
+        if (!stored.containsKey(id)) {
+          _send({'type': 'error', 'message': 'Failed to load conversation'});
+          return;
+        }
         _viewing = id;
         _send({
           'type': 'conversation_loaded',
@@ -350,6 +361,9 @@ class FakePhone extends FlutterSoundRecorderPlatform {
       p.playing = false;
     }
   }
+
+  bool isPlaying(String id) => _players[id]?.playing ?? false;
+  double volumeOf(String id) => _players[id]!.volume;
 
   static bool _isVoice(String id) => id.startsWith('luna_tts');
 
