@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "luna-quick-setup"
-version = "1.0.0"
+version = "1.0.2"
 description = "Opinionated quick configuration for Luna AI (server + thin_ui)"
 readme = "README.md"
 requires-python = ">=3.10"

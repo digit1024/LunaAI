@@ -1,6 +1,6 @@
 [package]
 name = "subscription_llm"
-version = "1.0.0"
+version = "1.0.2"
 edition = "2024"
 description = "Subscription-OAuth LLM providers (Claude Pro/Max, ChatGPT Plus/Pro, Google AI Pro) vendored from ironclaw"
 license = "MIT OR Apache-2.0"

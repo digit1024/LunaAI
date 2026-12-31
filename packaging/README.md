@@ -10,16 +10,16 @@ From the **repo root** (with `ARGV0` unset if you use a proxy that breaks cargo)
 ./packaging/build_debs.sh
 ```
 
-**Output:** `packaging/out/luna-ai-server_0.1.0_amd64.deb`, `luna-ai-quick-setup_0.1.0_amd64.deb`, `luna-thin-ui_0.1.0_amd64.deb`
+**Output:** `packaging/out/luna-ai-server_1.0.2_amd64.deb`, `luna-ai-quick-setup_1.0.2_all.deb`, `luna-thin-ui_1.0.2_amd64.deb`
 
 **Requirements:** `cargo`, `rustc`, `python3`, `rsync`, `dpkg-deb`. For thin_ui, the build uses **libcosmic** from git (Pop OS COSMIC stack).
 
 ## Install
 
 ```bash
-sudo dpkg -i packaging/out/luna-ai-server_0.1.0_amd64.deb
-sudo dpkg -i packaging/out/luna-ai-quick-setup_0.1.0_amd64.deb
-sudo dpkg -i packaging/out/luna-thin-ui_0.1.0_amd64.deb
+sudo dpkg -i packaging/out/luna-ai-server_1.0.2_amd64.deb
+sudo dpkg -i packaging/out/luna-ai-quick-setup_1.0.2_all.deb
+sudo dpkg -i packaging/out/luna-thin-ui_1.0.2_amd64.deb
 ```
 
 If `dpkg` reports missing dependencies (e.g. `python3-toml`), run:

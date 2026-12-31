@@ -1,6 +1,6 @@
 [package]
 name = "cosmic_llm"
-version = "1.0.0"
+version = "1.0.2"
 edition = "2024"
 
 [dependencies]
@@ -125,7 +125,7 @@ rqrr = { version = "0.11", default-features = false }   # reads the pairing QR c
 
 [dependencies.subscription_llm]
 path = "subscription_llm"
-version = "1.0.0"
+version = "1.0.2"
 
 [features]
 default = ["openai", "anthropic"]
