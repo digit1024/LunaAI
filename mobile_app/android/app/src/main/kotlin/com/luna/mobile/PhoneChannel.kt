@@ -15,7 +15,7 @@ import java.util.concurrent.Executors
 /** Android side of lib/phone/phone_platform.dart. */
 class PhoneChannel(
     private val activity: Activity,
-    isInFront: () -> Boolean,
+    private val isInFront: () -> Boolean,
 ) : MethodChannel.MethodCallHandler {
     private val actions = PhoneActions(activity, isInFront)
     private val data = PhoneData(activity.applicationContext)
@@ -45,7 +45,12 @@ class PhoneChannel(
         }
     }
 
-    private fun read(call: MethodCall, result: MethodChannel.Result) = reader.execute {
+    private fun read(call: MethodCall, result: MethodChannel.Result) {
+        val visible = isInFront()
+        reader.execute { readInBackground(call, result, visible) }
+    }
+
+    private fun readInBackground(call: MethodCall, result: MethodChannel.Result, visible: Boolean) {
         val outcome = runCatching {
             val source = call.argument<String>("source")!!
             if (!data.isAllowed(source)) {
@@ -56,7 +61,15 @@ class PhoneChannel(
                 "calendar" -> data.calendar(
                     call.argument<String>("from")!!, call.argument<Int>("days")!!,
                 )
-                else -> data.notifications()
+                "location" -> {
+                    // Allowed "while using the app"; Android gives nothing otherwise.
+                    if (!visible) {
+                        throw PhoneProblem("Luna is not on the screen, and may read the location only then. Ask the user to open Luna and to say so again.")
+                    }
+                    data.location()
+                }
+                "notifications" -> data.notifications()
+                else -> throw PhoneProblem("Unknown source.")
             }
         }
         main.post { answer(result) { outcome.getOrThrow() } }
@@ -65,13 +78,13 @@ class PhoneChannel(
     /** Asks for access. Answers whether there is some; for notifications the
      *  user decides on a system screen, so that is known only later. */
     private fun ask(source: String, result: MethodChannel.Result) {
-        val permission = PhoneData.permissionFor(source)
+        val permissions = PhoneData.permissionsFor(source)
         when {
             data.isAllowed(source) -> result.success(true)
-            permission != null -> {
+            permissions.isNotEmpty() -> {
                 asking?.success(false)
                 asking = result
-                activity.requestPermissions(arrayOf(permission), REQUEST)
+                activity.requestPermissions(permissions, REQUEST)
             }
             else -> {
                 try {
@@ -86,7 +99,8 @@ class PhoneChannel(
 
     fun onPermissionResult(code: Int, grants: IntArray) {
         if (code != REQUEST) return
-        asking?.success(grants.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        // Of the two for the location, the approximate one is enough.
+        asking?.success(PackageManager.PERMISSION_GRANTED in grants)
         asking = null
     }
 

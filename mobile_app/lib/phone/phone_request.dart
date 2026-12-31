@@ -5,7 +5,7 @@
 library;
 
 /// Data that Luna may read, each allowed by the user separately.
-enum PhoneSource { contacts, calendar, notifications }
+enum PhoneSource { contacts, calendar, notifications, location }
 
 /// Not done; [message] tells the model why, so that it can correct itself.
 class PhoneException implements Exception {
@@ -187,7 +187,7 @@ PhoneRequest _uri(String value) {
   switch (source) {
     case null:
       throw PhoneException('Unknown source "${map['source']}".');
-    case PhoneSource.notifications:
+    case PhoneSource.notifications || PhoneSource.location:
       return (source, const {});
     case PhoneSource.contacts:
       final query = _text(map['query']);

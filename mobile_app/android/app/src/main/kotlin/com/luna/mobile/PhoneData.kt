@@ -23,15 +23,22 @@ import java.time.format.DateTimeFormatter
 
 /** Reads what the user allowed. Nothing is kept. Not for the main thread. */
 class PhoneData(private val context: Context) {
+    private val location = PhoneLocation(context)
+
     private val resolver: ContentResolver get() = context.contentResolver
 
     fun isAllowed(source: String): Boolean = when (source) {
         "notifications" ->
             context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
-        else -> permissionFor(source)?.let {
-            context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
-        } ?: false
+        "location" -> location.isAllowed
+        else -> permissionsFor(source).let {
+            it.isNotEmpty() && it.all { name ->
+                context.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
+            }
+        }
     }
+
+    fun location(): Map<String, Any?> = location.read()
 
     fun contacts(query: String): List<Map<String, Any?>> {
         val uri = Uri.withAppendedPath(
@@ -167,10 +174,12 @@ class PhoneData(private val context: Context) {
         fun masked(text: CharSequence?): String? =
             text?.toString()?.replace(CODE, "••••")?.take(MAX_TEXT)
 
-        fun permissionFor(source: String): String? = when (source) {
-            "contacts" -> Manifest.permission.READ_CONTACTS
-            "calendar" -> Manifest.permission.READ_CALENDAR
-            else -> null
+        /** None for notifications: the user allows these on a system screen. */
+        fun permissionsFor(source: String): Array<String> = when (source) {
+            "contacts" -> arrayOf(Manifest.permission.READ_CONTACTS)
+            "calendar" -> arrayOf(Manifest.permission.READ_CALENDAR)
+            "location" -> PhoneLocation.PERMISSIONS
+            else -> emptyArray()
         }
     }
 }

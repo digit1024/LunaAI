@@ -36,7 +36,7 @@ the unlock first. The watch app has none of this.
 
 **Phone control.** Luna can set alarms and timers, open apps, maps and web pages,
 and prepare calls, messages and calendar entries; with separate permissions she can
-look up contacts, the calendar and the notifications shown. Everything is off until
+look up contacts, the calendar, the notifications shown and your location. Everything is off until
 it is turned on under Settings → Phone control, and applies to messages sent from
 this phone. The code is in `lib/phone/` and `Phone*.kt`, the protocol and the safety
 rules in [docs/phone_tools.md](../docs/phone_tools.md). The watch app has none of

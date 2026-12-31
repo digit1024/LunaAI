@@ -101,6 +101,10 @@ void main() {
         parsePhoneRead(
             {'source': 'calendar', 'from': '2027-01-04', 'days': 7}, today).$2,
         {'from': '2027-01-04', 'days': 7});
+    expect(parsePhoneRead({'source': 'location', 'query': 'x'}, today),
+        isA<(PhoneSource, Map<String, Object?>)>()
+            .having((r) => r.$1, 'source', PhoneSource.location)
+            .having((r) => r.$2, 'arguments', isEmpty));
     for (final bad in [
       {'source': 'photos'},
       {'source': 'contacts'},

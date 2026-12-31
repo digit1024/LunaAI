@@ -47,6 +47,14 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
           'more digits, such as sign-in codes, but codes with letters can get '
           'through',
     ),
+    PhoneSource.location: (
+      icon: Icons.location_on_outlined,
+      title: 'Location',
+      subtitle: 'Where you are, only while Luna is on the screen',
+      what: 'where your phone is at that moment. She does not follow you and '
+          'reads nothing in the background. Android lets you choose between a '
+          'precise and an approximate location',
+    ),
   };
 
   @override

@@ -76,7 +76,8 @@ manifest="$(unzip -p "$built" base/manifest/AndroidManifest.xml | tr -d '\0')"
 # Everything the app asks for and lets others open. Plugins add to it unasked;
 # what is not wanted is removed in src/phone/AndroidManifest.xml.
 # AssistActivity is the call for the phone's assistant, NotificationReader (which
-# only Android can bind) and the READ_ permissions belong to phone control.
+# only Android can bind) the READ_ and the
+# location permissions belong to phone control.
 expected="exported activity com.linusu.flutter_web_auth_2.CallbackActivity android.intent.action.VIEW
 exported activity com.luna.mobile.AssistActivity android.intent.action.ASSIST
 exported activity com.luna.mobile.MainActivity android.intent.action.MAIN
@@ -85,7 +86,12 @@ exported receiver androidx.profileinstaller.ProfileInstallReceiver androidx.prof
 feature android.hardware.camera optional
 feature android.hardware.camera.any optional
 feature android.hardware.camera.autofocus optional
+feature android.hardware.location optional
+feature android.hardware.location.gps optional
+feature android.hardware.location.network optional
 permission $app_id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+permission android.permission.ACCESS_COARSE_LOCATION
+permission android.permission.ACCESS_FINE_LOCATION
 permission android.permission.ACCESS_NETWORK_STATE
 permission android.permission.CAMERA
 permission android.permission.FOREGROUND_SERVICE

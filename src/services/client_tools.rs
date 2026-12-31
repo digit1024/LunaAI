@@ -46,6 +46,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("contacts", "contacts: phone numbers and e-mail addresses of people whose name matches query (required)"),
     ("calendar", "calendar: entries of the phone's calendars, from the day 'from' for 'days' days"),
     ("notifications", "notifications: those the phone shows now; numbers that could be codes are masked"),
+    ("location", "location: where the phone is now, as coordinates; mind accuracy_m and age_seconds"),
 ];
 
 /// What a client can do for this message. Unknown names are ignored, so a
