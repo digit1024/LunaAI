@@ -111,6 +111,7 @@ pub async fn execute_spawn_worker(
         embedding_provider: None,
         attachment_rag: AttachmentRagConfig::default(),
         depth,
+        client_tools: None,
     };
 
     let child = AgenticLoop::new(mcp_registry, llm_client, None, tool_call_timeout_secs)

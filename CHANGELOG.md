@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Mobile 1.1.0: Luna can use the phone.** Off until you turn it on under Settings
+  > Phone control. She can set alarms and timers, open apps, maps and web pages
+  (these after a question), and prepare calls, messages and calendar entries. If
+  you allow it one by one, she can also look up contacts, the calendar and the
+  notifications shown. It works for messages sent from that phone and needs this
+  version of the server; a tools policy that lists its tools needs `phone` and
+  `phone_read`. See `docs/phone_tools.md`
 - **Mobile 1.1.0: Luna can be the phone's digital assistant.** Choose her under
   Settings > Phone assistant. The assistant gesture, for example a long press on
   the power button, then opens a new chat in voice mode. A locked phone has to be

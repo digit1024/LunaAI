@@ -75,10 +75,12 @@ manifest="$(unzip -p "$built" base/manifest/AndroidManifest.xml | tr -d '\0')"
     || fail "The bundle is marked as a watch app: phones could not install it."
 # Everything the app asks for and lets others open. Plugins add to it unasked;
 # what is not wanted is removed in src/phone/AndroidManifest.xml.
-# AssistActivity is the call for the phone's assistant.
+# AssistActivity is the call for the phone's assistant, NotificationReader (which
+# only Android can bind) and the READ_ permissions belong to phone control.
 expected="exported activity com.linusu.flutter_web_auth_2.CallbackActivity android.intent.action.VIEW
 exported activity com.luna.mobile.AssistActivity android.intent.action.ASSIST
 exported activity com.luna.mobile.MainActivity android.intent.action.MAIN
+exported service com.luna.mobile.NotificationReader android.service.notification.NotificationListenerService
 exported receiver androidx.profileinstaller.ProfileInstallReceiver androidx.profileinstaller.action.INSTALL_PROFILE,androidx.profileinstaller.action.SKIP_FILE,androidx.profileinstaller.action.SAVE_PROFILE,androidx.profileinstaller.action.BENCHMARK_OPERATION
 feature android.hardware.camera optional
 feature android.hardware.camera.any optional
@@ -92,9 +94,12 @@ permission android.permission.FOREGROUND_SERVICE_MICROPHONE
 permission android.permission.INTERNET
 permission android.permission.MODIFY_AUDIO_SETTINGS
 permission android.permission.POST_NOTIFICATIONS
+permission android.permission.READ_CALENDAR
+permission android.permission.READ_CONTACTS
 permission android.permission.RECORD_AUDIO
 permission android.permission.VIBRATE
-permission android.permission.WAKE_LOCK"
+permission android.permission.WAKE_LOCK
+permission com.android.alarm.permission.SET_ALARM"
 found="$(python3 "$root/scripts/bundle_manifest.py" "$built")"
 if ! difference="$(diff <(LC_ALL=C sort <<<"$expected") <(LC_ALL=C sort <<<"$found"))"; then
     echo "$difference" >&2

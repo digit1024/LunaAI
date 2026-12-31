@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::config::AttachmentRagConfig;
 use crate::embeddings::EmbeddingProvider;
+use crate::services::client_tools::ClientTools;
 
 /// Context passed into the agent loop for internal tools (e.g. schedule_task).
 #[derive(Clone)]
@@ -19,6 +20,9 @@ pub struct RunContext {
     /// `spawn_worker` nesting depth of this run: 0 for top-level runs,
     /// parent + 1 for workers. Bounded by `[agentic].max_worker_depth`.
     pub depth: u32,
+    /// Tools of the phone this run's message came from, if it offered any.
+    /// Never passed on to workers.
+    pub client_tools: Option<Arc<ClientTools>>,
 }
 
 impl std::fmt::Debug for RunContext {
@@ -30,6 +34,7 @@ impl std::fmt::Debug for RunContext {
             .field("embedding_provider", &self.embedding_provider.as_ref().map(|_| "Some"))
             .field("attachment_rag", &self.attachment_rag)
             .field("depth", &self.depth)
+            .field("client_tools", &self.client_tools)
             .finish()
     }
 }

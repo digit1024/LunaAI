@@ -15,6 +15,12 @@
     <!-- Voice mode: call audio mode so echo cancellation removes Luna's own voice. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
+    <!-- Phone control, off until the user turns it on (Settings > Phone control).
+         Reading is asked for one by one. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
     <!-- Only for scanning the pairing code of a server. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -60,6 +66,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Phone control: only Android can bind it, and only after the user
+             allowed it in the system settings. -->
+        <service
+            android:name=".NotificationReader"
+            android:exported="true"
+            android:label="@string/phone_app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- OAuth sign-in for remote MCP servers: catches luna://oauth/callback
              (flutter_web_auth_2). -->
@@ -114,6 +132,11 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
+        </intent>
+        <!-- Phone control finds apps by the name in the launcher. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <!-- Tells whether Android Auto is connected. -->
         <provider android:authorities="androidx.car.app.connection" />

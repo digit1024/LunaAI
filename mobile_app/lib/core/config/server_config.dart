@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../phone/phone_access.dart';
 import 'assistant_preferences.dart';
 
 class ServerConfig {
@@ -273,11 +274,13 @@ class ServerConfigNotifier extends Notifier<ServerConfig> {
     _saveToPrefs();
   }
 
-  /// The chat remembered for the assistant belongs to the server used so far.
+  /// The chat remembered for the assistant belongs to the server used so far,
+  /// and so does the permission to use this phone.
   void _leaveServer(String host, int port) {
     if (host == state.host && port == state.port) return;
     unawaited(
         ref.read(assistantPreferencesProvider.notifier).rememberChat(null));
+    unawaited(ref.read(phoneAccessProvider.notifier).forget());
   }
 
   void updatePort(int value) {

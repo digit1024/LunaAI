@@ -32,12 +32,14 @@ class MainActivity : FlutterActivity() {
     private val VOICE_AUDIO_CHANNEL = "com.luna.mobile/voice_audio"
     private val APPEARANCE_CHANNEL = "com.luna.mobile/appearance"
     private val ASSISTANT_CHANNEL = "com.luna.mobile/assistant"
+    private val PHONE_CHANNEL = "com.luna.mobile/phone"
     private val SPEECH_REQUEST_CODE = 100
     private var pendingResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var assistantChannel: MethodChannel? = null
     private var isInFront = false
+    private var phoneChannel: PhoneChannel? = null
 
     private var configEventSink: EventChannel.EventSink? = null
     private val messageListener = MessageClient.OnMessageReceivedListener { event ->
@@ -132,6 +134,11 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        phoneChannel = PhoneChannel(this) { isInFront }.also {
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PHONE_CHANNEL)
+                .setMethodCallHandler(it)
+        }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOICE_AUDIO_CHANNEL).setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -161,6 +168,18 @@ class MainActivity : FlutterActivity() {
                     configEventSink = null
                 }
             })
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        phoneChannel?.onPermissionResult(requestCode, grantResults)
+    }
+
+    override fun onDestroy() {
+        phoneChannel?.close()
+        super.onDestroy()
     }
 
     /** Age of a call for the assistant in ms, or null. Only for the visible app. */

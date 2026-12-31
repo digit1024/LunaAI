@@ -31,8 +31,16 @@ chosen and opens the system screen for it. Without a remembered chat the most
 recent one is taken that is neither transient nor made by a scheduled task. On Samsung phones the side
 button also has to be set to the digital assistant. The app only handles
 `android.intent.action.ASSIST` (`AssistActivity.kt`, `lib/assistant/`): no wake
-word, no access to the screen, no extra permission, and a locked phone asks for
+word, no access to the screen, and a locked phone asks for
 the unlock first. The watch app has none of this.
+
+**Phone control.** Luna can set alarms and timers, open apps, maps and web pages,
+and prepare calls, messages and calendar entries; with separate permissions she can
+look up contacts, the calendar and the notifications shown. Everything is off until
+it is turned on under Settings → Phone control, and applies to messages sent from
+this phone. The code is in `lib/phone/` and `Phone*.kt`, the protocol and the safety
+rules in [docs/phone_tools.md](../docs/phone_tools.md). The watch app has none of
+this.
 
 **History.** Conversation list with search, swipe actions, rename, and
 load-more paging.
@@ -169,6 +177,7 @@ the phone's setup screen.
 | `lib/application/` | `AppController` / state, plugin add & OAuth flows |
 | `lib/core/` | Server config, theme system, STT/TTS preferences |
 | `lib/data/` | WebSocket client & DTOs, HTTP clients (files, plugins, tasks) |
+| `lib/phone/` | Phone control: what Luna may do and read on the phone |
 | `lib/services/` | TTS pipeline, device TTS engine, notifications, foreground guard |
 | `lib/tts/` | Markdown → speech chunking and playback |
 | `lib/voice/` | Mic streaming, STT, barge-in, turn detection, language detection, earcons, voice catalog |

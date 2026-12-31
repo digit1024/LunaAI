@@ -876,6 +876,7 @@ pub(in crate::server) mod tests {
             schedule_service: Arc::new(ScheduleService::new(storage, "local")),
             embedding_provider: None,
             active_agent_runs: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            client_tools: Default::default(),
         })
     }
 

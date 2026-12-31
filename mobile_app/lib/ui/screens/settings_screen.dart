@@ -10,6 +10,7 @@ import '../../voice/audio_consent.dart';
 import '../../voice/voice_preferences.dart';
 import 'appearance_screen.dart';
 import 'phone_assistant_screen.dart';
+import 'phone_control_screen.dart';
 import 'vocabulary_screen.dart';
 import 'voice_settings_screen.dart';
 
@@ -79,7 +80,7 @@ class SettingsScreen extends ConsumerWidget {
               );
             },
           ),
-          if (ref.watch(hasPhoneAssistantProvider))
+          if (ref.watch(hasPhoneAssistantProvider)) ...[
             ListTile(
               leading: const Icon(Icons.assistant_outlined),
               title: const Text('Phone assistant'),
@@ -93,6 +94,20 @@ class SettingsScreen extends ConsumerWidget {
                 );
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.touch_app_outlined),
+              title: const Text('Phone control'),
+              subtitle: const Text('What Luna may do and read on this phone'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const PhoneControlScreen(),
+                  ),
+                );
+              },
+            ),
+          ],
           const Divider(),
           ListTile(
             leading: const Icon(Icons.dns_outlined),

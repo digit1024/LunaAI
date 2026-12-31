@@ -121,6 +121,7 @@ allow_commands = ["ls", "cat", "pwd", "grep", "wc", "touch", "find", "echo", "mk
 enabled = true
 local_timezone = "local"           # "local" or an IANA name (e.g. "Europe/Warsaw")
 
+# "phone" and "phone_read" (docs/phone_tools.md) must be listed too, if wanted.
 [tools_policies.restricted]
 enabled_mcp = ["filesystem"]
 enabled_tools = ["read_file", "write_file", "list_directory", "schedule_task", "store_memory", "search_memory"]

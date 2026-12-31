@@ -416,6 +416,11 @@ impl AgenticLoop {
                 upsert_tool_definition(&mut defs, spawn_worker_tool_definition());
             }
         }
+        if let Some(client_tools) = run_context.as_ref().and_then(|r| r.client_tools.as_ref()) {
+            for d in client_tools.definitions() {
+                upsert_tool_definition(&mut defs, d.clone());
+            }
+        }
         tracing::debug!(tool_count = defs.len(), "Enabled tools");
         Ok(defs)
     }
@@ -864,6 +869,12 @@ impl AgenticLoop {
         agent_tx: Option<&tokio::sync::mpsc::Sender<AgentUpdate>>,
     ) -> ToolResult {
         let name = tool_call.name.as_str();
+        // Checked against the policy when the run started.
+        if let Some(client_tools) = run_context.and_then(|r| r.client_tools.as_ref())
+            && client_tools.has(name)
+        {
+            return client_tools.call(tool_call).await;
+        }
         if !Self::is_tool_allowed(run_context, name) {
             tracing::warn!(
                 tool = %name,
@@ -2388,6 +2399,59 @@ impl AgenticLoop {
 }
 
 #[cfg(test)]
+mod client_tools_tests {
+    use super::*;
+    use crate::services::client_tools::{ClientToolBroker, ClientToolMessage, ClientTools, PhoneOffer, PHONE};
+
+    fn run(client_tools: Option<ClientTools>) -> RunContext {
+        RunContext {
+            conversation_id: None,
+            profile_name: "p".into(),
+            allowed_tool_names: std::collections::HashSet::new(),
+            embedding_provider: None,
+            attachment_rag: Default::default(),
+            depth: 0,
+            client_tools: client_tools.map(Arc::new),
+        }
+    }
+
+    /// Listed and carried out only in a run whose message offered it. Workers
+    /// and scheduled tasks have no offer.
+    #[tokio::test]
+    async fn phone_tools_belong_to_the_run_that_offered_them() {
+        let registry = Arc::new(RwLock::new(MCPServerRegistry::new()));
+        let llm = crate::llm::build_llm_client(&crate::config::ModelPreset::default());
+        let lp = AgenticLoop::new(registry, llm, None, 5);
+        let call = ToolCall {
+            id: "1".into(),
+            name: PHONE.into(),
+            parameters: serde_json::json!({"action": "timer", "value": "1m"}),
+        };
+
+        let without = run(None);
+        assert!(!lp.build_available_tools(&Some(without.clone())).await.unwrap().iter().any(|d| d.name == PHONE));
+        assert!(lp.run_tool_call(&call, Some(&without), None).await.is_error);
+
+        let broker = Arc::new(ClientToolBroker::default());
+        let connection = uuid::Uuid::new_v4();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let policy = crate::config::ToolsPolicy { enabled_tools: vec!["*".into()], ..Default::default() };
+        let offer = PhoneOffer { actions: vec!["timer".into()], read: Vec::new() };
+        let send = Box::new(move |m| tx.try_send(m).is_ok());
+        let with = run(ClientTools::new(broker.clone(), connection, send, &offer, &policy));
+        assert!(lp.build_available_tools(&Some(with.clone())).await.unwrap().iter().any(|d| d.name == PHONE));
+
+        let phone = async {
+            let Some(ClientToolMessage::Call { call_id, params, .. }) = rx.recv().await else { panic!("no call") };
+            assert_eq!(params["value"], "1m");
+            broker.complete(connection, &call_id, "done".into(), false);
+        };
+        let (result, ()) = tokio::join!(lp.run_tool_call(&call, Some(&with), None), phone);
+        assert_eq!((result.content.as_str(), result.is_error), ("done", false));
+    }
+}
+
+#[cfg(test)]
 mod mcp_auth_tests {
     use super::*;
     use agentic_loop::mcp::Tool;
@@ -2567,6 +2631,7 @@ mod vision_tool_tests {
             embedding_provider: None,
             attachment_rag: AttachmentRagConfig::default(),
             depth,
+            client_tools: None,
         };
         let call = |params: serde_json::Value| ToolCall {
             id: "t".to_string(),

@@ -9,7 +9,7 @@ use crate::{
     llm::{self, Message as LlmMessage, Role},
     llm::tokenizer::TokenCounter,
     server::dto::{PlannedToolView, ServerEvent},
-    services::{ContextService, MessageConverter, RunOutcome},
+    services::{client_tools::ClientTools, ContextService, MessageConverter, RunOutcome},
     storage::{sqlite_storage_simple::Message as StorageMessage, ScheduledJob},
 };
 use anyhow::{anyhow, Context, Result};
@@ -27,6 +27,7 @@ pub fn spawn_agent_task(
     profile_name: String,
     llm_client: Arc<dyn crate::llm::LlmClient>,
     allowed_tool_names: HashSet<String>,
+    client_tools: Option<Arc<ClientTools>>,
 ) -> JoinHandle<Result<(), String>> {
     let subscriptions = ctx.subscriptions.clone();
     let mcp_registry = ctx.mcp_registry.clone();
@@ -40,6 +41,7 @@ pub fn spawn_agent_task(
         embedding_provider: ctx.embedding_provider.clone(),
         attachment_rag: ctx.config.attachment_rag.clone(),
         depth: 0,
+        client_tools,
     };
 
     tokio::spawn(async move {
@@ -276,6 +278,7 @@ pub async fn run_scheduled_task(ctx: Arc<ServerContext>, job: ScheduledJob) -> R
                     profile_name.to_string(),
                     llm_client,
                     allowed_tool_names,
+                    None,
                 );
                 vacant.insert(h.abort_handle());
                 Some(h)

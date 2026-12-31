@@ -16,6 +16,8 @@ import '../data/http/scheduled_tasks_client.dart';
 import '../data/http/server_transport.dart';
 import '../data/ws/luna_ws_client.dart';
 import '../data/ws/ws_dto.dart';
+import '../phone/phone_access.dart';
+import '../phone/phone_control.dart';
 import '../services/foreground_guard.dart';
 import '../services/notification_service.dart';
 import '../utils/platform_utils.dart';
@@ -188,6 +190,7 @@ class AppController extends Notifier<AppState> {
     unawaited(guard.init());
     // Wait for saved config to load before auto-connecting
     await ref.read(serverConfigProvider.notifier).ensureLoaded();
+    await ref.read(phoneAccessProvider.notifier).ensureLoaded();
     // Auto-connect on startup
     unawaited(connect());
   }
@@ -336,6 +339,7 @@ class AppController extends Notifier<AppState> {
 
   /// Neither a reply nor voice mode can go on without the connection.
   void _onConnectionLost() {
+    ref.read(phoneControlProvider).cancelAll();
     // No answer to anything sent before will come.
     _awaitingCreated = false;
     _leftBeforeCreated = 0;
@@ -854,6 +858,7 @@ class AppController extends Notifier<AppState> {
     wsClient.send(ClientCommand.sendMessage(
       conversationId: conversationId,
       content: trimmed,
+      phone: ref.read(phoneAccessProvider).offer,
     ));
   }
 
@@ -913,6 +918,7 @@ class AppController extends Notifier<AppState> {
       internal: conversationId == null && state.newChatInternal ? true : null,
       voiceMode: voiceMode,
       interruptedReply: interruptedReply,
+      phone: ref.read(phoneAccessProvider).offer,
     ));
   }
 
@@ -1140,6 +1146,11 @@ class AppController extends Notifier<AppState> {
     }
   }
 
+  Future<void> _answerToolCall(ClientToolCallEvent call) async {
+    final answer = await ref.read(phoneControlProvider).handle(call);
+    if (answer != null && ref.mounted) wsClient.send(answer);
+  }
+
   void _handleEvent(ServerEvent event) {
     if (_isAboutLeftChat(event)) return;
     _noticeRunningReply(event);
@@ -1195,6 +1206,10 @@ class AppController extends Notifier<AppState> {
           streaming: false,
         );
       }
+    } else if (event is ClientToolCallEvent) {
+      unawaited(_answerToolCall(event));
+    } else if (event is ClientToolCancelledEvent) {
+      ref.read(phoneControlProvider).cancel(event.callId);
     } else if (event is McpServerUpdatedEvent) {
       _mcp.applyServerUpdate(event.server);
     } else if (event is McpServerRemovedEvent) {

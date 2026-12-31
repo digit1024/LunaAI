@@ -8,11 +8,12 @@ use super::{
 };
 use crate::{
     llm::{Message as LlmMessage, Role},
-    services::{context_refs, conversation_tail, ContextService, MessageConverter},
+    services::{client_tools::{ClientTools, PhoneOffer}, context_refs, conversation_tail, ContextService, MessageConverter},
     server::dto::ServerEvent,
     storage::sqlite_storage_simple::{Message as StorageMessage, MessageMetadata},
 };
 use anyhow::{anyhow, Context, Result};
+use std::sync::Arc;
 use uuid::Uuid;
 
 impl ServerHandler {
@@ -104,6 +105,7 @@ impl ServerHandler {
                 triggering_message_rowid: None,
                 voice_mode: false,
                 interrupted_reply: None,
+                phone: None,
             },
         )
             .await
@@ -154,6 +156,7 @@ impl ServerHandler {
         &mut self,
         conversation_uuid: Uuid,
         agent_messages: Vec<LlmMessage>,
+        phone: Option<PhoneOffer>,
     ) -> Result<()> {
         // Clone the handles we need up front so we can hold ONE write lock
         // across check + spawn + insert. Doing the existence check and the
@@ -171,6 +174,32 @@ impl ServerHandler {
             .compute_allowed_tool_names(&self.ctx.config, &self.ctx.mcp_registry)
             .await?;
 
+        let client_tools = match &phone {
+            Some(offer) => {
+                let outbound = self.outbound.clone();
+                let send = move |message| {
+                    outbound.try_send(ServerEvent::from_client_tool(conversation_uuid, message)).is_ok()
+                };
+                let resolved = self.session.active_resolved(&self.ctx.config)?;
+                let policy = self
+                    .ctx
+                    .config
+                    .tools_policies
+                    .get(&resolved.profile().tools_policy)
+                    .cloned()
+                    .unwrap_or_default();
+                ClientTools::new(
+                    self.ctx.client_tools.clone(),
+                    self.connection_id.0,
+                    Box::new(send),
+                    offer,
+                    &policy,
+                )
+                .map(Arc::new)
+            }
+            None => None,
+        };
+
         let mut map = runs.write().await;
         if map.contains_key(&conversation_uuid) {
             return Err(anyhow!("Agent already running for this conversation"));
@@ -182,6 +211,7 @@ impl ServerHandler {
             profile_name,
             llm_client,
             allowed_tool_names,
+            client_tools,
         );
         map.insert(conversation_uuid, handle.abort_handle());
         Ok(())
@@ -215,7 +245,7 @@ impl ServerHandler {
             )
             .await?;
 
-        self.try_spawn_tracked_agent(conversation_uuid, agent_messages)
+        self.try_spawn_tracked_agent(conversation_uuid, agent_messages, options.phone)
             .await
     }
     pub(super) async fn handle_send_message(
@@ -225,6 +255,7 @@ impl ServerHandler {
         attachment_ids: Option<Vec<String>>,
         internal: Option<bool>,
         voice: VoiceTurn,
+        phone: Option<PhoneOffer>,
     ) -> Result<()> {
         let has_attachments = attachment_ids
             .as_ref()
@@ -446,6 +477,7 @@ impl ServerHandler {
                 triggering_message_rowid: message_uuid_to_rowid(&message_id),
                 voice_mode: voice.voice_mode,
                 interrupted_reply: voice.interrupted_reply,
+                phone,
             },
         )
         .await

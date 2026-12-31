@@ -5,7 +5,7 @@ use crate::{
     prompts::PromptManager,
     server::conversation_subscriptions::ConnectionId,
     server::dto::{ClientCommand, ServerEvent},
-    services::ScheduleService,
+    services::{client_tools::{ClientToolBroker, PhoneOffer}, ScheduleService},
     storage::{Storage},
 };
 use agentic_loop::mcp_servers_registry::MCPServerRegistry;
@@ -49,6 +49,8 @@ pub struct ServerContext {
     pub embedding_provider: Option<Arc<dyn EmbeddingProvider>>,
     /// Per-conversation agent runs (abort handles); prevents double-spawn across connections.
     pub active_agent_runs: Arc<RwLock<HashMap<Uuid, tokio::task::AbortHandle>>>,
+    /// Calls to the phones that messages came from.
+    pub client_tools: Arc<ClientToolBroker>,
 }
 
 pub(crate) struct RunAgentOptions {
@@ -58,6 +60,8 @@ pub(crate) struct RunAgentOptions {
     pub voice_mode: bool,
     /// What the user heard of the previous reply before cutting in.
     pub interrupted_reply: Option<String>,
+    /// What the phone that sent the message can do.
+    pub phone: Option<PhoneOffer>,
 }
 
 /// Voice-mode details of a sent message.
@@ -156,7 +160,10 @@ impl ServerHandler {
     }
 
     pub async fn handle_command(&mut self, command: ClientCommand) {
-        tracing::debug!("Received command: {:?}", command);
+        // A client tool result can hold contacts or notifications.
+        if !matches!(command, ClientCommand::ClientToolResult { .. }) {
+            tracing::debug!("Received command: {:?}", command);
+        }
         let result = match command {
             ClientCommand::HealthCheck => self.handle_health().await,
             ClientCommand::StartConversation { title, internal } => {
@@ -183,6 +190,7 @@ impl ServerHandler {
                 internal,
                 voice_mode,
                 interrupted_reply,
+                phone,
             } => {
                 self.handle_send_message(
                     conversation_id,
@@ -193,8 +201,13 @@ impl ServerHandler {
                         voice_mode: voice_mode.unwrap_or(false),
                         interrupted_reply,
                     },
+                    phone,
                 )
                 .await
+            }
+            ClientCommand::ClientToolResult { call_id, content, is_error } => {
+                self.ctx.client_tools.complete(self.connection_id.0, &call_id, content, is_error);
+                Ok(())
             }
             ClientCommand::DeleteConversation { conversation_id } => {
                 self.handle_delete_conversation(conversation_id).await

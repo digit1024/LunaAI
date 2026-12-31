@@ -24,4 +24,15 @@ void main() {
       isFalse,
     );
   });
+
+  test('send_message says what the phone can do, if anything', () {
+    expect(ClientCommand.sendMessage(content: 'hi').toJson(),
+        isNot(contains('phone')));
+    final json = ClientCommand.sendMessage(content: 'hi', phone: {
+      'actions': ['alarm'],
+    }).toJson();
+    expect(json['phone'], {
+      'actions': ['alarm'],
+    });
+  });
 }

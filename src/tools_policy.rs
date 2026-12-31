@@ -60,6 +60,11 @@ fn name_matches_any(name: &str, patterns: &[String]) -> bool {
     false
 }
 
+/// Whether `policy` lets a tool through that belongs to no MCP server.
+pub fn tool_enabled(name: &str, policy: &ToolsPolicy) -> bool {
+    name_matches_any(name, &policy.enabled_tools) && !name_matches_any(name, &policy.disabled_tools)
+}
+
 /// Whether MCP server `server_name` is in scope of tools policy
 /// `policy_name`: matched by its `enabled_mcp` globs, or granted by the
 /// server entry's `tools_policies` list (servers added from the apps with

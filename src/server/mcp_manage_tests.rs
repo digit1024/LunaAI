@@ -181,6 +181,7 @@ async fn env() -> Env {
         schedule_service: Arc::new(ScheduleService::new(storage, "local")),
         embedding_provider: None,
         active_agent_runs: Arc::new(RwLock::new(HashMap::new())),
+        client_tools: Default::default(),
     });
     let app = create_http_router(ctx.clone());
     Env { ctx, app, dir }

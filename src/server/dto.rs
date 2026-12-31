@@ -1,4 +1,5 @@
 use crate::llm::ToolCall;
+use crate::services::client_tools::{ClientToolMessage, PhoneOffer};
 use crate::storage::conversation_storage::StoredMessage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -59,6 +60,16 @@ pub enum ClientCommand {
         /// is the end of what they heard before interrupting.
         #[serde(default)]
         interrupted_reply: Option<String>,
+        /// What the sending phone can do for this run (`phone` tools).
+        #[serde(default)]
+        phone: Option<PhoneOffer>,
+    },
+    /// Answer to `client_tool_call`.
+    ClientToolResult {
+        call_id: String,
+        content: String,
+        #[serde(default)]
+        is_error: bool,
     },
     RenameConversation {
         conversation_id: String,
@@ -195,6 +206,18 @@ pub enum ServerEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         memory_ids: Vec<i64>,
     },
+    /// The model wants the phone that sent the message to do something. Sent
+    /// to that connection only, which answers with `client_tool_result`.
+    ClientToolCall {
+        conversation_id: String,
+        call_id: String,
+        name: String,
+        params_json: Value,
+    },
+    /// Nobody waits for that call any more (too late, or the run was stopped).
+    ClientToolCancelled {
+        call_id: String,
+    },
     /// An MCP server's status, tools or sign-in state changed (global: sent
     /// to every connection). Same JSON as an entry of `GET /api/mcp-servers`.
     McpServerUpdated {
@@ -215,6 +238,20 @@ pub enum ServerEvent {
         /// `needs_auth` | `auth_expired`
         status: String,
     },
+}
+
+impl ServerEvent {
+    pub fn from_client_tool(conversation_id: uuid::Uuid, message: ClientToolMessage) -> Self {
+        match message {
+            ClientToolMessage::Call { call_id, name, params } => ServerEvent::ClientToolCall {
+                conversation_id: conversation_id.to_string(),
+                call_id,
+                name,
+                params_json: params,
+            },
+            ClientToolMessage::Cancelled { call_id } => ServerEvent::ClientToolCancelled { call_id },
+        }
+    }
 }
 
 /// MCP server status, flattened into `MCPServerInfo` as `"status": "..."`.
@@ -414,6 +451,22 @@ impl MessageView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `phone` is optional too, and tolerates names and fields added later.
+    #[test]
+    fn send_message_phone_offer_is_optional() {
+        let parse = |json: &str| match serde_json::from_str::<ClientCommand>(json).unwrap() {
+            ClientCommand::SendMessage { phone, .. } => phone,
+            other => panic!("{other:?}"),
+        };
+        assert!(parse(r#"{"type":"send_message","content":"hi"}"#).is_none());
+        let offer = parse(
+            r#"{"type":"send_message","content":"hi","phone":{"actions":["alarm","new"],"later":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(offer.actions, ["alarm", "new"]);
+        assert!(offer.read.is_empty());
+    }
 
     /// `voice_mode` is optional, so older clients keep working.
     #[test]

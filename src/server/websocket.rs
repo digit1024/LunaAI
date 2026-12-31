@@ -118,6 +118,8 @@ pub async fn handle_ws_upgraded(socket: WebSocket, ctx: Arc<ServerContext>) -> R
         }
     }
 
+    // First: a run waiting for this client must not wait any longer.
+    ctx.client_tools.connection_closed(connection_id.0);
     // The forwarder holds an `out_tx` clone: stop it so the writer can end.
     mcp_events.abort();
     drop(out_tx);
@@ -154,11 +156,14 @@ fn log_incoming_request(connection_id: &uuid::Uuid, raw_request: &str, processin
             request_size = raw_request.len(),
             "Incoming WebSocket request"
         );
-        tracing::debug!(
-            connection_id = %connection_id,
-            raw_request = %truncate_for_log(raw_request, 2000),
-            "Full incoming request details"
-        );
+        // The result of a client tool can hold contacts or notifications.
+        if parsed.get("type").and_then(|v| v.as_str()) != Some("client_tool_result") {
+            tracing::debug!(
+                connection_id = %connection_id,
+                raw_request = %truncate_for_log(raw_request, 2000),
+                "Full incoming request details"
+            );
+        }
     } else {
         tracing::warn!(
             connection_id = %connection_id,

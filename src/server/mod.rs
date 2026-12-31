@@ -332,6 +332,7 @@ fn build_server_context(
         schedule_service: Arc::new(ScheduleService::new(storage, &config.embedded_tools.time.local_timezone)),
         embedding_provider,
         active_agent_runs: Arc::new(RwLock::new(HashMap::new())),
+        client_tools: Default::default(),
     }))
 }
 

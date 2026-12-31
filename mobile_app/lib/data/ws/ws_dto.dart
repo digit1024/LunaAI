@@ -139,6 +139,14 @@ sealed class ServerEvent {
         return MemoryDeletedEvent(json['id'] as int);
       case 'streaming_stopped':
         return StreamingStoppedEvent(json['conversation_id'] as String);
+      case 'client_tool_call':
+        return ClientToolCallEvent(
+          callId: json['call_id'] as String,
+          name: json['name'] as String? ?? '',
+          params: json['params_json'],
+        );
+      case 'client_tool_cancelled':
+        return ClientToolCancelledEvent(json['call_id'] as String);
       case 'mcp_server_updated':
         final server = json['server'];
         if (server is Map<String, dynamic>) {
@@ -358,6 +366,26 @@ class MemoryDeletedEvent extends ServerEvent {
   final int id;
 
   const MemoryDeletedEvent(this.id);
+}
+
+/// The server wants this phone to do something; see lib/phone/.
+class ClientToolCallEvent extends ServerEvent {
+  final String callId;
+  final String name;
+  final dynamic params;
+
+  const ClientToolCallEvent({
+    required this.callId,
+    required this.name,
+    required this.params,
+  });
+}
+
+/// Nobody waits for the answer to that call any more.
+class ClientToolCancelledEvent extends ServerEvent {
+  final String callId;
+
+  const ClientToolCancelledEvent(this.callId);
 }
 
 /// An MCP server entry changed (status, tools, sign-in).
@@ -653,6 +681,7 @@ class ClientCommand {
     bool? internal,
     bool voiceMode = false,
     String? interruptedReply,
+    Map<String, dynamic>? phone,
   }) =>
       ClientCommand('send_message', {
         if (conversationId != null) 'conversation_id': conversationId,
@@ -664,6 +693,18 @@ class ClientCommand {
         if (voiceMode) 'voice_mode': true,
         // The user cut into the previous spoken reply after hearing this.
         if (interruptedReply != null) 'interrupted_reply': interruptedReply,
+        // What this phone can do for the answer.
+        if (phone != null) 'phone': phone,
+      });
+  static ClientCommand clientToolResult(
+    String callId,
+    String content, {
+    bool isError = false,
+  }) =>
+      ClientCommand('client_tool_result', {
+        'call_id': callId,
+        'content': content,
+        if (isError) 'is_error': true,
       });
   static ClientCommand changeProfile(String profile) =>
       ClientCommand('change_profile', {'profile': profile});
