@@ -1,6 +1,6 @@
 [package]
 name = "luna_thin_ui"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 description = "Luna AI Thin Client - connects to Luna server via WebSocket"
 license = "MIT"

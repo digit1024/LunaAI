@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-loop"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "async-trait",
  "axum",
@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic_llm"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "agentic-loop",
  "anyhow",
@@ -4398,7 +4398,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "luna_thin_ui"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -7216,7 +7216,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "subscription_llm"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "aho-corasick",
  "anyhow",

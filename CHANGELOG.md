@@ -2,24 +2,26 @@
 
 ## Unreleased
 
-- **Mobile 1.1.0: Luna can use the phone.** Off until you turn it on under Settings
+## 1.0.3 — 2026-12-31
+
+- **Mobile 1.0.3: Luna can use the phone.** Off until you turn it on under Settings
   > Phone control. She can set alarms and timers, open apps, maps and web pages
   (these after a question), and prepare calls, messages and calendar entries. If
-  you allow it one by one, she can also look up contacts, the calendar and the
-  notifications shown. It works for messages sent from that phone and needs this
+  you allow it one by one, she can also look up contacts, the calendar, the
+  notifications shown and where you are. It works for messages sent from that phone and needs this
   version of the server; a tools policy that lists its tools needs `phone` and
   `phone_read`. See `docs/phone_tools.md`
-- **Mobile 1.1.0: Luna can be the phone's digital assistant.** Choose her under
+- **Mobile 1.0.3: Luna can be the phone's digital assistant.** Choose her under
   Settings > Phone assistant. The assistant gesture, for example a long press on
   the power button, then opens a new chat in voice mode. A locked phone has to be
   unlocked first. Luna does not read the screen and does not listen for a wake
-  word, and needs no new permission. She can also continue the last chat instead
+  word; this part needs no permission. She can also continue the last chat instead
   of starting a new one
-- **Mobile 1.1.0: the loudness of the working sound can be set** under Settings >
+- **Mobile 1.0.3: the loudness of the working sound can be set** under Settings >
   Voice Mode, from very quiet to clearly louder than before
-- Mobile 1.1.0: a chat that is opened while Luna still answers in it is shown as
+- Mobile 1.0.3: a chat that is opened while Luna still answers in it is shown as
   such, and changing a voice setting no longer cuts off what is being read
-- Mobile 1.1.0: voice mode starts by itself after a missing API key was entered
+- Mobile 1.0.3: voice mode starts by itself after a missing API key was entered
   from its error screen, and does not start when the app is left meanwhile
 
 ## 1.0.2 — 2026-12-30
