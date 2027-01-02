@@ -107,7 +107,7 @@ globset = "0.4"
 regex = "1"
 
 # Embedded filesystem tools: edit diffs, O_NOFOLLOW
-similar = "2.7"
+similar = "3.3"
 libc = "0.2"
 
 # Embedded skills tool: SKILL.md discovery and front matter
