@@ -143,7 +143,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tokio-test",
  "tracing",
@@ -230,7 +230,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1528,7 +1528,7 @@ dependencies = [
  "btoi",
  "memchr",
  "memmap2 0.9.12",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "xdg",
 ]
@@ -1627,7 +1627,7 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1673,7 +1673,7 @@ dependencies = [
  "subscription_llm",
  "subtle",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tiktoken-rs",
  "tokio",
  "tokio-stream",
@@ -2486,7 +2486,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
 dependencies = [
  "memchr",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -2594,7 +2594,7 @@ dependencies = [
  "gettext-rs",
  "log",
  "memchr",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicase",
  "xdg",
 ]
@@ -2903,7 +2903,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "windows 0.62.2",
 ]
 
@@ -3314,7 +3314,7 @@ dependencies = [
  "iced_winit",
  "image",
  "mime 0.1.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "window_clipboard",
 ]
 
@@ -3347,7 +3347,7 @@ dependencies = [
  "rustc-hash 2.1.3",
  "serde",
  "smol_str",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-segmentation",
  "web-time",
  "window_clipboard",
@@ -3371,7 +3371,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 2.1.3",
  "smol_str",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-segmentation",
  "web-time",
  "window_clipboard",
@@ -3431,7 +3431,7 @@ dependencies = [
  "lyon_path",
  "raw-window-handle",
  "rustc-hash 2.1.3",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-segmentation",
 ]
 
@@ -3462,7 +3462,7 @@ dependencies = [
  "iced_tiny_skia",
  "iced_wgpu",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -3477,7 +3477,7 @@ dependencies = [
  "iced_core 0.14.0 (git+https://github.com/pop-os/libcosmic.git?rev=be7937d5c2495d002311709d0e68c3f8f845265a)",
  "iced_futures 0.14.0 (git+https://github.com/pop-os/libcosmic.git?rev=be7937d5c2495d002311709d0e68c3f8f845265a)",
  "raw-window-handle",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "window_clipboard",
 ]
 
@@ -3529,7 +3529,7 @@ dependencies = [
  "resvg",
  "rustc-hash 2.1.3",
  "rustix 0.38.44",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tiny-xlib",
  "wayland-backend",
  "wayland-client",
@@ -3555,7 +3555,7 @@ dependencies = [
  "ouroboros",
  "pulldown-cmark 0.12.2",
  "rustc-hash 2.1.3",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-segmentation",
  "window_clipboard",
 ]
@@ -3578,7 +3578,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 2.1.3",
  "rustix 0.38.44",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wasm-bindgen-futures",
  "wayland-backend",
  "wayland-client",
@@ -3995,7 +3995,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "walkdir 2.5.1",
  "windows-link 0.2.1",
 ]
@@ -4212,7 +4212,7 @@ dependencies = [
  "serde",
  "slotmap",
  "taffy",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "unicode-segmentation",
@@ -4361,7 +4361,7 @@ dependencies = [
  "rangemap",
  "sha2 0.10.9",
  "stringprep",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "ttf-parser",
  "weezl",
 ]
@@ -4408,7 +4408,7 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml 1.2.3+spec-1.1.0",
@@ -4511,7 +4511,7 @@ dependencies = [
  "lzma-rust2",
  "quick-xml 0.41.0",
  "tar",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "zip",
 ]
 
@@ -4711,7 +4711,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-ident",
 ]
 
@@ -5865,7 +5865,7 @@ dependencies = [
  "rustc-hash 2.1.3",
  "rustls",
  "socket2",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "web-time",
@@ -5888,7 +5888,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tinyvec",
  "tracing",
  "web-time",
@@ -6108,7 +6108,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -6299,7 +6299,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sse-stream",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -6322,7 +6322,7 @@ dependencies = [
  "rand_distr",
  "rtrb",
  "symphonia",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -6369,7 +6369,7 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7045,7 +7045,7 @@ dependencies = [
  "memmap2 0.9.12",
  "pkg-config",
  "rustix 1.1.6",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wayland-backend",
  "wayland-client",
  "wayland-csd-frame",
@@ -7231,7 +7231,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "url",
@@ -7491,7 +7491,7 @@ dependencies = [
  "serde",
  "serde_derive",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "walkdir 2.5.1",
  "yaml-rust",
 ]
@@ -7587,11 +7587,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.27",
 ]
 
 [[package]]
@@ -7607,13 +7607,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -8026,7 +8027,7 @@ checksum = "56e3fe0775abb70cbc66b077673efaa6dcaaf562728ff553d61e82537737a554"
 dependencies = [
  "crossbeam-channel",
  "symlink",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "time",
  "tracing-subscriber",
 ]
@@ -8122,7 +8123,7 @@ dependencies = [
  "log",
  "rand 0.9.5",
  "sha1 0.10.7",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -8140,7 +8141,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "sha1 0.11.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -8819,7 +8820,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-windows-linux-android",
@@ -8894,7 +8895,7 @@ dependencies = [
  "raw-window-handle",
  "renderdoc-sys",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wasm-bindgen",
  "web-sys",
  "wgpu-types",
